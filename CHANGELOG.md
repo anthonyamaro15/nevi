@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Vim Compatibility
+
+- Visual mode now implements the uppercase operators `Y`, `D`, `X`, `C`, `R`, and `P` across characterwise (`v`), linewise (`V`), and blockwise (`Ctrl+v`) selections: `R` operates linewise across all three visual modes; `Y` and `X` operate linewise in `v`/`V` and blockwise in `Ctrl+v`; `D` and `C` operate linewise in `v`/`V` and from the block's left edge to the end of each line in `Ctrl+v` (with `C` repeating typed insert text across all selected block lines); and `P` pastes over the selection without overwriting the unnamed register (`""`). `S` remains surround. (#473)
+
 ### Interface
 
 - The end-of-buffer marker now starts at the left edge of each window, even with line numbers or the sign column enabled. (#415)

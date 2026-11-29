@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **374 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **153 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **231 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 207 verified against real Neovim (v0.11.3) by the Vim oracle
+- **380 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **147 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **237 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 213 verified against real Neovim (v0.11.3) by the Vim oracle
   - 23 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **720 oracle cases**: motions (164), editing (244), increment (31), insert-entry (17), linewise-operators (44), marks (45), open-line (20), replace (27), search (51), text-objects (30), undo-redo (2), viewport (16), visual (29)
+- **747 oracle cases**: motions (164), editing (244), increment (31), insert-entry (17), linewise-operators (44), marks (45), open-line (20), replace (27), search (51), text-objects (30), undo-redo (2), viewport (16), visual (56)
 - **0 tracked coverage gaps**
-- **259 of 476 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **265 of 482 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -163,6 +163,12 @@ claim protection.
 | `r{char}` | Replace every selected character | `visual replace block skips short lines` |
 | `J` | Join selected lines with spaces | `visual join three lines` |
 | `gJ` | Join selected lines without spaces | `visual join without spaces keeps whitespace` |
+| `Y` | Yank selected lines (or block in block mode) | `visual uppercase yank charwise yanks whole lines` |
+| `D` | Delete the selected lines (or to line end in block mode) | `visual block D deletes from left edge to line end` |
+| `X` | Delete selected lines (or block in block mode) | `visual block X deletes block` |
+| `C` | Change the selected lines (or to line end in block mode) | `visual block C changes from left edge to line end across block` |
+| `R` | Change the selected lines | `visual block R changes whole lines` |
+| `P` | Paste over selection without changing the register | `visual uppercase P charwise keeps unnamed register` |
 | `iw` | Inner/around word objects | `delete inner word` |
 | `iW` | Inner/around WORD objects | `delete inner big word` |
 | `i"` | Inner/around double-quote objects | `change inner double quotes from before the string` |
