@@ -1383,6 +1383,8 @@ fn default_config_template() -> &'static str {
 # q                - Stop recording (when recording)
 # @{a-z}           - Play macro from register
 # @@               - Replay last executed macro
+# @:               - Repeat the last Ex command
+# {n}@:            - Repeat the last Ex command n times
 #
 # ----------------------------------------------------------------------------
 # NORMAL MODE - Search

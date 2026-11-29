@@ -7129,12 +7129,14 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
             play_macro(editor, register, count);
         }
 
-        KeyAction::ReplayLastMacro(count) => {
-            if let Some(register) = editor.macros.last_executed() {
-                play_macro(editor, register, count);
-            } else {
-                editor.set_status("No macro recorded");
-            }
+        KeyAction::ReplayLastMacro(count) => match editor.macros.last_executed() {
+            Some(':') => repeat_last_ex_command(editor, count),
+            Some(register) => play_macro(editor, register, count),
+            None => editor.set_status("No macro recorded"),
+        },
+
+        KeyAction::RepeatLastExCommand(count) => {
+            repeat_last_ex_command(editor, count);
         }
 
         KeyAction::EnterInsert(pos, count) => {
@@ -10121,6 +10123,29 @@ fn close_pane_or_quit(editor: &mut Editor) -> CommandResult {
             CommandResult::Error(format!("No write since last change for buffer \"{name}\""))
         }
         None => CommandResult::Quit,
+    }
+}
+
+/// `@:` runs the last Ex command again. `@@` does the same after that,
+/// because the last `@` is recorded as register `:`. A count runs it that
+/// many times.
+fn repeat_last_ex_command(editor: &mut Editor, count: usize) {
+    let Some(command) = editor.command_line.history.last().cloned() else {
+        editor.set_status("No previous command line");
+        return;
+    };
+
+    // `:` is not a macro register. @@ checks for it before playing a register.
+    editor.macros.set_last_executed(':');
+    for _ in 0..count.max(1) {
+        if editor.should_quit {
+            break;
+        }
+        editor.command_line.input = command.clone();
+        editor.command_line.cursor = command.chars().count();
+        let cmd = editor.command_line.execute();
+        editor.mode = Mode::Normal;
+        execute_command(editor, cmd);
     }
 }
 
@@ -20364,6 +20389,72 @@ mod tests {
         handle_key(&mut editor, key('p'));
 
         assert_eq!(editor.buffer().content(), "xbuffers\n");
+    }
+
+    fn press_enter(editor: &mut Editor) {
+        handle_key(editor, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    }
+
+    #[test]
+    fn at_colon_repeats_the_last_ex_command() {
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("a\nb\nc\nd\n");
+
+        handle_key(&mut editor, key(':'));
+        handle_key(&mut editor, key('3'));
+        press_enter(&mut editor);
+        assert_eq!(editor.cursor.line, 2);
+
+        handle_key(&mut editor, key('g'));
+        handle_key(&mut editor, key('g'));
+        assert_eq!(editor.cursor.line, 0);
+
+        handle_key(&mut editor, key('@'));
+        handle_key(&mut editor, key(':'));
+        assert_eq!(editor.cursor.line, 2);
+
+        handle_key(&mut editor, key('g'));
+        handle_key(&mut editor, key('g'));
+        handle_key(&mut editor, key('@'));
+        handle_key(&mut editor, key('@'));
+        assert_eq!(editor.cursor.line, 2);
+    }
+
+    #[test]
+    fn counted_at_colon_repeats_the_last_ex_command() {
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("aaa\n");
+
+        handle_key(&mut editor, key(':'));
+        handle_key(&mut editor, key('s'));
+        handle_key(&mut editor, key('/'));
+        handle_key(&mut editor, key('a'));
+        handle_key(&mut editor, key('/'));
+        handle_key(&mut editor, key('b'));
+        handle_key(&mut editor, key('/'));
+        press_enter(&mut editor);
+        assert_eq!(editor.buffer().content(), "baa\n");
+
+        handle_key(&mut editor, key('2'));
+        handle_key(&mut editor, key('@'));
+        handle_key(&mut editor, key(':'));
+        assert_eq!(editor.buffer().content(), "bbb\n");
+    }
+
+    #[test]
+    fn at_colon_with_no_previous_command_reports_that() {
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("a\nb\n");
+        editor.cursor.line = 1;
+
+        handle_key(&mut editor, key('@'));
+        handle_key(&mut editor, key(':'));
+
+        assert_eq!(editor.cursor.line, 1);
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("No previous command line")
+        );
     }
 
     #[test]

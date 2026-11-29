@@ -385,6 +385,8 @@ pub enum KeyAction {
     PlayMacro(char, usize),
     /// Replay last executed macro (@@)
     ReplayLastMacro(usize),
+    /// @: repeat the last Ex command. @@ repeats it again after that.
+    RepeatLastExCommand(usize),
     /// Unknown/unhandled key
     Unknown,
 }
@@ -816,9 +818,13 @@ impl InputState {
                     self.reset();
                     return KeyAction::PlayMacro(c, count);
                 } else if c == '@' {
-                    // @@ - replay last macro
+                    // @@ - replay the last @, a macro or @:
                     self.reset();
                     return KeyAction::ReplayLastMacro(count);
+                } else if c == ':' {
+                    // @: - repeat the last Ex command
+                    self.reset();
+                    return KeyAction::RepeatLastExCommand(count);
                 }
             }
             self.reset();
@@ -3137,6 +3143,14 @@ mod tests {
         match run(&[key('3'), key('@'), key('@')]) {
             KeyAction::ReplayLastMacro(3) => {}
             other => panic!("expected ReplayLastMacro, got {:?}", other),
+        }
+        match run(&[key('@'), key(':')]) {
+            KeyAction::RepeatLastExCommand(1) => {}
+            other => panic!("expected RepeatLastExCommand, got {:?}", other),
+        }
+        match run(&[key('2'), key('@'), key(':')]) {
+            KeyAction::RepeatLastExCommand(2) => {}
+            other => panic!("expected counted RepeatLastExCommand, got {:?}", other),
         }
 
         match run(&[ctrl('w'), key('v')]) {
