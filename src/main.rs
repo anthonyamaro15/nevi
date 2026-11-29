@@ -2991,11 +2991,14 @@ mod tests {
         assert!(nested.is_absolute());
         assert!(nested.ends_with("no/such/dir/deploy.sh"));
 
-        // std::path::absolute does not resolve `..`; without an existing
-        // parent there is nothing to fold it against, but it stays absolute.
-        let dotted = absolute_path_for_arg(Path::new("no/such/../deploy.sh"));
-        assert!(dotted.is_absolute());
-        assert!(dotted.ends_with("no/such/../deploy.sh"));
+        // std::path::absolute keeps `..` on unix (Windows resolves it), and
+        // without an existing parent there is nothing to fold it against.
+        #[cfg(unix)]
+        {
+            let dotted = absolute_path_for_arg(Path::new("no/such/../deploy.sh"));
+            assert!(dotted.is_absolute());
+            assert!(dotted.ends_with("no/such/../deploy.sh"));
+        }
     }
 
     /// Project root of a file that does not exist yet: the repo root above it
