@@ -87,6 +87,7 @@ keys, add leader shortcuts, or remap explorer and command-line keys, see
 |-----|--------|
 | `0` | Move to start of line (column 0) |
 | `^` | Move to first non-blank character |
+| `_` | Move to first non-blank, [count] - 1 lines down. Acts on whole lines with operators |
 | `$` | Move to end of line |
 | `g_` | Move to last non-blank character (count moves lines down) |
 | `\|` | Move to column [count] |

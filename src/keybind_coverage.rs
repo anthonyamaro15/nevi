@@ -57,6 +57,11 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
     vim_oracle("e", "Move to end of word", "word end"),
     vim_oracle("0", "Move to start of line", "line start"),
     vim_oracle("^", "Move to first non-blank character", "first nonblank"),
+    vim_oracle(
+        "_",
+        "Move to first non-blank, [count] - 1 lines down",
+        "underscore moves to the first nonblank",
+    ),
     vim_oracle("$", "Move to end of line", "line end"),
     vim_oracle("g_", "Move to last non-blank character", "last non blank"),
     vim_oracle("|", "Move to column [count]", "to column"),

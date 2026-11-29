@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Vim Compatibility
+
+- `_` moves to the first nonblank character of the current line. With a count it moves down one fewer line than the count, and operators such as `d_` act on whole lines. (#466) Verified against real Neovim.
+
 ### Interface
 
 - The end-of-buffer marker now starts at the left edge of each window, even with line numbers or the sign column enabled. (#415)

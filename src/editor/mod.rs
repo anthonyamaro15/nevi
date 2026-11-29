@@ -12459,6 +12459,7 @@ impl Editor {
             motion,
             Motion::Up
                 | Motion::Down
+                | Motion::LinewiseFirstNonBlank
                 | Motion::NextLineFirstNonBlank
                 | Motion::PrevLineFirstNonBlank
                 | Motion::FileStart

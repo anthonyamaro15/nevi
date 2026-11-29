@@ -4,7 +4,7 @@ Nevi aims for full vim/neovim keybind compatibility. Defaults follow Neovim, and
 keybinds are configurable — sensible defaults out of the box, overridable to your
 own taste.
 
-**Status: 374 keybinds implemented, 153 planned Vim/Neovim parity defaults.**
+**Status: 375 keybinds implemented, 152 planned Vim/Neovim parity defaults.**
 
 The Status line above is the hand-maintained source that the parity report
 reads to build [PARITY.md](PARITY.md). When a planned keybind lands, remove it
@@ -47,7 +47,7 @@ immediately. The ones most hands reach for first:
    insert mode. People who are new to Vim press these first.
 3. The uppercase operators in visual mode: `Y`, `D`, `X`, `C`, `R`, `P`.
 4. `gq` / `gw`.
-5. The small single keys: `_`, `@:`, `Q`, `Ctrl+g`, and the missing `Ctrl+w`
+5. The small keys: `@:`, `Q`, `Ctrl+g`, and the missing `Ctrl+w`
    window keys. Each is a small, self-contained change.
 6. Among the larger areas, folds and quickfix before tabs and tags.
 
@@ -57,7 +57,6 @@ immediately. The ones most hands reach for first:
 
 | Keybind | Planned behavior |
 |---------|------------------|
-| `_` | Move to the first non-blank of the line, `[count] - 1` lines down. Also a linewise motion for operators (`d_`, `c_`) |
 | `Ctrl+g` | Show the file name, modified state and cursor position |
 | `g Ctrl+g` | Show the cursor position in words, characters and bytes |
 | `Home` / `End` | Same as `0` / `$` |
