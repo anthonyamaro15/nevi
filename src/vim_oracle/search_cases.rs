@@ -187,6 +187,18 @@ pub(super) const SEARCH_CASES: &[OracleCase] = &[
         initial_text: "alpha\nbeta\nalpha end\n",
         keys: "yiwj/<C-r>0<CR>",
     },
+    // CTRL-G / CTRL-T during the prompt (`:h /_CTRL-G`) step the highlighted
+    // match. Enter accepts the one they landed on.
+    OracleCase {
+        name: "prompt ctrl-g accepts the next match",
+        initial_text: "alpha beta\nbeta gamma\n",
+        keys: "/beta<C-g><CR>",
+    },
+    OracleCase {
+        name: "prompt ctrl-t returns to the previous match",
+        initial_text: "alpha beta\nbeta gamma\n",
+        keys: "/beta<C-g><C-t><CR>",
+    },
     // Cancelling restores the position the search started from.
     OracleCase {
         name: "escape cancels and restores cursor",

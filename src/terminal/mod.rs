@@ -8727,9 +8727,19 @@ fn handle_search_mode(editor: &mut Editor, key: KeyEvent) {
         (KeyModifiers::CONTROL, KeyCode::Char('r')) => {
             editor.search.pending_register = true;
         }
+        // Next / previous match while the prompt stays open (Vim CTRL-G / CTRL-T).
+        (KeyModifiers::CONTROL, KeyCode::Char('g')) => {
+            editor.cycle_incremental_search_match(true);
+        }
+        (KeyModifiers::CONTROL, KeyCode::Char('t')) => {
+            editor.cycle_incremental_search_match(false);
+        }
 
-        // Regular character - accept any modifier for printable chars
-        (_, KeyCode::Char(c)) if !c.is_control() => {
+        // Regular character. A Ctrl combination the prompt does not know
+        // must not be inserted as the bare letter.
+        (modifiers, KeyCode::Char(c))
+            if !c.is_control() && !modifiers.contains(KeyModifiers::CONTROL) =>
+        {
             editor.search.insert_char(c);
             // Update incremental search highlights
             editor.update_incremental_search();
@@ -15212,6 +15222,54 @@ mod tests {
         assert_eq!(editor.mode, Mode::Search);
         assert_eq!(editor.search.input, "foo ");
         assert_eq!(editor.search.cursor, "foo ".chars().count());
+    }
+
+    #[test]
+    fn search_ctrl_g_and_ctrl_t_step_matches_without_changing_the_pattern() {
+        let mut editor = Editor::default();
+        editor.set_size(80, 10);
+        editor.replace_buffer_content("alpha beta\nbeta gamma\nbeta beta end\n");
+        editor.enter_search_forward();
+        editor.search.input = "beta".to_string();
+        editor.search.cursor = 4;
+        editor.update_incremental_search();
+        let first = (editor.cursor.line, editor.cursor.col);
+
+        handle_key(&mut editor, ctrl_key('g'));
+
+        assert_eq!(editor.mode, Mode::Search);
+        assert_eq!(editor.search.input, "beta");
+        let second = (editor.cursor.line, editor.cursor.col);
+        assert_ne!(second, first);
+
+        handle_key(&mut editor, ctrl_key('t'));
+
+        assert_eq!(editor.mode, Mode::Search);
+        assert_eq!(editor.search.input, "beta");
+        assert_eq!((editor.cursor.line, editor.cursor.col), first);
+
+        handle_key(&mut editor, ctrl_key('g'));
+        let stepped = (editor.cursor.line, editor.cursor.col);
+        handle_key(&mut editor, enter_key());
+
+        assert_eq!(editor.mode, Mode::Normal);
+        assert_eq!(editor.search.last_pattern.as_deref(), Some("beta"));
+        assert_eq!((editor.cursor.line, editor.cursor.col), stepped);
+        assert_ne!(stepped, first);
+    }
+
+    #[test]
+    fn search_unknown_ctrl_key_is_not_typed_into_the_pattern() {
+        let mut editor = Editor::default();
+        editor.enter_search_forward();
+        editor.search.input = "al".to_string();
+        editor.search.cursor = 2;
+
+        handle_key(&mut editor, ctrl_key('x'));
+
+        assert_eq!(editor.mode, Mode::Search);
+        assert_eq!(editor.search.input, "al");
+        assert_eq!(editor.search.cursor, 2);
     }
 
     #[test]

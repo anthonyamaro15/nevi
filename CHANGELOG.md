@@ -9,7 +9,7 @@
 ### Fixed
 
 - LSP rename now reports skipped edits to unopened files and leaves the file untouched when none of its edits apply. (#460)
-
+- In a `/` or `?` prompt, Ctrl-g and Ctrl-t step to the next and previous match instead of typing those letters. Enter keeps the match you stepped to. Any other Ctrl key the prompt does not use is ignored rather than inserted. (#474)
 - `:vs file` and `:sp file` now reuse an already-open buffer instead of creating a second copy. Edits are shared between panes, including when a file is named through a relative path or symlink. (#451)
 - An LSP rename could apply every edit twice when the server sent both `changes` and `documentChanges`, which corrupted the renamed text. Nevi now reads `documentChanges` when it is present, and edits to the same file are applied together. (#450)
 - A code action had the same problem: when the server sent both `changes` and `documentChanges`, its edits were applied twice, and separate entries for one file could land on the wrong line. Code actions now read their edits the same way as rename. (#453)
