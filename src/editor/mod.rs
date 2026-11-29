@@ -15317,6 +15317,25 @@ mod tests {
     }
 
     #[test]
+    fn code_action_command_only_reports_server_side_command() {
+        let mut editor = Editor::default();
+        editor.show_code_actions_picker(vec![CodeActionItem {
+            title: "Organize imports".to_string(),
+            kind: None,
+            is_preferred: false,
+            edits: Vec::new(),
+            command: Some("organize.imports".to_string()),
+        }]);
+
+        let status = editor.apply_selected_code_action();
+
+        assert_eq!(
+            status.as_deref(),
+            Some("Action 'Organize imports' requires server-side command")
+        );
+    }
+
+    #[test]
     fn diagnostic_rollup_aggregates_counts_into_ancestor_dirs() {
         let tmp = unique_temp_dir("nevi_diag_rollup");
         let sub = tmp.join("src");
