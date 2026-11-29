@@ -2185,8 +2185,10 @@ impl Terminal {
 
         // The split separator is painted over the first cell of each pane
         // to the right of another pane. Start at its first visible cell.
+        // A partial redraw may use a clone of the pane.
+        let first_rect = &editor.panes()[0].rect;
         let has_leading_separator = editor.split_layout() == SplitLayout::Vertical
-            && !std::ptr::eq(pane, &editor.panes()[0]);
+            && pane.rect.x >= first_rect.x + first_rect.width;
         let marker_col = usize::from(has_leading_separator);
         if has_leading_separator {
             terminal_print!(self, " ");
@@ -11772,6 +11774,37 @@ mod tests {
             expected,
             "nowrap and wrap"
         );
+    }
+
+    #[test]
+    fn partial_render_after_j_keeps_end_of_buffer_fill_at_window_edge() {
+        let mut editor = Editor::default();
+        editor.set_size(40, 10);
+        editor.settings.editor.bufferline = false;
+        editor.replace_buffer_content("one\ntwo\n");
+        editor
+            .set_options("nu rnu scl=yes nowrap fcs=eob:~")
+            .unwrap();
+
+        let filler_row = editor.panes()[0].rect.y as usize + 2;
+        let initial = render_editor_to_string(&editor);
+        assert_eq!(screen_row_text(&initial, filler_row), "~");
+        editor.render_damage.clear_after_full_render();
+
+        handle_key(&mut editor, key('j'));
+
+        assert_eq!(editor.cursor.line, 1);
+        let kind = Terminal::partial_render_kind(&editor);
+        assert!(
+            matches!(
+                &kind,
+                Some(PartialRenderKind::EditorRows(rows) | PartialRenderKind::EditorRowsAndStatusLine(rows))
+                    if rows.contains(&filler_row)
+            ),
+            "j should trigger a partial repaint of the filler row: {kind:?}"
+        );
+        let partial = render_editor_to_string(&editor);
+        assert_eq!(screen_row_text(&partial, filler_row), "~");
     }
 
     #[test]
