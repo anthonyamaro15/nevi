@@ -512,12 +512,12 @@ Text objects define regions of text. Use them with operators (`d`, `c`, `y`, etc
 | `i"` / `a"` | Inner/around double quotes |
 | `i'` / `a'` | Inner/around single quotes |
 | `` i` `` / `` a` `` | Inner/around backticks |
-| `i(` / `a(` | Inner/around parentheses |
+| `i(` / `a(` | Inner/around parentheses (`i)` / `a)` work too) |
 | `ib` / `ab` | Inner/around parentheses (alias) |
-| `i{` / `a{` | Inner/around braces |
+| `i{` / `a{` | Inner/around braces (`i}` / `a}` work too) |
 | `iB` / `aB` | Inner/around braces (alias) |
-| `i[` / `a[` | Inner/around brackets |
-| `i<` / `a<` | Inner/around angle brackets |
+| `i[` / `a[` | Inner/around brackets (`i]` / `a]` work too) |
+| `i<` / `a<` | Inner/around angle brackets (`i>` / `a>` work too) |
 | `ip` / `ap` | Inner/around paragraph |
 | `is` / `as` | Inner/around sentence |
 | `it` / `at` | Inner/around HTML/XML tag |
