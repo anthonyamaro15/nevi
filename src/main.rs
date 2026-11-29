@@ -480,6 +480,28 @@ fn project_root_for_file(parent: &std::path::Path) -> PathBuf {
     nevi::git::find_repo_root(parent).unwrap_or_else(|| parent.to_path_buf())
 }
 
+/// Absolute path for a file argument from the command line. `canonicalize`
+/// fails on a file that does not exist yet, so fall back to making the path
+/// absolute without touching the disk, then canonicalize the existing parent
+/// so a new file inside a symlinked folder resolves exactly like an existing
+/// file in that folder would.
+fn absolute_path_for_arg(path: &Path) -> PathBuf {
+    if let Ok(abs) = path.canonicalize() {
+        return abs;
+    }
+    // Fails only for an empty argument (or an unreadable cwd): keep it as typed.
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let (Some(parent), Some(name)) = (absolute.parent(), absolute.file_name()) else {
+        return absolute;
+    };
+    match parent.canonicalize() {
+        // The parent exists (possibly through a symlink): resolve it.
+        Ok(real_parent) => real_parent.join(name),
+        // Parent folders are missing too; nothing on disk to resolve against.
+        Err(_) => absolute,
+    }
+}
+
 fn main() -> anyhow::Result<()> {
     let process_start = Instant::now();
     let (arg_path, read_only_view, diff_paths, pick_root) =
@@ -637,8 +659,9 @@ fn main() -> anyhow::Result<()> {
     }
 
     if let Some(ref path) = arg_path {
-        // Canonicalize the path to get absolute path
-        let abs_path = path.canonicalize().unwrap_or_else(|_| path.clone());
+        // Absolute even when the file does not exist yet: canonicalize fails
+        // for it, and a relative parent would leave the project root empty.
+        let abs_path = absolute_path_for_arg(path);
 
         if read_only_view {
             if !abs_path.is_file() {
@@ -2882,17 +2905,17 @@ fn find_workspace_root(file_path: &Path, root_markers: &[String]) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::{
-        CliStartupAction, PickModeAction, TerminalOutputTarget, diagnostic_to_lsp_offsets,
-        editor_lsp_cursor_col, editor_lsp_line_len, help_output,
+        CliStartupAction, PickModeAction, TerminalOutputTarget, absolute_path_for_arg,
+        diagnostic_to_lsp_offsets, editor_lsp_cursor_col, editor_lsp_line_len, help_output,
         lsp_completion_response_matches_current_cursor, lsp_response_matches_current_buffer,
         open_rename_prompt_if_current, pick_mode_action_for_key, profile_enabled_from_value,
-        should_dismiss_signature_help, should_dismiss_signature_help_at, startup_action_from_args,
-        terminal_output_target_for_pick_mode,
+        project_root_for_file, should_dismiss_signature_help, should_dismiss_signature_help_at,
+        startup_action_from_args, terminal_output_target_for_pick_mode,
     };
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use nevi::lsp::types::{Diagnostic, DiagnosticSeverity};
     use nevi::{Editor, Mode};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     /// Every editor in this binary's tests comes from here. The binary links
@@ -2951,6 +2974,108 @@ mod tests {
             .expect("system time")
             .as_nanos();
         std::env::temp_dir().join(format!("{}_{}_{}", prefix, std::process::id(), nanos))
+    }
+
+    /// `nevi deploy.sh` on a file that does not exist yet: canonicalize
+    /// fails, so the path must be made absolute anyway (issue #461).
+    #[test]
+    fn a_relative_path_to_a_missing_file_resolves_to_an_absolute_path() {
+        let cwd = std::env::current_dir().expect("current dir");
+        let canonical_cwd = cwd.canonicalize().expect("canonical cwd");
+
+        let abs = absolute_path_for_arg(Path::new("deploy.sh"));
+        assert_eq!(abs, canonical_cwd.join("deploy.sh"));
+
+        // Parent folders that do not exist either must not need the disk.
+        let nested = absolute_path_for_arg(Path::new("no/such/dir/deploy.sh"));
+        assert!(nested.is_absolute());
+        assert!(nested.ends_with("no/such/dir/deploy.sh"));
+
+        // std::path::absolute does not resolve `..`; without an existing
+        // parent there is nothing to fold it against, but it stays absolute.
+        let dotted = absolute_path_for_arg(Path::new("no/such/../deploy.sh"));
+        assert!(dotted.is_absolute());
+        assert!(dotted.ends_with("no/such/../deploy.sh"));
+    }
+
+    /// Project root of a file that does not exist yet: the repo root above it
+    /// when a marker exists, otherwise the file's own absolute folder.
+    #[test]
+    fn project_root_for_a_missing_file_is_the_repo_root_or_its_absolute_parent() {
+        let base = unique_temp_dir("nevi_cli_path_root");
+        std::fs::create_dir_all(base.join("repo/src")).expect("create repo dirs");
+        std::fs::create_dir_all(base.join("repo/.git")).expect("create .git marker");
+        std::fs::create_dir_all(base.join("plain/src")).expect("create plain dirs");
+
+        let in_repo = absolute_path_for_arg(&base.join("repo/src/deploy.sh"));
+        assert_eq!(
+            project_root_for_file(in_repo.parent().expect("absolute path has a parent")),
+            base.join("repo").canonicalize().expect("canonical repo")
+        );
+
+        // No marker anywhere: the file's own (absolute) directory. Like
+        // find_repo_root's tests, this assumes no .git above the temp folder.
+        let plain = absolute_path_for_arg(&base.join("plain/src/deploy.sh"));
+        assert_eq!(
+            project_root_for_file(plain.parent().expect("absolute path has a parent")),
+            base.join("plain/src")
+                .canonicalize()
+                .expect("canonical dir")
+        );
+
+        // Folders that do not exist yet still yield an absolute root.
+        let fresh = absolute_path_for_arg(&base.join("plain/fresh/deploy.sh"));
+        assert_eq!(
+            project_root_for_file(fresh.parent().expect("absolute path has a parent")),
+            fresh.parent().expect("absolute path has a parent")
+        );
+
+        // `..` under an existing parent is folded away by canonicalization.
+        let dotted = absolute_path_for_arg(&base.join("plain/src/../deploy.sh"));
+        assert_eq!(
+            dotted,
+            base.join("plain")
+                .canonicalize()
+                .expect("canonical plain")
+                .join("deploy.sh")
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A new file behind a symlink resolves to the real folder, so it gets
+    /// the same path and project root an existing file there would.
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_file_under_a_symlinked_folder_resolves_to_the_real_folder() {
+        let base = unique_temp_dir("nevi_cli_path_symlink");
+        let real = base.join("real");
+        std::fs::create_dir_all(&real).expect("create real dir");
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&real, &link).expect("symlink");
+
+        let via_link = absolute_path_for_arg(&link.join("deploy.sh"));
+        assert_eq!(
+            via_link,
+            real.canonicalize()
+                .expect("canonical real")
+                .join("deploy.sh")
+        );
+
+        // An existing file resolves the same way canonicalize always has.
+        let existing = real.join("existing.rs");
+        std::fs::write(&existing, "fn main() {}\n").expect("write existing file");
+        assert_eq!(
+            absolute_path_for_arg(&link.join("existing.rs")),
+            existing.canonicalize().expect("canonical existing")
+        );
+
+        assert_eq!(
+            project_root_for_file(via_link.parent().expect("absolute path has a parent")),
+            real.canonicalize().expect("canonical real")
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// A temp folder holding `main.rs` and a "server" that is a shell script,
