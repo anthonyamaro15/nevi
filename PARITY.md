@@ -9,7 +9,7 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **374 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **55 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **374 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **153 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
 - **231 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
   - 207 verified against real Neovim (v0.11.3) by the Vim oracle
   - 23 protected by focused Nevi regression tests
