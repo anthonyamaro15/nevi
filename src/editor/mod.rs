@@ -7330,6 +7330,20 @@ impl Editor {
         self.render_damage.mark_full();
     }
 
+    /// Step to the next or previous match of the prompt's pattern without
+    /// closing the prompt (`Ctrl+g` / `Ctrl+t` there, as in Vim). The step is
+    /// taken from the cursor, so repeated presses walk the matches; the
+    /// prompt's origin stays put, so editing the pattern previews from there
+    /// again.
+    pub fn search_prompt_step(&mut self, direction: SearchDirection) {
+        let pattern = self.search.input.clone();
+        if pattern.is_empty() {
+            return;
+        }
+        self.do_search(&pattern, direction, true);
+        self.refresh_visible_search_matches(&pattern);
+    }
+
     /// Execute the current search
     pub fn execute_search(&mut self) {
         self.render_damage.mark_full();
