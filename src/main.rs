@@ -1812,8 +1812,7 @@ fn main() -> anyhow::Result<()> {
                                         // Record current position before jumping
                                         editor.record_jump();
                                         editor.open_file(path)?;
-                                        editor.goto_line(loc.line + 1); // LSP is 0-indexed
-                                        editor.cursor.col = loc.col;
+                                        editor.goto_lsp_location(loc.line, loc.col);
                                         editor.set_status(format!(
                                             "Jumped to {}",
                                             target_kind.label()
@@ -1828,8 +1827,7 @@ fn main() -> anyhow::Result<()> {
                                         // Record current position before jumping
                                         editor.record_jump();
                                         editor.open_file(path)?;
-                                        editor.goto_line(loc.line + 1);
-                                        editor.cursor.col = loc.col;
+                                        editor.goto_lsp_location(loc.line, loc.col);
                                         editor.set_status(format!(
                                             "Jumped to {} (1 of {})",
                                             target_kind.label(),
@@ -1992,8 +1990,7 @@ fn main() -> anyhow::Result<()> {
                                     if current_path.as_ref() != Some(&path) {
                                         let _ = editor.open_file(path);
                                     }
-                                    editor.goto_line(loc.line + 1);
-                                    editor.cursor.col = loc.col;
+                                    editor.goto_lsp_location(loc.line, loc.col);
                                 }
                                 editor.set_status("1 reference");
                             } else {

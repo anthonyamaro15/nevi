@@ -6141,9 +6141,7 @@ fn handle_references_picker_key(editor: &mut Editor, key: KeyEvent) {
                         if current_path.as_ref() != Some(&path) {
                             let _ = editor.open_file(path);
                         }
-                        editor.goto_line(loc.line + 1);
-                        editor.cursor.col = loc.col;
-                        editor.scroll_to_cursor();
+                        editor.goto_lsp_location(loc.line, loc.col);
                     }
                 }
             }
