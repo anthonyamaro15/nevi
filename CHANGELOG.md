@@ -15,6 +15,7 @@
 - After an LSP rename, the file explorer kept showing the changed files as unmodified, and the git signs in the gutter were not updated, until something else such as a save refreshed them. Both now update right after the rename. (#454)
 - The language server for the file named on the command line, as in `nevi main.rs`, did not start until the first key press, so diagnostics and the ready mark waited for it. If that first key was an LSP command such as `K` or `gd`, it was dropped while the server started, and the message only said the server was starting. The server now starts as soon as the file is shown, and a request made while it is still starting says `LSP: still starting, request not sent`. (#455)
 - Opening a file that does not exist yet from the command line, as in `nevi deploy.sh` in a folder with no project marker, showed `✗ bash-language-server stopped unexpectedly` and left the project tag out of the status line. The path stayed relative when it could not be resolved, so the project root was empty and the server was started with a relative root. The path is now made absolute even when the file does not exist yet, so the project root, the status line and the language server behave the same as for an existing file. (#461)
+- Picking a code action returned as a plain LSP `Command` (with `command` as a string rather than a nested object) dropped its command name and showed `Applied '<title>'` while doing nothing. Nevi now keeps the command name and reports `Action '<title>' requires server-side command`. (#458)
 
 ## 0.4.1 - 2026-11-22
 
