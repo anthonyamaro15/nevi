@@ -199,6 +199,13 @@ pub(super) const SEARCH_CASES: &[OracleCase] = &[
         initial_text: "alpha beta\nbeta gamma\n",
         keys: "/beta<C-g><C-t><CR>",
     },
+    // CTRL-G moves forward in the file even in ?. From the last line, ?foo
+    // highlights line 4; CTRL-G wraps forward to line 2.
+    OracleCase {
+        name: "prompt ctrl-g in backward search moves forward",
+        initial_text: "no\nfoo\nfoo\nfoo\nend\n",
+        keys: "G?foo<C-g><CR>",
+    },
     // Cancelling restores the position the search started from.
     OracleCase {
         name: "escape cancels and restores cursor",

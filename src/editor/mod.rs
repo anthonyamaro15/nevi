@@ -7382,20 +7382,18 @@ impl Editor {
     }
 
     /// Move to another match of the pattern being typed, without leaving the
-    /// search prompt. Vim's CTRL-G follows the search direction and CTRL-T
-    /// goes the other way. The pattern itself is left unchanged.
-    pub fn cycle_incremental_search_match(&mut self, next: bool) {
+    /// search prompt. Neovim's CTRL-G always moves forward in the file and
+    /// CTRL-T always moves backward, in both `/` and `?` prompts. The pattern
+    /// itself is left unchanged.
+    pub fn cycle_incremental_search_match(&mut self, forward: bool) {
         let pattern = self.search.input.clone();
         if pattern.is_empty() {
             return;
         }
-        let direction = match (self.search.direction, next) {
-            (SearchDirection::Forward, true) | (SearchDirection::Backward, false) => {
-                SearchDirection::Forward
-            }
-            (SearchDirection::Forward, false) | (SearchDirection::Backward, true) => {
-                SearchDirection::Backward
-            }
+        let direction = if forward {
+            SearchDirection::Forward
+        } else {
+            SearchDirection::Backward
         };
         if self.do_search(&pattern, direction, true) {
             self.search.incsearch_moved = true;
