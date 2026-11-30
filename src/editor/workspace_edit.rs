@@ -15,6 +15,7 @@ use std::path::Path;
 #[derive(Debug, Default)]
 pub struct WorkspaceEditOutcome {
     pub total_edits: usize,
+    pub skipped_edits: usize,
     pub files_changed: usize,
     /// The current buffer was edited, so the server needs a didChange for it.
     pub current_buffer_changed: bool,
@@ -25,12 +26,15 @@ pub struct WorkspaceEditOutcome {
 }
 
 impl WorkspaceEditOutcome {
-    /// Status line text for a rename that had no errors.
+    /// Counts and unsaved-buffer hints for the rename status line.
     pub fn summary(&self) -> String {
         let mut message = format!(
             "Renamed: {} edits in {} file(s)",
             self.total_edits, self.files_changed
         );
+        if self.skipped_edits > 0 {
+            message.push_str(&format!(", {} skipped", self.skipped_edits));
+        }
         if self.other_buffers_modified > 0 {
             message.push_str(&format!(
                 ", {} other buffer(s) unsaved (:wa)",
@@ -51,6 +55,9 @@ impl Editor {
         let mut other_buffers: Vec<usize> = Vec::new();
 
         for (uri, file_edits) in edits {
+            if file_edits.is_empty() {
+                continue;
+            }
             let Some(path) = crate::lsp::uri_to_path(uri) else {
                 continue;
             };
@@ -74,7 +81,10 @@ impl Editor {
             match result {
                 Ok(count) => {
                     outcome.total_edits += count;
-                    outcome.files_changed += 1;
+                    outcome.skipped_edits += file_edits.len() - count;
+                    if count > 0 {
+                        outcome.files_changed += 1;
+                    }
                 }
                 Err(err) => outcome.errors.push(format!("{}: {}", path.display(), err)),
             }
@@ -273,11 +283,21 @@ fn apply_edits_to_file(path: &Path, edits: &[TextEdit]) -> anyhow::Result<usize>
         other => other,
     });
 
+    let line_count = text.len_lines();
+    let mut applied = 0;
     for edit in &sorted_edits {
+        // Line numbers refer to the original file. An edit past its end must not
+        // become an insertion at EOF (or on a line added by another edit).
+        if edit.end_line >= line_count
+            || (edit.start_line, edit.start_col) > (edit.end_line, edit.end_col)
+        {
+            continue;
+        }
         let start = utf16_position_to_rope_char(&text, edit.start_line, edit.start_col);
         let end = utf16_position_to_rope_char(&text, edit.end_line, edit.end_col);
 
-        if start <= end && end <= text.len_chars() {
+        if start < end || (start == end && !edit.new_text.is_empty()) {
+            applied += 1;
             if start < end {
                 text.remove(start..end);
             }
@@ -287,12 +307,15 @@ fn apply_edits_to_file(path: &Path, edits: &[TextEdit]) -> anyhow::Result<usize>
         }
     }
 
+    if applied == 0 {
+        return Ok(0);
+    }
     write_file_atomically(path, |writer| {
         text.write_to(writer)?;
         Ok(())
     })?;
 
-    Ok(sorted_edits.len())
+    Ok(applied)
 }
 
 /// One edit per changed line, replacing the line body the preview matched.
@@ -569,6 +592,43 @@ mod tests {
         assert_eq!(editor.buffer().content(), "one\ntwo\nthree long line\n");
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rename_reports_only_edits_applied_to_an_unopened_file() {
+        let tmp = unique_temp_dir("nevi_partial_rename");
+        let path = tmp.join("name.rs");
+        std::fs::write(&path, "old 🦀").unwrap();
+        let edits = vec![edit(0, 0, 3, "new"), edit(0, 3, 1, "x"), edit(4, 0, 0, "x")];
+        let outcome = Editor::default().apply_workspace_edit(&[(path_to_uri(&path), edits)]);
+        assert_eq!(read(&path), "new 🦀");
+        assert_eq!(
+            outcome.summary(),
+            "Renamed: 1 edits in 1 file(s), 2 skipped"
+        );
+        assert!(outcome.errors.is_empty());
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn rename_leaves_the_file_untouched_when_all_edits_are_skipped() {
+        let tmp = unique_temp_dir("nevi_skipped_rename");
+        let path = tmp.join("name.rs");
+        std::fs::write(&path, "abc").unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000))
+            .unwrap();
+        drop(file);
+        let before = path.metadata().unwrap().modified().unwrap();
+        let outcome = Editor::default()
+            .apply_workspace_edit(&[(path_to_uri(&path), vec![edit(0, 3, 1, "x")])]);
+        assert_eq!(path.metadata().unwrap().modified().unwrap(), before);
+        assert_eq!(read(&path), "abc");
+        assert_eq!(
+            outcome.summary(),
+            "Renamed: 0 edits in 0 file(s), 1 skipped"
+        );
+        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     #[test]

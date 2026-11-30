@@ -2061,11 +2061,20 @@ fn main() -> anyhow::Result<()> {
                             } else {
                                 let outcome = editor.apply_workspace_edit(&edits);
                                 if let Some(first) = outcome.errors.first() {
-                                    editor.set_error(format!(
+                                    let mut message = format!(
                                         "Rename: {} error(s) - {}",
                                         outcome.errors.len(),
                                         first
-                                    ));
+                                    );
+                                    if outcome.skipped_edits > 0 {
+                                        message.push_str(&format!(
+                                            "; {} applied, {} skipped",
+                                            outcome.total_edits, outcome.skipped_edits
+                                        ));
+                                    }
+                                    editor.set_error(message);
+                                } else if outcome.skipped_edits > 0 {
+                                    editor.set_warning(outcome.summary());
                                 } else if outcome.total_edits > 0 {
                                     editor.set_status(outcome.summary());
                                 }
