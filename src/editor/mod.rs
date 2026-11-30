@@ -307,12 +307,15 @@ impl LastVisualSelection {
 }
 
 /// Pending Visual Block insert/append replay state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VisualBlockEdit {
     pub top: usize,
     pub bottom: usize,
     pub insert_col: usize,
     pub primary_line: usize,
+    /// Specific lines to replay on `<Esc>` for block changes (`c`/`C`), or
+    /// `None` to replay every line in `top..=bottom` (`I`/`A`).
+    pub replay_lines: Option<Vec<usize>>,
 }
 
 impl VisualSelection {
@@ -6124,16 +6127,35 @@ impl Editor {
             return;
         }
 
-        for line_idx in (block_edit.top..=block_edit.bottom).rev() {
-            if line_idx == block_edit.primary_line {
-                continue;
+        if let Some(lines) = block_edit.replay_lines.as_ref() {
+            for &line_idx in lines {
+                self.replay_visual_block_line(line_idx, &block_edit, &inserted_text);
             }
-
-            let line_len = self.buffers[self.current_buffer_idx].line_len(line_idx);
-            let insert_col = block_edit.insert_col.min(line_len);
-            self.record_change(Change::insert(line_idx, insert_col, inserted_text.clone()));
-            self.buffers[self.current_buffer_idx].insert_str(line_idx, insert_col, &inserted_text);
+        } else {
+            for line_idx in (block_edit.top..=block_edit.bottom).rev() {
+                self.replay_visual_block_line(line_idx, &block_edit, &inserted_text);
+            }
         }
+    }
+
+    fn replay_visual_block_line(
+        &mut self,
+        line_idx: usize,
+        block_edit: &VisualBlockEdit,
+        inserted_text: &str,
+    ) {
+        if line_idx == block_edit.primary_line {
+            return;
+        }
+
+        let line_len = self.buffers[self.current_buffer_idx].line_len(line_idx);
+        let insert_col = block_edit.insert_col.min(line_len);
+        self.record_change(Change::insert(
+            line_idx,
+            insert_col,
+            inserted_text.to_string(),
+        ));
+        self.buffers[self.current_buffer_idx].insert_str(line_idx, insert_col, inserted_text);
     }
 
     /// Vim's insert-mode `Ctrl+y` / `Ctrl+e`: insert the character that sits
@@ -8252,6 +8274,7 @@ impl Editor {
             bottom,
             insert_col,
             primary_line,
+            replay_lines: None,
         });
 
         self.mode = Mode::Insert;
@@ -8456,7 +8479,7 @@ impl Editor {
         self.clamp_cursor();
         self.begin_change();
 
-        let block_text = self.delete_visual_block_range(top, left, bottom, right, to_line_end);
+        let (block_text, _) = self.delete_visual_block_range(top, left, bottom, right, to_line_end);
 
         self.cursor.line = top;
         self.cursor.col = left;
@@ -8470,7 +8493,8 @@ impl Editor {
     }
 
     /// Delete a block of columns across `top..=bottom` inside an open undo group,
-    /// returning the deleted text joined by newlines in top-to-bottom order.
+    /// returning `(deleted_text, changed_lines)` where `changed_lines` lists each
+    /// affected line index in descending (`bottom..=top`) order.
     fn delete_visual_block_range(
         &mut self,
         top: usize,
@@ -8478,8 +8502,9 @@ impl Editor {
         bottom: usize,
         right: usize,
         to_line_end: bool,
-    ) -> String {
+    ) -> (String, Vec<usize>) {
         let mut deleted_lines: Vec<String> = Vec::new();
+        let mut changed_lines: Vec<usize> = Vec::new();
         for line_idx in (top..=bottom).rev() {
             let line_len = self.buffers[self.current_buffer_idx].line_len(line_idx);
             if left < line_len {
@@ -8491,6 +8516,7 @@ impl Editor {
                 if left <= actual_right {
                     let deleted = self.get_range_text(line_idx, left, line_idx, actual_right);
                     deleted_lines.push(deleted.clone());
+                    changed_lines.push(line_idx);
                     self.record_change(Change::delete(line_idx, left, deleted));
                     self.buffers[self.current_buffer_idx].delete_range(
                         line_idx,
@@ -8506,7 +8532,7 @@ impl Editor {
             }
         }
         deleted_lines.reverse();
-        deleted_lines.join("\n")
+        (deleted_lines.join("\n"), changed_lines)
     }
 
     /// Yank visual selection
@@ -8708,7 +8734,8 @@ impl Editor {
         // Keep the undo group open so insert typing and block replay commit as one change.
         self.begin_change();
 
-        let block_text = self.delete_visual_block_range(top, left, bottom, right, to_line_end);
+        let (block_text, replay_lines) =
+            self.delete_visual_block_range(top, left, bottom, right, to_line_end);
         self.registers
             .delete(None, RegisterContent::Chars(block_text), false);
 
@@ -8717,6 +8744,7 @@ impl Editor {
             bottom,
             insert_col: left,
             primary_line,
+            replay_lines: Some(replay_lines),
         });
         self.enter_insert_mode_at_change(primary_line, primary_col);
     }

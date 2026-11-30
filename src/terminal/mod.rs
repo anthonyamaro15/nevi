@@ -21001,6 +21001,41 @@ mod tests {
     }
 
     #[test]
+    fn visual_block_change_skips_short_lines_and_supports_undo() {
+        for (op, initial, expected) in [
+            (shift_key('C'), "abcdef\nx\nghijkl\n", "abXY\nx\nghXY\n"),
+            (key('c'), "abcdef\nx\nghijkl\n", "abXYdef\nx\nghXYjkl\n"),
+            (shift_key('C'), "abcdef\nab\nghijkl\n", "abXY\nab\nghXY\n"),
+            (key('c'), "abcdef\nab\nghi\n", "abXYdef\nab\nghXY\n"),
+        ] {
+            let mut editor = Editor::default();
+            editor.replace_buffer_content(initial);
+
+            handle_key(&mut editor, key('l'));
+            handle_key(&mut editor, key('l'));
+            handle_key(&mut editor, ctrl_key('v'));
+            handle_key(&mut editor, key('j'));
+            handle_key(&mut editor, key('j'));
+            handle_key(&mut editor, op);
+
+            assert_eq!(editor.mode, Mode::Insert);
+            assert_eq!((editor.cursor.line, editor.cursor.col), (0, 2));
+
+            handle_key(&mut editor, key('X'));
+            handle_key(&mut editor, key('Y'));
+            handle_key(&mut editor, esc_key());
+
+            assert_eq!(editor.mode, Mode::Normal);
+            assert_eq!(editor.buffer().content(), expected);
+            assert_eq!((editor.cursor.line, editor.cursor.col), (0, 3));
+
+            handle_key(&mut editor, key('u'));
+            assert_eq!(editor.buffer().content(), initial);
+            assert_eq!((editor.cursor.line, editor.cursor.col), (0, 2));
+        }
+    }
+
+    #[test]
     fn visual_uppercase_paste_preserves_unnamed_and_yank_registers_and_supports_undo() {
         // Charwise v + P keeps "" and "0 intact so subsequent P/p pastes the same yank.
         let mut charwise = Editor::default();

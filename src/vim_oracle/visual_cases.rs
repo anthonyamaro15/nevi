@@ -248,6 +248,26 @@ pub(super) const VISUAL_CASES: &[OracleCase] = &[
         keys: "ll<C-v>jC<Esc>",
     },
     OracleCase {
+        name: "visual block C skips short lines",
+        initial_text: "abcdef\nx\nghijkl\n",
+        keys: "ll<C-v>jjCXY<Esc>",
+    },
+    OracleCase {
+        name: "visual block C skips line ending at left edge",
+        initial_text: "abcdef\nab\nghijkl\n",
+        keys: "ll<C-v>jjCXY<Esc>",
+    },
+    OracleCase {
+        name: "visual block c skips short lines",
+        initial_text: "abcdef\nx\nghijkl\n",
+        keys: "ll<C-v>jjcXY<Esc>",
+    },
+    OracleCase {
+        name: "visual block c skips line ending at left edge",
+        initial_text: "abcdef\nab\nghi\n",
+        keys: "ll<C-v>jjcXY<Esc>",
+    },
+    OracleCase {
         name: "visual uppercase R charwise changes whole lines",
         initial_text: "alpha\nbeta\ngamma\n",
         keys: "llvjRdone<Esc>",
