@@ -1075,6 +1075,26 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         initial_text: "ab\ncd\nef\n",
         keys: "i<C-e><Esc>j.",
     },
+    OracleCase {
+        name: "dot after an insert arrow repeats the text typed after the move",
+        initial_text: "original\n",
+        keys: "ifoo<Left>bar<Esc>.",
+    },
+    OracleCase {
+        name: "dot after an insert arrow with no more typing keeps the previous insert",
+        initial_text: "original\n",
+        keys: "ifoo<Left><Esc>.",
+    },
+    OracleCase {
+        name: "a blocked insert arrow does not split dot repeat",
+        initial_text: "original\n",
+        keys: "Afoo<Right>bar<Esc>.",
+    },
+    OracleCase {
+        name: "dot after a vertical insert arrow repeats only the new text",
+        initial_text: "original\nsecond\n",
+        keys: "ifoo<Down>bar<Esc>.",
+    },
     // Insert Ctrl-O ends the insert as a change of its own (as if <Esc> was
     // typed) and the one-shot command is its own change. Text typed after
     // it is redone like an `i` command, so a typed `.` or `@a` stays text;
