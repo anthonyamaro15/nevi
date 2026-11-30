@@ -10,13 +10,13 @@ the test suite enforces, so it cannot drift from what is actually verified.
 ## Summary
 
 - **375 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **152 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **232 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 208 verified against real Neovim (v0.11.3) by the Vim oracle
+- **233 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 209 verified against real Neovim (v0.11.3) by the Vim oracle
   - 23 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **729 oracle cases**: motions (169), editing (244), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (51), text-objects (30), undo-redo (2), viewport (16), visual (29)
+- **733 oracle cases**: motions (169), editing (244), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (51), text-objects (30), undo-redo (2), viewport (16), visual (33)
 - **0 tracked coverage gaps**
-- **260 of 477 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **261 of 478 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -155,6 +155,7 @@ claim protection.
 | `<C-v>` | Block visual mode | `visual block delete` |
 | `Esc` | Exit visual mode | `escape cancels visual selection` |
 | `gv` | Reselect last visual selection | `reselect last visual selection` |
+| `_` | Extend selection to the first nonblank | `visual underscore deletes back to the first nonblank` |
 | `u` | Lowercase selection | `visual lowercase charwise` |
 | `U` | Uppercase selection | `visual uppercase linewise` |
 | `~` | Toggle case of selection | `visual toggle case block` |

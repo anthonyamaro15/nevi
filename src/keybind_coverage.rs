@@ -496,6 +496,11 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "Reselect last visual selection",
         "reselect last visual selection",
     ),
+    visual_oracle(
+        "_",
+        "Extend selection to the first nonblank",
+        "visual underscore deletes back to the first nonblank",
+    ),
     // Operators pressed inside visual mode.
     visual_oracle("u", "Lowercase selection", "visual lowercase charwise"),
     visual_oracle("U", "Uppercase selection", "visual uppercase linewise"),

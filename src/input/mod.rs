@@ -495,9 +495,9 @@ impl InputState {
     }
 
     /// Process a digit for count accumulation
-    fn accumulate_count(&mut self, digit: char) {
+    pub(crate) fn accumulate_count(&mut self, digit: char) {
         let d = digit.to_digit(10).unwrap() as usize;
-        self.count = Some(self.count.unwrap_or(0) * 10 + d);
+        self.count = Some(self.count.unwrap_or(0).saturating_mul(10).saturating_add(d));
     }
 
     /// Process a key in normal mode

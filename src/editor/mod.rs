@@ -8282,6 +8282,7 @@ impl Editor {
                 cursor_col: self.cursor.col,
             });
         }
+        self.input_state.count = None;
         self.mode = Mode::Normal;
         self.render_damage.mark_full();
     }

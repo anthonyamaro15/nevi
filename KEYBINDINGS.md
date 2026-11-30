@@ -476,6 +476,7 @@ Moving the cursor cancels that restoration and counted replay history.
 |-----|--------|
 | `Esc` | Exit visual mode |
 | `Ctrl+z` | Exit visual mode and suspend to the shell |
+| `_` | Extend the selection to the first nonblank; a count moves to the count-th line starting at the cursor |
 | `d` | Delete selection |
 | `c` | Change selection |
 | `y` | Yank selection |

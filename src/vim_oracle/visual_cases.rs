@@ -6,6 +6,26 @@ use super::OracleCase;
 /// cursor position after each operator is part of the snapshot, so these
 /// also pin where Vim leaves the cursor.
 pub(super) const VISUAL_CASES: &[OracleCase] = &[
+    OracleCase {
+        name: "visual underscore deletes back to the first nonblank",
+        initial_text: "  alpha\n",
+        keys: "$v_d",
+    },
+    OracleCase {
+        name: "visual counted underscore extends to the target line",
+        initial_text: "alpha\n  beta\ngamma\n",
+        keys: "v2_d",
+    },
+    OracleCase {
+        name: "visual zero without a count selects back to column zero",
+        initial_text: "  alpha\n",
+        keys: "$v0d",
+    },
+    OracleCase {
+        name: "visual count ending in zero extends horizontally",
+        initial_text: "abcdefghijklmnop\n",
+        keys: "v10ld",
+    },
     // Case operators.
     OracleCase {
         name: "visual lowercase charwise",
