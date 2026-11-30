@@ -1003,6 +1003,20 @@ desc = "Replay last executed macro"
 status = "implemented"
 vim_default = true
 
+[[normal.macros]]
+key = "Q"
+action = "replay_last_recorded_macro"
+desc = "Replay the last recorded macro"
+status = "implemented"
+vim_default = true
+
+[[normal.macros]]
+key = "{n}Q"
+action = "replay_last_recorded_macro_count"
+desc = "Replay the last recorded macro n times"
+status = "implemented"
+vim_default = true
+
 # ----------------------------------------------------------------------------
 # Search
 # ----------------------------------------------------------------------------

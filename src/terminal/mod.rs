@@ -7137,6 +7137,14 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
             }
         }
 
+        KeyAction::ReplayLastRecordedMacro(count) => {
+            if let Some(register) = editor.macros.last_recorded() {
+                play_macro(editor, register, count);
+            } else {
+                editor.set_status("No macro recorded");
+            }
+        }
+
         KeyAction::EnterInsert(pos, count) => {
             match pos {
                 InsertPosition::AtCursor => editor.enter_insert_mode(),
@@ -20364,6 +20372,55 @@ mod tests {
         handle_key(&mut editor, key('p'));
 
         assert_eq!(editor.buffer().content(), "xbuffers\n");
+    }
+
+    #[test]
+    fn shift_q_replays_the_last_recorded_macro_not_the_last_played() {
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("abcd\n");
+
+        // qa x q, then qb l q: b is recorded last.
+        for k in [key('q'), key('a'), key('x'), key('q')] {
+            handle_key(&mut editor, k);
+        }
+        for k in [key('q'), key('b'), key('l'), key('q')] {
+            handle_key(&mut editor, k);
+        }
+        assert_eq!(editor.buffer().content(), "bcd\n");
+        assert_eq!(editor.cursor.col, 1);
+
+        // Playing a makes it the last played, but Q still replays b.
+        handle_key(&mut editor, key('0'));
+        handle_key(&mut editor, key('@'));
+        handle_key(&mut editor, key('a'));
+        assert_eq!(editor.buffer().content(), "cd\n");
+        handle_key(&mut editor, shift_key('Q'));
+        assert_eq!(editor.buffer().content(), "cd\n");
+        assert_eq!(editor.cursor.col, 1);
+    }
+
+    #[test]
+    fn counted_shift_q_replays_the_last_recorded_macro() {
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("abcdef\n");
+
+        for k in [key('q'), key('a'), key('x'), key('q')] {
+            handle_key(&mut editor, k);
+        }
+        handle_key(&mut editor, key('3'));
+        handle_key(&mut editor, shift_key('Q'));
+        assert_eq!(editor.buffer().content(), "ef\n");
+    }
+
+    #[test]
+    fn shift_q_with_nothing_recorded_reports_that() {
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("abc\n");
+
+        handle_key(&mut editor, shift_key('Q'));
+
+        assert_eq!(editor.buffer().content(), "abc\n");
+        assert_eq!(editor.status_message.as_deref(), Some("No macro recorded"));
     }
 
     #[test]

@@ -418,6 +418,16 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
     ),
     vim_oracle("@@", "Replay last executed macro", "replay last macro"),
     vim_oracle("{n}@{a-z}", "Play macro n times", "counted macro play"),
+    vim_oracle(
+        "Q",
+        "Replay the last recorded macro",
+        "Q replays the last recorded macro",
+    ),
+    vim_oracle(
+        "{n}Q",
+        "Replay the last recorded macro n times",
+        "counted Q replays the last recorded macro",
+    ),
     vim_oracle("\"a", "Named registers", "named register yank and paste"),
     vim_oracle("\"A", "Append to named registers", "named register append"),
     vim_oracle(

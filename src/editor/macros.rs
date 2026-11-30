@@ -12,6 +12,8 @@ pub struct MacroState {
     current_recording: Vec<KeyEvent>,
     /// Last executed macro register (for @@)
     last_executed: Option<char>,
+    /// Last register recorded into (for Q)
+    last_recorded: Option<char>,
 }
 
 impl MacroState {
@@ -43,6 +45,7 @@ impl MacroState {
                 self.macros.insert(register, self.current_recording.clone());
             }
             self.current_recording.clear();
+            self.last_recorded = Some(register);
         }
     }
 
@@ -81,6 +84,11 @@ impl MacroState {
     /// Get the last executed macro register
     pub fn last_executed(&self) -> Option<char> {
         self.last_executed
+    }
+
+    /// Get the register recorded into last (for Q)
+    pub fn last_recorded(&self) -> Option<char> {
+        self.last_recorded
     }
 
     /// Set the last executed macro register

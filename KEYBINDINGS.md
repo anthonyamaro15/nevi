@@ -389,6 +389,8 @@ Record and replay sequences of commands.
 | `@{a-z}` | Play macro from register |
 | `@@` | Replay last executed macro |
 | `{n}@{a-z}` | Play macro n times |
+| `Q` | Replay the last recorded macro |
+| `{n}Q` | Replay the last recorded macro n times |
 
 > **Example:** `qa` starts recording into register `a`. Make your edits, press `q` to stop. Then `@a` replays it. `5@a` replays it 5 times.
 
