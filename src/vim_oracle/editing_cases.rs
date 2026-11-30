@@ -1340,4 +1340,9 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         initial_text: "a\nb\nc\n",
         keys: ":3<CR>gg@:gg@@",
     },
+    OracleCase {
+        name: "counted at colon undoes as one step",
+        initial_text: "aaaa\n",
+        keys: ":s/a/b/<CR>3@:u",
+    },
 ];

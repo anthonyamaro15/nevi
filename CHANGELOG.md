@@ -4,7 +4,7 @@
 
 ### Vim Compatibility
 
-- `@:` repeats the last Ex command, and `@@` repeats that command again. A count runs it that many times. (#467)
+- `@:` repeats the last Ex command run this session, and `@@` repeats it again. A count runs it that many times, and one `u` undoes all of them. A command saved in the history from an earlier session is not repeated: with none run yet, `@:` shows "No previous command line". `.` after `@:` repeats the last change, not the command. (#467) Verified against real Neovim.
 - `_` moves to the first nonblank character of the current line. With a count it moves down one fewer line than the count, and operators such as `d_` act on whole lines. It also extends a Visual selection. (#466)
 
 ### Interface

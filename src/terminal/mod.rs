@@ -10128,25 +10128,29 @@ fn close_pane_or_quit(editor: &mut Editor) -> CommandResult {
 
 /// `@:` runs the last Ex command again. `@@` does the same after that,
 /// because the last `@` is recorded as register `:`. A count runs it that
-/// many times.
+/// many times, as one undo step.
 fn repeat_last_ex_command(editor: &mut Editor, count: usize) {
-    let Some(command) = editor.command_line.history.last().cloned() else {
+    let Some(command) = editor.command_line.last_executed.clone() else {
         editor.set_status("No previous command line");
         return;
     };
 
     // `:` is not a macro register. @@ checks for it before playing a register.
     editor.macros.set_last_executed(':');
+    // The command is already in the history, so skip execute() and its save.
+    editor
+        .undo_stack
+        .begin_compound_group(editor.cursor.line, editor.cursor.col);
     for _ in 0..count.max(1) {
         if editor.should_quit {
             break;
         }
-        editor.command_line.input = command.clone();
-        editor.command_line.cursor = command.chars().count();
-        let cmd = editor.command_line.execute();
         editor.mode = Mode::Normal;
-        execute_command(editor, cmd);
+        execute_command(editor, parse_command(&command));
     }
+    editor
+        .undo_stack
+        .end_compound_group(editor.cursor.line, editor.cursor.col);
 }
 
 fn execute_command(editor: &mut Editor, cmd: Command) {
@@ -20455,6 +20459,45 @@ mod tests {
             editor.status_message.as_deref(),
             Some("No previous command line")
         );
+    }
+
+    #[test]
+    fn at_colon_ignores_history_from_a_previous_session() {
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("a\nb\n");
+        editor.cursor.line = 1;
+        // History loaded from disk, but no command run yet this session.
+        editor.command_line.history = vec!["q".to_string()];
+
+        handle_key(&mut editor, key('@'));
+        handle_key(&mut editor, key(':'));
+
+        assert!(!editor.should_quit);
+        assert_eq!(editor.cursor.line, 1);
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("No previous command line")
+        );
+    }
+
+    #[test]
+    fn counted_at_colon_undoes_as_one_step() {
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("aaaa\n");
+
+        for c in ":s/a/b/".chars() {
+            handle_key(&mut editor, key(c));
+        }
+        press_enter(&mut editor);
+        assert_eq!(editor.buffer().content(), "baaa\n");
+
+        handle_key(&mut editor, key('3'));
+        handle_key(&mut editor, key('@'));
+        handle_key(&mut editor, key(':'));
+        assert_eq!(editor.buffer().content(), "bbbb\n");
+
+        handle_key(&mut editor, key('u'));
+        assert_eq!(editor.buffer().content(), "baaa\n");
     }
 
     #[test]
