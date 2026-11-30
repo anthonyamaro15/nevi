@@ -16,7 +16,7 @@ the test suite enforces, so it cannot drift from what is actually verified.
   - 1 covered as default-keymap plumbing with dedicated tests
 - **720 oracle cases**: motions (164), editing (244), increment (31), insert-entry (17), linewise-operators (44), marks (45), open-line (20), replace (27), search (51), text-objects (30), undo-redo (2), viewport (16), visual (29)
 - **0 tracked coverage gaps**
-- **259 of 476 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **259 of 478 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -294,7 +294,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>217 untracked rows</summary>
+<summary>219 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -306,6 +306,8 @@ rows may already be covered compositionally.)
 | `>{motion}` | Indent with motion (e.g., `>j` indents current and next line) |
 | `<{motion}` | Dedent with motion |
 | `==` | Auto-indent current line |
+| `Ctrl+g` | Step to the next match, without leaving the prompt |
+| `Ctrl+t` | Step to the previous match, without leaving the prompt |
 | `Up` | Navigate to previous search history entry |
 | `Down` | Navigate to next search history entry |
 | `m{A-Z}` | Set global mark (works across files) |

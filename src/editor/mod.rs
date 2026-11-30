@@ -396,6 +396,12 @@ pub struct SearchState {
     /// wherever the previous keystroke moved the cursor), and cancelling or
     /// failing the search restores this position.
     pub origin: Option<SearchOrigin>,
+    /// A `Ctrl+g` / `Ctrl+t` step moved the cursor deliberately away from
+    /// `origin`. While this is set, accepting the prompt keeps the stepped
+    /// match instead of re-running the pattern from the origin, and further
+    /// typing evaluates the new pattern from where the step landed. Cancelling
+    /// still restores the origin.
+    pub stepped: bool,
 }
 
 /// Position saved when a `/` or `?` prompt opens, restored on cancel/failure.
@@ -427,6 +433,7 @@ impl SearchState {
         self.pending_register = false;
         self.match_stats = None;
         self.origin = None;
+        self.stepped = false;
     }
 
     /// Start a new search
@@ -439,6 +446,7 @@ impl SearchState {
         self.pending_register = false;
         self.match_stats = None;
         self.origin = None;
+        self.stepped = false;
     }
 
     /// Insert a character at cursor (cursor is character index, not byte index)
@@ -7312,7 +7320,13 @@ impl Editor {
         let pattern = self.search.input.clone();
         // Evaluate the whole pattern from the origin every keystroke; when
         // it stops matching (or is emptied), the view snaps back there.
-        self.restore_search_origin();
+        // After a `Ctrl+g` / `Ctrl+t` step the cursor sits on the match the
+        // user chose, so the new pattern is evaluated from there instead and
+        // the step survives the keystroke. The origin is left intact, so Esc
+        // still returns to where the prompt opened.
+        if !self.search.stepped {
+            self.restore_search_origin();
+        }
         if pattern.is_empty() {
             self.search_matches.clear();
             self.render_damage.mark_full();
@@ -7340,7 +7354,12 @@ impl Editor {
         if pattern.is_empty() {
             return;
         }
-        self.do_search(&pattern, direction, true);
+        if self.do_search(&pattern, direction, true) {
+            // The step is now the match the user is looking at, so accepting
+            // the prompt keeps it and further typing continues from here. The
+            // origin is untouched, so Esc still returns to where `/` opened.
+            self.search.stepped = true;
+        }
         self.refresh_visible_search_matches(&pattern);
     }
 
@@ -7350,23 +7369,32 @@ impl Editor {
         let direction = self.search.direction;
         if let Some(pattern) = self.search.execute() {
             self.mode = Mode::Normal;
-            // The final search runs from the origin, like the incremental
-            // preview: the match the user saw is the match they get, and a
-            // failed pattern leaves the cursor where the prompt opened.
-            self.restore_search_origin();
-            if self.do_search(&pattern, direction, true) {
+            if self.search.stepped {
+                // `Ctrl+g` / `Ctrl+t` already put the cursor on the match the
+                // user chose. Re-running the pattern from the origin here would
+                // jump back to the first match and throw the step away.
                 self.refresh_visible_search_matches(&pattern);
                 self.update_search_match_stats(&pattern);
             } else {
-                self.search_matches.clear();
-                self.search.match_stats = None;
-                self.set_status(format!("Pattern not found: {}", pattern));
+                // The final search runs from the origin, like the incremental
+                // preview: the match the user saw is the match they get, and a
+                // failed pattern leaves the cursor where the prompt opened.
+                self.restore_search_origin();
+                if self.do_search(&pattern, direction, true) {
+                    self.refresh_visible_search_matches(&pattern);
+                    self.update_search_match_stats(&pattern);
+                } else {
+                    self.search_matches.clear();
+                    self.search.match_stats = None;
+                    self.set_status(format!("Pattern not found: {}", pattern));
+                }
             }
         } else {
             self.mode = Mode::Normal;
             self.set_status("No previous search pattern");
         }
         self.search.origin = None;
+        self.search.stepped = false;
     }
 
     /// Search for next occurrence (n)
