@@ -396,6 +396,11 @@ pub struct SearchState {
     /// wherever the previous keystroke moved the cursor), and cancelling or
     /// failing the search restores this position.
     pub origin: Option<SearchOrigin>,
+    /// The prompt cursor was moved with CTRL-G or CTRL-T (`:h /_CTRL-G`).
+    /// Enter accepts that match instead of searching again from the origin.
+    /// A later edit of the pattern clears it, because that edit is evaluated
+    /// from the origin again.
+    pub incsearch_moved: bool,
 }
 
 /// Position saved when a `/` or `?` prompt opens, restored on cancel/failure.
@@ -427,6 +432,7 @@ impl SearchState {
         self.pending_register = false;
         self.match_stats = None;
         self.origin = None;
+        self.incsearch_moved = false;
     }
 
     /// Start a new search
@@ -439,6 +445,7 @@ impl SearchState {
         self.pending_register = false;
         self.match_stats = None;
         self.origin = None;
+        self.incsearch_moved = false;
     }
 
     /// Insert a character at cursor (cursor is character index, not byte index)
@@ -7309,6 +7316,9 @@ impl Editor {
     /// Search navigation still scans the whole buffer, but highlight storage
     /// is limited to visible rows so rendering stays bounded.
     pub fn update_incremental_search(&mut self) {
+        // Editing the pattern throws away a CTRL-G / CTRL-T offset. The new
+        // text is judged from the origin, same as every other keystroke.
+        self.search.incsearch_moved = false;
         let pattern = self.search.input.clone();
         // Evaluate the whole pattern from the origin every keystroke; when
         // it stops matching (or is emptied), the view snaps back there.
@@ -7334,8 +7344,18 @@ impl Editor {
     pub fn execute_search(&mut self) {
         self.render_damage.mark_full();
         let direction = self.search.direction;
+        let moved = self.search.incsearch_moved;
         if let Some(pattern) = self.search.execute() {
             self.mode = Mode::Normal;
+            // CTRL-G / CTRL-T already left the cursor on the chosen match.
+            // Searching again from the origin would jump back to the first one.
+            if moved {
+                self.refresh_visible_search_matches(&pattern);
+                self.update_search_match_stats(&pattern);
+                self.search.origin = None;
+                self.search.incsearch_moved = false;
+                return;
+            }
             // The final search runs from the origin, like the incremental
             // preview: the match the user saw is the match they get, and a
             // failed pattern leaves the cursor where the prompt opened.
@@ -7359,6 +7379,27 @@ impl Editor {
     pub fn search_next(&mut self, count: usize) {
         let direction = self.search.last_direction;
         self.repeat_search(direction, count);
+    }
+
+    /// Move to another match of the pattern being typed, without leaving the
+    /// search prompt. Neovim's CTRL-G always moves forward in the file and
+    /// CTRL-T always moves backward, in both `/` and `?` prompts. The pattern
+    /// itself is left unchanged.
+    pub fn cycle_incremental_search_match(&mut self, forward: bool) {
+        let pattern = self.search.input.clone();
+        if pattern.is_empty() {
+            return;
+        }
+        let direction = if forward {
+            SearchDirection::Forward
+        } else {
+            SearchDirection::Backward
+        };
+        if self.do_search(&pattern, direction, true) {
+            self.search.incsearch_moved = true;
+            self.refresh_visible_search_matches(&pattern);
+        }
+        self.render_damage.mark_full();
     }
 
     /// Search for previous occurrence (N)
