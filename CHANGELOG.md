@@ -10,6 +10,7 @@
 
 - LSP rename now reports skipped edits to unopened files and leaves the file untouched when none of its edits apply. (#460)
 
+- While the `/` or `?` prompt was open, an unhandled `Ctrl` chord typed its letter into the pattern, so `Ctrl+g` and `Ctrl+t` inserted `g` and `t` instead of stepping through matches. They now step to the next and previous match without closing the prompt, as in Vim. The step survives `Enter` and further typing, because both used to re-run the pattern from where the prompt opened, and `Esc` still returns there. A `Ctrl+Alt` chord, which is how some terminals send AltGr characters such as `@` and `{`, keeps typing its character. (#474)
 - `:vs file` and `:sp file` now reuse an already-open buffer instead of creating a second copy. Edits are shared between panes, including when a file is named through a relative path or symlink. (#451)
 - An LSP rename could apply every edit twice when the server sent both `changes` and `documentChanges`, which corrupted the renamed text. Nevi now reads `documentChanges` when it is present, and edits to the same file are applied together. (#450)
 - A code action had the same problem: when the server sent both `changes` and `documentChanges`, its edits were applied twice, and separate entries for one file could land on the wrong line. Code actions now read their edits the same way as rename. (#453)

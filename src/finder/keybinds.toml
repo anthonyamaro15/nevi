@@ -2626,6 +2626,20 @@ status = "implemented"
 vim_default = true
 
 [[search.editing]]
+key = "<C-g>"
+action = "search_prompt_step_forward"
+desc = "Step to the next match without leaving the search prompt"
+status = "implemented"
+vim_default = true
+
+[[search.editing]]
+key = "<C-t>"
+action = "search_prompt_step_backward"
+desc = "Step to the previous match without leaving the search prompt"
+status = "implemented"
+vim_default = true
+
+[[search.editing]]
 key = "<Up>"
 action = "search_prompt_history_prev"
 desc = "Navigate to previous search history entry"
