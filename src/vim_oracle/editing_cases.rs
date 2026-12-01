@@ -1345,4 +1345,9 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         initial_text: "aaaa\n",
         keys: ":s/a/b/<CR>3@:u",
     },
+    OracleCase {
+        name: "dot after at colon repeats the last normal change",
+        initial_text: "aaaa\n",
+        keys: ":s/a/b/<CR>x@:.",
+    },
 ];

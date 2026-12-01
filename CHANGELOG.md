@@ -13,6 +13,7 @@
 
 ### Fixed
 
+- After a macro or a counted `@:` that switched buffers, such as one holding `:bn`, the buffer it left kept an undo group open, so the next edits there were undone together. Leaving a buffer now closes its open undo group. (#467)
 - LSP rename now reports skipped edits to unopened files and leaves the file untouched when none of its edits apply. (#460)
 
 - `:vs file` and `:sp file` now reuse an already-open buffer instead of creating a second copy. Edits are shared between panes, including when a file is named through a relative path or symlink. (#451)

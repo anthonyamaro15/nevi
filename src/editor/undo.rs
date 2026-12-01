@@ -250,6 +250,14 @@ impl UndoStack {
         self.last_edit_time = None;
     }
 
+    /// Close whatever group is open, compound groups included. Called when
+    /// the editor leaves this stack's buffer: a group opened on one buffer
+    /// must not stay open there while edits happen in another.
+    pub fn close_open_groups(&mut self, cursor_line: usize, cursor_col: usize) {
+        self.compound_group_depth = 0;
+        self.finish_undo_group(cursor_line, cursor_col);
+    }
+
     /// Start a compound undo group that nested edit commands cannot split.
     pub fn begin_compound_group(&mut self, cursor_line: usize, cursor_col: usize) {
         if self.compound_group_depth == 0 {

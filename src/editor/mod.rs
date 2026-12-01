@@ -3414,6 +3414,12 @@ impl Editor {
     }
 
     fn save_current_undo_stack(&mut self) {
+        // Leaving this buffer (or saving its state on the way out): a group
+        // still open here, such as the compound group of a counted `@:` or a
+        // macro that switches buffers, would otherwise stay open and swallow
+        // the next edits made here into one undo step.
+        self.undo_stack
+            .close_open_groups(self.cursor.line, self.cursor.col);
         if let Some(stack) = self.undo_stacks.get_mut(self.current_buffer_idx) {
             *stack = self.undo_stack.clone();
         }
