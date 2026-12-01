@@ -8479,7 +8479,7 @@ impl Editor {
         self.clamp_cursor();
         self.begin_change();
 
-        let (block_text, _) = self.delete_visual_block_range(top, left, bottom, right, to_line_end);
+        let block_text = self.delete_visual_block_range(top, left, bottom, right, to_line_end);
 
         self.cursor.line = top;
         self.cursor.col = left;
@@ -8493,8 +8493,7 @@ impl Editor {
     }
 
     /// Delete a block of columns across `top..=bottom` inside an open undo group,
-    /// returning `(deleted_text, changed_lines)` where `changed_lines` lists each
-    /// affected line index in descending (`bottom..=top`) order.
+    /// returning the deleted text joined by newlines in top-to-bottom order.
     fn delete_visual_block_range(
         &mut self,
         top: usize,
@@ -8502,9 +8501,8 @@ impl Editor {
         bottom: usize,
         right: usize,
         to_line_end: bool,
-    ) -> (String, Vec<usize>) {
+    ) -> String {
         let mut deleted_lines: Vec<String> = Vec::new();
-        let mut changed_lines: Vec<usize> = Vec::new();
         for line_idx in (top..=bottom).rev() {
             let line_len = self.buffers[self.current_buffer_idx].line_len(line_idx);
             if left < line_len {
@@ -8516,7 +8514,6 @@ impl Editor {
                 if left <= actual_right {
                     let deleted = self.get_range_text(line_idx, left, line_idx, actual_right);
                     deleted_lines.push(deleted.clone());
-                    changed_lines.push(line_idx);
                     self.record_change(Change::delete(line_idx, left, deleted));
                     self.buffers[self.current_buffer_idx].delete_range(
                         line_idx,
@@ -8532,7 +8529,7 @@ impl Editor {
             }
         }
         deleted_lines.reverse();
-        (deleted_lines.join("\n"), changed_lines)
+        deleted_lines.join("\n")
     }
 
     /// Yank visual selection
@@ -8734,8 +8731,14 @@ impl Editor {
         // Keep the undo group open so insert typing and block replay commit as one change.
         self.begin_change();
 
-        let (block_text, replay_lines) =
-            self.delete_visual_block_range(top, left, bottom, right, to_line_end);
+        // Replay typed insert text onto every line reaching at least `left`
+        // (matching Vim/Neovim `is_short = vcol < start_vcol`), recorded before
+        // deletion shrinks affected lines.
+        let replay_lines: Vec<usize> = (top..=bottom)
+            .rev()
+            .filter(|&line_idx| self.buffer().line_len(line_idx) >= left)
+            .collect();
+        let block_text = self.delete_visual_block_range(top, left, bottom, right, to_line_end);
         self.registers
             .delete(None, RegisterContent::Chars(block_text), false);
 

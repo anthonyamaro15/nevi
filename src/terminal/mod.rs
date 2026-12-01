@@ -21002,11 +21002,13 @@ mod tests {
 
     #[test]
     fn visual_block_change_skips_short_lines_and_supports_undo() {
+        // Lines shorter than `left` (`x`) are skipped; lines ending right at
+        // `left` (`ab`, len == 2) append at `left`, matching Neovim.
         for (op, initial, expected) in [
             (shift_key('C'), "abcdef\nx\nghijkl\n", "abXY\nx\nghXY\n"),
             (key('c'), "abcdef\nx\nghijkl\n", "abXYdef\nx\nghXYjkl\n"),
-            (shift_key('C'), "abcdef\nab\nghijkl\n", "abXY\nab\nghXY\n"),
-            (key('c'), "abcdef\nab\nghi\n", "abXYdef\nab\nghXY\n"),
+            (shift_key('C'), "abcdef\nab\nghijkl\n", "abXY\nabXY\nghXY\n"),
+            (key('c'), "abcdef\nab\nghi\n", "abXYdef\nabXY\nghXY\n"),
         ] {
             let mut editor = Editor::default();
             editor.replace_buffer_content(initial);

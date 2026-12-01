@@ -253,7 +253,7 @@ pub(super) const VISUAL_CASES: &[OracleCase] = &[
         keys: "ll<C-v>jjCXY<Esc>",
     },
     OracleCase {
-        name: "visual block C skips line ending at left edge",
+        name: "visual block C appends to line ending at left edge",
         initial_text: "abcdef\nab\nghijkl\n",
         keys: "ll<C-v>jjCXY<Esc>",
     },
@@ -263,7 +263,7 @@ pub(super) const VISUAL_CASES: &[OracleCase] = &[
         keys: "ll<C-v>jjcXY<Esc>",
     },
     OracleCase {
-        name: "visual block c skips line ending at left edge",
+        name: "visual block c appends to line ending at left edge",
         initial_text: "abcdef\nab\nghi\n",
         keys: "ll<C-v>jjcXY<Esc>",
     },
