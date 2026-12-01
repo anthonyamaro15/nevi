@@ -86,11 +86,11 @@ jobs:
       - name: Report release binary size
         run: du -sh target/release/nevi
 
-  # Only the URL opener tests run here: the full suite has never been run on
-  # Windows. `cargo test` still builds the whole crate and the binary, so this
-  # also catches a Windows build break.
-  windows-url-open:
-    name: URL opener on Windows
+  # The full suite, without the perf budget guards or the Neovim oracle.
+  # Tests that can't pass on Windows yet are ignored there with
+  # `#[cfg_attr(windows, ignore = "...")]`; WINDOWS.md lists them by cause.
+  windows:
+    name: Test on Windows
     runs-on: windows-latest
     timeout-minutes: 45
 
@@ -103,5 +103,5 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
 
-      - name: Run URL opener tests
-        run: cargo test url_open_ -- --nocapture
+      - name: Run Rust tests
+        run: cargo test --quiet

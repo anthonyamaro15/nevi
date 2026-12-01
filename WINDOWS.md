@@ -2,10 +2,14 @@
 
 Tracking issue: [#123](https://github.com/anthonyamaro15/nevi/issues/123).
 
-CI builds Windows and runs only the `gx` URL opener tests there (the
-`windows-url-open` job in `.github/workflows/rust.yml`). The full suite still
-runs on macOS and Linux only, so most regressions here won't be caught
-automatically.
+CI runs the full `cargo test` suite on `windows-latest` (the `windows` job in
+`.github/workflows/rust.yml`), without the perf budget guards or the Neovim
+oracle. Tests that can't pass on Windows yet are skipped there with
+`#[cfg_attr(windows, ignore = "...")]`, and are listed below by cause so each
+fix can un-ignore its group. They still run on macOS and Linux.
+
+`.gitattributes` checks text files out with LF on every platform: some tests
+`include_str!` repo files and compare them byte for byte.
 
 ## Windows-specific gaps found so far
 
@@ -27,10 +31,81 @@ automatically.
 
 ## Still open
 
-- The Windows CI job runs only the URL opener tests, so the above was only
-  verified by running the suite locally on Windows.
-- Job control (`Ctrl-Z` suspend, `:stop`) is a no-op on Windows (no SIGTSTP);
-  `:!` and lazygit-style external commands still work since they don't depend
-  on it.
+- Job control (`Ctrl-Z` suspend, `:stop`) is a no-op on Windows (no SIGTSTP).
+- `:!cmd` and `:LazyGit` run through `sh -c` (`run_external_process` in
+  `src/terminal/mod.rs`), so they only work when an `sh` is on `PATH`, for
+  example from Git for Windows.
+- The floating terminal starts `$SHELL`, falling back to `/bin/sh`. Without
+  `SHELL` set (PowerShell, cmd) it fails to start. With it set (Git Bash) it
+  starts, but closing a session can hang (see below).
 - Anything outside manual testing of normal/insert mode and the terminal
   hand-off above is unverified on Windows.
+
+## Tests ignored on Windows
+
+Product bugs, to fix and then un-ignore:
+
+- **Closing a floating terminal hangs.** `FloatingTerminal` close joins a
+  reader thread that never sees EOF under ConPTY (seen with `SHELL` set):
+  `floating_terminal::tests::terminal_session_control_shortcuts_manage_sessions`,
+  `terminal::tests::floating_terminal_minimal_uses_square_corners`,
+  `terminal::tests::floating_terminal_rich_uses_glyph_table_corners_and_title_icon`,
+  `terminal::tests::terminal_only_frame_replaces_every_underlying_popup_cell`,
+  `terminal::tests::terminal_only_render_hides_cursor_without_synchronized_updates`.
+- **Floating terminal falls back to `/bin/sh`** when `SHELL` is unset, so
+  the session fails to spawn:
+  `floating_terminal::tests::terminal_session_control_shortcuts_follow_configured_keys`,
+  `terminal::tests::floating_terminal_wide_glyph_does_not_overflow_right_border`,
+  `terminal::tests::leader_terminal_rename_prefills_active_session_command`,
+  `terminal::tests::terminal_only_render_writes_one_complete_frame`.
+  These pass from Git Bash, where `SHELL` is set.
+- **External commands need `sh`:**
+  `terminal::tests::suspend::external_commands_use_the_same_hand_off_as_suspend`.
+- **Verbatim paths.** `canonicalize()` returns `\\?\C:\...`, which never
+  matches the `C:/...` paths git2 reports. The CLI canonicalizes path
+  arguments, so a real session hits this too:
+  `editor::tests::background_git_status_scan_populates_explorer_markers`,
+  `editor::tests::git_changes_picker_clears_diff_preview_when_filter_has_no_selection`,
+  `editor::tests::rename_into_a_file_that_is_not_open_marks_it_modified_in_the_explorer`,
+  `editor::tests::update_all_git_diffs_recomputes_against_new_head`.
+- **Path separators.** Project-relative paths are shown as `src\a.rs`, and
+  picker rows only shorten paths at `/`:
+  `dashboard::tests::recent_entries_show_project_relative_path_and_label`,
+  `finder::file_picker::tests::custom_ignore_patterns_exclude_files_under_ignored_directories`,
+  `finder::tests::open_files_streams_and_sorts_alphabetically_on_finish`,
+  `editor::tests::project_replace_preview_opens_read_only_buffer_without_mutating_files`,
+  `terminal::tests::lsp_pickers::references_show_each_line_of_code_with_the_symbol_title`.
+- **Case-only rename.** `is_same_file` falls back to comparing paths off Unix,
+  so `Notes.txt` to `notes.txt` is refused as an overwrite:
+  `terminal::tests::rename_file_command_allows_a_case_only_rename`.
+- **External changes can be missed (flaky).** `Buffer::has_external_changes`
+  only checks `mtime > last_mtime`. Windows file times come from a coarse
+  clock, so a write in the same tick as the editor's own is missed and a
+  plain `:w` overwrites it. About 1 in 6 isolated runs failed:
+  `save_runtime::tests::force_intent_survives_lsp_success_failure_and_timeout`
+  (binary).
+- **ruby-lsp lookup.** The stand-in `ruby` is a `#!/bin/sh` script, and the
+  resolver has no `PATHEXT` lookup, so it would not find `ruby.exe` either:
+  `command_resolver::tests::ruby_lsp_resolves_from_ruby_gem_bindir_when_not_on_path`.
+
+Test fixtures that assume Unix:
+
+- **Unix tools as stand-in formatters or language servers** (`sh`, `sed`,
+  `cat`, `false`). They pass from Git Bash, whose `PATH` has them, and fail
+  from PowerShell:
+  `editor::formatting::tests::{explicit_format_shares_resolver_without_saving, formatter_policy_prefers_external_without_error_fallback, hidden_formatting_preserves_active_editor_state}`,
+  `editor::save::tests::save_rechecks_conflicts_after_formatting`,
+  `formatter::tests::{formatter_returns_timeout_when_process_exceeds_limit, command_that_exits_without_reading_its_input_still_formats, command_that_fails_before_reading_its_input_reports_its_own_error}`,
+  `lsp::client::tests::did_save_sends_a_text_free_notification_for_the_uri`,
+  `lsp::tests::a_server_that_exits_reports_a_fatal_channel_closed_error`,
+  `terminal::save_commands::tests::{colon_format_uses_languages_toml_formatter, colon_write_formats_with_languages_toml_then_saves, ctrl_s_matches_colon_write, exit_formats_only_when_dirty_and_skips_lsp, force_write_formats_then_overwrites_external_changes, save_status_preserves_filename_formatter_and_batch_wording, write_all_resolves_each_dirty_named_buffer, write_quit_all_formats_external_only_per_dirty_buffer, write_quit_formats_external_then_closes, write_uses_shared_format_policy_and_saves_after_failure, zz_formats_only_when_dirty_and_preserves_pane_rules}`,
+  and in the binary `save_runtime::tests::{failed_flush_runs_new_command_and_keeps_both_results, new_save_or_format_flushes_the_previous_transaction, write_quit_flushes_pending_saves_without_waiting_for_lsp}`.
+- **Relative path across drives.**
+  `editor::workspace_edit::tests::project_replace_blocks_a_dirty_buffer_opened_with_a_relative_path`
+  builds its relative path by climbing from the working directory to `/`. On
+  Windows the temp dir can be on another drive than the checkout (on GitHub's
+  runners the checkout is on `D:`), and no relative path crosses drives.
+
+Compiled out on Windows with `#[cfg(unix)]`, because Windows forbids control
+characters in file names:
+`terminal::tests::control_chars::{file_names_in_the_statusline_and_bufferline_draw_control_characters_as_blanks, file_names_in_the_explorer_draw_control_characters_as_blanks, dashboard_recent_files_draw_control_characters_as_blanks}`.
