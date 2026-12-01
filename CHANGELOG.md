@@ -5,6 +5,7 @@
 ### Vim Compatibility
 
 - Visual mode now implements the uppercase operators `Y`, `D`, `X`, `C`, `R`, and `P` across characterwise (`v`), linewise (`V`), and blockwise (`Ctrl+v`) selections: `R` operates linewise across all three visual modes; `Y` and `X` operate linewise in `v`/`V` and blockwise in `Ctrl+v`; `D` and `C` operate linewise in `v`/`V` and from the block's left edge to the end of each line in `Ctrl+v` (with `C` repeating typed insert text across all selected block lines); and `P` pastes over the selection without overwriting the unnamed register (`""`). `S` remains surround. (#473)
+- `_` moves to the first nonblank character of the current line. With a count it moves down one fewer line than the count, and operators such as `d_` act on whole lines. It also extends a Visual selection. (#466)
 
 ### Interface
 
@@ -12,12 +13,17 @@
 
 ### Fixed
 
+- LSP rename now reports skipped edits to unopened files and leaves the file untouched when none of its edits apply. (#460)
+
 - `:vs file` and `:sp file` now reuse an already-open buffer instead of creating a second copy. Edits are shared between panes, including when a file is named through a relative path or symlink. (#451)
 - An LSP rename could apply every edit twice when the server sent both `changes` and `documentChanges`, which corrupted the renamed text. Nevi now reads `documentChanges` when it is present, and edits to the same file are applied together. (#450)
 - A code action had the same problem: when the server sent both `changes` and `documentChanges`, its edits were applied twice, and separate entries for one file could land on the wrong line. Code actions now read their edits the same way as rename. (#453)
 - `:ProjectReplaceApply` could rewrite a file on disk while a buffer still held unsaved changes to it, when that buffer was opened through a symlink or another spelling of the path. It also wrote files in place, stopped at the first failed write, and cleared the undo history of open files. Open files are now changed in the buffer as one undo step and left for you to save with `:wa`. Other files are written the same safe way as `:w`, a read-only buffer blocks the apply, and a failed write is reported with the number of files that were changed. (#452)
 - After an LSP rename, the file explorer kept showing the changed files as unmodified, and the git signs in the gutter were not updated, until something else such as a save refreshed them. Both now update right after the rename. (#454)
 - The language server for the file named on the command line, as in `nevi main.rs`, did not start until the first key press, so diagnostics and the ready mark waited for it. If that first key was an LSP command such as `K` or `gd`, it was dropped while the server started, and the message only said the server was starting. The server now starts as soon as the file is shown, and a request made while it is still starting says `LSP: still starting, request not sent`. (#455)
+- Opening a file that does not exist yet from the command line, as in `nevi deploy.sh` in a folder with no project marker, showed `✗ bash-language-server stopped unexpectedly` and left the project tag out of the status line. The path stayed relative when it could not be resolved, so the project root was empty and the server was started with a relative root. The path is now made absolute even when the file does not exist yet, so the project root, the status line and the language server behave the same as for an existing file. (#461)
+- Picking a code action returned as a plain LSP `Command` (with `command` as a string rather than a nested object) dropped its command name and showed `Applied '<title>'` while doing nothing. Nevi now keeps the command name and reports `Action '<title>' requires server-side command`. (#458)
+- Jumping to an LSP location landed the cursor past the symbol on any line carrying characters outside the Basic Multilingual Plane before it, such as emoji, because the server sends the column in UTF-16 code units while the cursor column is a character index and the two were used interchangeably. `gd`, a single reference and the references picker now go through one helper that converts the column and clamps it into the line, which also covers the fourth jump site in the references picker. (#464)
 
 ## 0.4.1 - 2026-11-22
 

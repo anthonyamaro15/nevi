@@ -6141,9 +6141,7 @@ fn handle_references_picker_key(editor: &mut Editor, key: KeyEvent) {
                         if current_path.as_ref() != Some(&path) {
                             let _ = editor.open_file(path);
                         }
-                        editor.goto_line(loc.line + 1);
-                        editor.cursor.col = loc.col;
-                        editor.scroll_to_cursor();
+                        editor.goto_lsp_location(loc.line, loc.col);
                     }
                 }
             }
@@ -8825,6 +8823,15 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         return;
     }
 
+    // A zero after a count digit extends that count even when 0 has a visual mapping.
+    if key.modifiers == KeyModifiers::NONE
+        && key.code == KeyCode::Char('0')
+        && editor.input_state.count.is_some()
+    {
+        editor.input_state.accumulate_count('0');
+        return;
+    }
+
     // Keys that come from a mapping are not mapped again (Vim's noremap).
     if !editor.remap.replaying() {
         if let Some(mapping) = editor.keymap.get_visual_mapping(key).cloned() {
@@ -8832,6 +8839,17 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
             return;
         }
     }
+
+    if let (KeyModifiers::NONE, KeyCode::Char(digit @ '1'..='9')) = (key.modifiers, key.code) {
+        editor.input_state.accumulate_count(digit);
+        return;
+    }
+    let count = editor
+        .input_state
+        .count
+        .take()
+        .unwrap_or(1)
+        .min(editor.buffer().len_chars().saturating_add(1));
 
     match (key.modifiers, key.code) {
         // Exit visual mode
@@ -8915,36 +8933,36 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
 
         // Motions - extend selection
         (KeyModifiers::NONE, KeyCode::Char('h')) | (_, KeyCode::Left) => {
-            editor.apply_motion(Motion::Left, 1);
+            editor.apply_motion(Motion::Left, count);
         }
         (KeyModifiers::NONE, KeyCode::Char('j')) | (_, KeyCode::Down) => {
-            editor.apply_motion(Motion::Down, 1);
+            editor.apply_motion(Motion::Down, count);
         }
         (KeyModifiers::NONE, KeyCode::Char('k')) | (_, KeyCode::Up) => {
-            editor.apply_motion(Motion::Up, 1);
+            editor.apply_motion(Motion::Up, count);
         }
         (KeyModifiers::NONE, KeyCode::Char('l')) | (_, KeyCode::Right) => {
-            editor.apply_motion(Motion::Right, 1);
+            editor.apply_motion(Motion::Right, count);
         }
 
         // Word motions
         (KeyModifiers::NONE, KeyCode::Char('w')) => {
-            editor.apply_motion(Motion::WordForward, 1);
+            editor.apply_motion(Motion::WordForward, count);
         }
         (KeyModifiers::SHIFT, KeyCode::Char('W')) => {
-            editor.apply_motion(Motion::BigWordForward, 1);
+            editor.apply_motion(Motion::BigWordForward, count);
         }
         (KeyModifiers::NONE, KeyCode::Char('b')) => {
-            editor.apply_motion(Motion::WordBackward, 1);
+            editor.apply_motion(Motion::WordBackward, count);
         }
         (KeyModifiers::SHIFT, KeyCode::Char('B')) => {
-            editor.apply_motion(Motion::BigWordBackward, 1);
+            editor.apply_motion(Motion::BigWordBackward, count);
         }
         (KeyModifiers::NONE, KeyCode::Char('e')) => {
-            editor.apply_motion(Motion::WordEnd, 1);
+            editor.apply_motion(Motion::WordEnd, count);
         }
         (KeyModifiers::SHIFT, KeyCode::Char('E')) => {
-            editor.apply_motion(Motion::BigWordEnd, 1);
+            editor.apply_motion(Motion::BigWordEnd, count);
         }
 
         // Line motions
@@ -8954,16 +8972,19 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         (_, KeyCode::Char('^')) => {
             editor.apply_motion(Motion::FirstNonBlank, 1);
         }
+        (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char('_')) => {
+            editor.apply_motion(Motion::LinewiseFirstNonBlank, count);
+        }
         (_, KeyCode::Char('$')) => {
             editor.apply_motion(Motion::LineEnd, 1);
         }
 
         // Paragraph motions
         (_, KeyCode::Char('}')) => {
-            editor.apply_motion(Motion::ParagraphForward, 1);
+            editor.apply_motion(Motion::ParagraphForward, count);
         }
         (_, KeyCode::Char('{')) => {
-            editor.apply_motion(Motion::ParagraphBackward, 1);
+            editor.apply_motion(Motion::ParagraphBackward, count);
         }
 
         // Bracket matching
@@ -9070,6 +9091,7 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
 fn execute_visual_keymap_action(editor: &mut Editor, action: &LeaderAction) {
     match action {
         LeaderAction::Command(cmd_str) => {
+            editor.input_state.count = None;
             let cmd = parse_command(cmd_str);
             execute_command(editor, cmd);
         }
@@ -21146,6 +21168,29 @@ mod tests {
             named.registers.get_content(None),
             Some(RegisterContent::Chars("kept".to_string()))
         );
+    }
+
+    #[test]
+    fn visual_count_follows_a_mapped_motion_but_expires_on_exit_or_command() {
+        let mut settings = Settings::default();
+        for (from, to) in [("q", "_"), ("0", "$"), ("t", ":set number<CR>")] {
+            settings.keymap.visual.push(KeymapEntry {
+                from: from.to_string(),
+                to: to.to_string(),
+            });
+        }
+        let mut editor = Editor::new(settings);
+        editor.replace_buffer_content("a\n b\n  c\n");
+        for ch in "v10q".chars() {
+            handle_key(&mut editor, key(ch));
+        }
+        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 2));
+        handle_key(&mut editor, key('2'));
+        handle_key(&mut editor, key('t'));
+        assert_eq!(editor.input_state.count, None);
+        handle_key(&mut editor, key('2'));
+        editor.exit_visual_mode();
+        assert_eq!(editor.input_state.count, None);
     }
 
     #[test]

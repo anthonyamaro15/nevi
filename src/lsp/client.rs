@@ -2022,10 +2022,13 @@ fn handle_code_action_response(
                 .map(parse_workspace_edit)
                 .unwrap_or_default();
 
+            // A plain Command carries `command` as a string; a CodeAction nests it in an object.
             let command = action
                 .get("command")
-                .and_then(|c| c.get("command"))
-                .and_then(|t| t.as_str())
+                .and_then(|c| {
+                    c.as_str()
+                        .or_else(|| c.get("command").and_then(|t| t.as_str()))
+                })
                 .map(|s| s.to_string());
 
             Some(CodeActionItem {
@@ -3009,6 +3012,36 @@ mod tests {
             "changes": {uri: [line_edit(4), line_edit(6)]}
         }));
         assert_eq!(edits, vec![(uri.to_string(), vec![4, 6])]);
+    }
+
+    #[test]
+    fn code_action_reads_plain_command_and_nested_command() {
+        let result = json!([
+            {
+                "title": "Organize imports",
+                "command": "organize.imports",
+                "arguments": []
+            },
+            {
+                "title": "Run check",
+                "command": {
+                    "title": "Run check",
+                    "command": "check.run"
+                }
+            }
+        ]);
+        let Some(LspNotification::CodeActions { actions, .. }) =
+            handle_code_action_response(result, "file:///main.rs".into(), 3)
+        else {
+            panic!("expected code actions");
+        };
+        assert_eq!(actions.len(), 2);
+        assert_eq!(actions[0].title, "Organize imports");
+        assert!(actions[0].edits.is_empty());
+        assert_eq!(actions[0].command.as_deref(), Some("organize.imports"));
+        assert_eq!(actions[1].title, "Run check");
+        assert!(actions[1].edits.is_empty());
+        assert_eq!(actions[1].command.as_deref(), Some("check.run"));
     }
 
     #[test]

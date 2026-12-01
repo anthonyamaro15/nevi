@@ -495,9 +495,9 @@ impl InputState {
     }
 
     /// Process a digit for count accumulation
-    fn accumulate_count(&mut self, digit: char) {
+    pub(crate) fn accumulate_count(&mut self, digit: char) {
         let d = digit.to_digit(10).unwrap() as usize;
-        self.count = Some(self.count.unwrap_or(0) * 10 + d);
+        self.count = Some(self.count.unwrap_or(0).saturating_mul(10).saturating_add(d));
     }
 
     /// Process a key in normal mode
@@ -1023,6 +1023,9 @@ impl InputState {
                 self.motion_or_operator(Motion::LineStart, count)
             }
             (_, KeyCode::Char('^')) => self.motion_or_operator(Motion::FirstNonBlank, count),
+            (_, KeyCode::Char('_')) => {
+                self.motion_or_operator(Motion::LinewiseFirstNonBlank, count)
+            }
             (_, KeyCode::Char('$')) => self.motion_or_operator(Motion::LineEnd, count),
             (_, KeyCode::Char('|')) => self.motion_or_operator(Motion::ToColumn, count),
             (_, KeyCode::Char('+')) | (KeyModifiers::NONE, KeyCode::Enter) => {
@@ -1930,6 +1933,7 @@ impl InputState {
             (KeyModifiers::SHIFT, KeyCode::Char('E')) => Motion::BigWordEnd,
             (KeyModifiers::NONE, KeyCode::Char('0')) => Motion::LineStart,
             (_, KeyCode::Char('^')) => Motion::FirstNonBlank,
+            (_, KeyCode::Char('_')) => Motion::LinewiseFirstNonBlank,
             (_, KeyCode::Char('$')) => Motion::LineEnd,
             (_, KeyCode::Char('+')) | (KeyModifiers::NONE, KeyCode::Enter) => {
                 Motion::NextLineFirstNonBlank
@@ -2090,6 +2094,10 @@ impl InputState {
                 self.reset();
                 KeyAction::ToggleCommentMotion(Motion::FirstNonBlank, count)
             }
+            (_, KeyCode::Char('_')) => {
+                self.reset();
+                KeyAction::ToggleCommentMotion(Motion::LinewiseFirstNonBlank, count)
+            }
             (_, KeyCode::Char('+')) | (KeyModifiers::NONE, KeyCode::Enter) => {
                 self.reset();
                 KeyAction::ToggleCommentMotion(Motion::NextLineFirstNonBlank, count)
@@ -2219,6 +2227,10 @@ impl InputState {
             (_, KeyCode::Char('^')) => {
                 self.reset();
                 KeyAction::CaseMotion(case_op, Motion::FirstNonBlank, count)
+            }
+            (_, KeyCode::Char('_')) => {
+                self.reset();
+                KeyAction::CaseMotion(case_op, Motion::LinewiseFirstNonBlank, count)
             }
             (_, KeyCode::Char('+')) | (KeyModifiers::NONE, KeyCode::Enter) => {
                 self.reset();

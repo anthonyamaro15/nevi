@@ -169,6 +169,31 @@ const SCREEN_POSITION_TEXT: &str = concat!(
 
 const MOTION_CASES: &[OracleCase] = &[
     OracleCase {
+        name: "underscore moves to the first nonblank",
+        initial_text: "    abc\nsecond\n",
+        keys: "$_",
+    },
+    OracleCase {
+        name: "counted underscore moves down count minus one lines",
+        initial_text: "alpha\n  beta\n\t  gamma\n",
+        keys: "3_",
+    },
+    OracleCase {
+        name: "counted underscore clamps at the last line",
+        initial_text: "alpha\n  beta\n\t  gamma\n",
+        keys: "9_",
+    },
+    OracleCase {
+        name: "counted underscore on the last line stays put",
+        initial_text: "alpha\n   omega\n",
+        keys: "G$2_",
+    },
+    OracleCase {
+        name: "underscore stops on the last blank of a whitespace-only line",
+        initial_text: "alpha\n \t \nomega\n",
+        keys: "2_",
+    },
+    OracleCase {
         name: "move right",
         initial_text: "abc\n",
         keys: "l",

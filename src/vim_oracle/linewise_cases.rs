@@ -8,6 +8,26 @@ use super::OracleCase;
 /// With Neovim's `nostartofline` the cursor keeps its column.
 pub(super) const LINEWISE_CASES: &[OracleCase] = &[
     OracleCase {
+        name: "underscore delete removes one whole line",
+        initial_text: "    one two\n  three four\nfive six\n",
+        keys: "02ld_",
+    },
+    OracleCase {
+        name: "counted underscore delete removes three lines",
+        initial_text: "one\ntwo\nthree\nfour\nfive\n",
+        keys: "3d_",
+    },
+    OracleCase {
+        name: "underscore combines operator and motion counts",
+        initial_text: "one\ntwo\nthree\nfour\nfive\nsix\n",
+        keys: "2d2_",
+    },
+    OracleCase {
+        name: "counted underscore delete on the last line does nothing",
+        initial_text: "alpha\n   omega\n",
+        keys: "G$2d_",
+    },
+    OracleCase {
         name: "dj deletes two lines",
         initial_text: "one two\nthree four\nfive six\nseven eight\n",
         keys: "jdj",

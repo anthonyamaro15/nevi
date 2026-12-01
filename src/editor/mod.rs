@@ -2971,6 +2971,16 @@ impl Editor {
         Some(main_edit.new_text.clone())
     }
 
+    /// Jump to an LSP `Location`: `line` is 0-indexed and `utf16_col` is in
+    /// UTF-16 code units, as sent by the server. The column is converted to a
+    /// buffer character index and clamped into the line.
+    pub fn goto_lsp_location(&mut self, line: usize, utf16_col: usize) {
+        self.goto_line(line + 1);
+        self.cursor.col = self.lsp_utf16_col_to_buffer_col(line, utf16_col);
+        self.clamp_cursor();
+        self.scroll_to_cursor();
+    }
+
     fn lsp_utf16_col_to_buffer_col(&self, line: usize, utf16_col: usize) -> usize {
         Self::lsp_utf16_col_to_buffer_col_in_buffer(
             &self.buffers[self.current_buffer_idx],
@@ -8303,6 +8313,7 @@ impl Editor {
     pub fn exit_visual_mode(&mut self) {
         // Save the visual selection for gv command
         self.save_last_visual_selection();
+        self.input_state.count = None;
         self.mode = Mode::Normal;
         self.render_damage.mark_full();
     }
@@ -12626,6 +12637,7 @@ impl Editor {
             motion,
             Motion::Up
                 | Motion::Down
+                | Motion::LinewiseFirstNonBlank
                 | Motion::NextLineFirstNonBlank
                 | Motion::PrevLineFirstNonBlank
                 | Motion::FileStart
@@ -15484,6 +15496,25 @@ mod tests {
     }
 
     #[test]
+    fn code_action_command_only_reports_server_side_command() {
+        let mut editor = Editor::default();
+        editor.show_code_actions_picker(vec![CodeActionItem {
+            title: "Organize imports".to_string(),
+            kind: None,
+            is_preferred: false,
+            edits: Vec::new(),
+            command: Some("organize.imports".to_string()),
+        }]);
+
+        let status = editor.apply_selected_code_action();
+
+        assert_eq!(
+            status.as_deref(),
+            Some("Action 'Organize imports' requires server-side command")
+        );
+    }
+
+    #[test]
     fn diagnostic_rollup_aggregates_counts_into_ancestor_dirs() {
         let tmp = unique_temp_dir("nevi_diag_rollup");
         let sub = tmp.join("src");
@@ -15820,5 +15851,57 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    // LSP `Location.col` is in UTF-16 code units; the cursor column is a
+    // character index. These go through the same helper the jump sites use.
+    #[test]
+    fn goto_lsp_location_converts_utf16_column_past_emoji() {
+        let mut editor = Editor::default();
+        editor.set_size(80, 24);
+        editor
+            .buffer_mut()
+            .set_content("let s = \"😀\"; let target = 1;\n");
+        let line = editor.buffer().line(0).expect("line").to_string();
+        let byte_col = line.find("target").expect("target in line");
+        let char_col = line[..byte_col].chars().count();
+        let utf16_col = line[..byte_col].chars().map(char::len_utf16).sum::<usize>();
+        // One emoji (2 UTF-16 units, 1 char) before the target.
+        assert_eq!(utf16_col, char_col + 1, "fixture: {line:?}");
+
+        editor.goto_lsp_location(0, utf16_col);
+
+        assert_eq!((editor.cursor.line, editor.cursor.col), (0, char_col));
+        let from_cursor: String = line.chars().skip(editor.cursor.col).collect();
+        assert!(from_cursor.starts_with("target"));
+    }
+
+    #[test]
+    fn goto_lsp_location_clamps_column_past_end_of_line() {
+        let mut editor = Editor::default();
+        editor.set_size(80, 24);
+        editor.buffer_mut().set_content("short line\nsecond\n");
+
+        // `short line` has 10 characters, so normal mode stops on index 9.
+        editor.goto_lsp_location(0, 99);
+
+        assert_eq!((editor.cursor.line, editor.cursor.col), (0, 9));
+        assert_eq!(editor.buffer().line(0).expect("line").char(9), 'e');
+    }
+
+    #[test]
+    fn goto_lsp_location_keeps_ascii_column() {
+        let mut editor = Editor::default();
+        editor.set_size(80, 24);
+        editor
+            .buffer_mut()
+            .set_content("fn alpha() { let beta = 1; }\n");
+        let line = editor.buffer().line(0).expect("line").to_string();
+        let char_col = line.find("beta").expect("beta in line");
+
+        editor.goto_lsp_location(0, char_col);
+
+        assert_eq!((editor.cursor.line, editor.cursor.col), (0, char_col));
+        assert_eq!(editor.buffer().line(0).expect("line").char(char_col), 'b');
     }
 }
