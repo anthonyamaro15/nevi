@@ -58,7 +58,8 @@ Product bugs, to fix and then un-ignore:
   `terminal::tests::floating_terminal_wide_glyph_does_not_overflow_right_border`,
   `terminal::tests::leader_terminal_rename_prefills_active_session_command`,
   `terminal::tests::terminal_only_render_writes_one_complete_frame`.
-  These pass from Git Bash, where `SHELL` is set.
+  From Git Bash, where `SHELL` is set, the session starts and these are then
+  exposed to the close hang above: the first and third hung in some runs.
 - **External commands need `sh`:**
   `terminal::tests::suspend::external_commands_use_the_same_hand_off_as_suspend`.
 - **Verbatim paths.** `canonicalize()` returns `\\?\C:\...`, which never
