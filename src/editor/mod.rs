@@ -8292,6 +8292,7 @@ impl Editor {
                 cursor_col: self.cursor.col,
             });
         }
+        self.input_state.count = None;
         self.mode = Mode::Normal;
         self.render_damage.mark_full();
     }
@@ -12469,6 +12470,7 @@ impl Editor {
             motion,
             Motion::Up
                 | Motion::Down
+                | Motion::LinewiseFirstNonBlank
                 | Motion::NextLineFirstNonBlank
                 | Motion::PrevLineFirstNonBlank
                 | Motion::FileStart

@@ -87,6 +87,7 @@ keys, add leader shortcuts, or remap explorer and command-line keys, see
 |-----|--------|
 | `0` | Move to start of line (column 0) |
 | `^` | Move to first non-blank character |
+| `_` | Move to first non-blank, [count] - 1 lines down. Acts on whole lines with operators |
 | `$` | Move to end of line |
 | `g_` | Move to last non-blank character (count moves lines down) |
 | `\|` | Move to column [count] |
@@ -475,6 +476,7 @@ Moving the cursor cancels that restoration and counted replay history.
 |-----|--------|
 | `Esc` | Exit visual mode |
 | `Ctrl+z` | Exit visual mode and suspend to the shell |
+| `_` | Extend the selection to the first nonblank; a count moves to the count-th line starting at the cursor |
 | `d` | Delete selection |
 | `c` | Change selection |
 | `y` | Yank selection |

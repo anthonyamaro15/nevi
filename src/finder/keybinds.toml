@@ -188,6 +188,13 @@ status = "implemented"
 vim_default = true
 
 [[normal.movement]]
+key = "_"
+action = "linewise_first_non_blank"
+desc = "Move to first non-blank, [count] - 1 lines down"
+status = "implemented"
+vim_default = true
+
+[[normal.movement]]
 key = "$"
 action = "line_end"
 desc = "Move to end of line"
@@ -1655,6 +1662,13 @@ vim_default = false
 # ============================================================================
 # VISUAL MODE
 # ============================================================================
+
+[[visual.movement]]
+key = "_"
+action = "linewise_first_nonblank"
+desc = "Extend selection to first non-blank, [count] - 1 lines down"
+status = "implemented"
+vim_default = true
 
 [[visual.editing]]
 key = "<Esc>"

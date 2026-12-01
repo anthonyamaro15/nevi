@@ -27,6 +27,7 @@ pub enum Motion {
     // Line motions
     LineStart,             // 0
     FirstNonBlank,         // ^
+    LinewiseFirstNonBlank, // _ - first non-blank [count-1] lines down
     LineEnd,               // $
     LastNonBlank,          // g_ - last non-blank, [count-1] lines downward
     ToColumn,              // | - to column [count]
@@ -286,6 +287,22 @@ pub fn apply_motion(
         Motion::FirstNonBlank => {
             let first_non_blank = find_first_non_blank(buffer, line);
             Some((line, first_non_blank))
+        }
+
+        Motion::LinewiseFirstNonBlank => {
+            let advance = count.saturating_sub(1);
+            let last_line = last_addressable_line(buffer);
+            if advance > 0 && line == last_line {
+                return None;
+            }
+            let target = line.saturating_add(advance).min(last_line);
+            let len = buffer.line_len(target);
+            // :help _ skips spaces and tabs, landing on the last character
+            // of a line that contains only blanks.
+            let first = (0..len)
+                .find(|&column| !matches!(buffer.char_at(target, column), Some(' ' | '\t')))
+                .unwrap_or(len.saturating_sub(1));
+            Some((target, first))
         }
 
         Motion::LineEnd => {
