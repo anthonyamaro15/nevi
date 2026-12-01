@@ -1693,6 +1693,20 @@ status = "implemented"
 vim_default = true
 
 [[visual.editing]]
+key = "D"
+action = "delete_selection_lines_or_to_eol"
+desc = "Delete selected lines (or to line end in block mode)"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "X"
+action = "delete_selection_lines"
+desc = "Delete selected lines (or block in block mode)"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
 key = "gu"
 action = "lowercase_selection"
 desc = "Lowercase selection"
@@ -1749,6 +1763,20 @@ status = "implemented"
 vim_default = true
 
 [[visual.editing]]
+key = "C"
+action = "change_selection_lines_or_to_eol"
+desc = "Change selected lines (or to line end in block mode)"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "R"
+action = "change_selection_lines"
+desc = "Change selected lines"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
 key = "y"
 action = "yank_selection"
 desc = "Yank selection"
@@ -1756,9 +1784,23 @@ status = "implemented"
 vim_default = true
 
 [[visual.editing]]
+key = "Y"
+action = "yank_selection_lines"
+desc = "Yank selected lines (or block in block mode)"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
 key = "p"
 action = "paste_over_selection"
 desc = "Paste over selection"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "P"
+action = "paste_over_selection_keep_register"
+desc = "Paste over selection without changing the register"
 status = "implemented"
 vim_default = true
 

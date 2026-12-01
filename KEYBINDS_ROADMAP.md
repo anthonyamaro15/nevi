@@ -4,7 +4,7 @@ Nevi aims for full vim/neovim keybind compatibility. Defaults follow Neovim, and
 keybinds are configurable — sensible defaults out of the box, overridable to your
 own taste.
 
-**Status: 375 keybinds implemented, 152 planned Vim/Neovim parity defaults.**
+**Status: 381 keybinds implemented, 146 planned Vim/Neovim parity defaults.**
 
 The Status line above is the hand-maintained source that the parity report
 reads to build [PARITY.md](PARITY.md). When a planned keybind lands, remove it
@@ -45,11 +45,10 @@ immediately. The ones most hands reach for first:
    [line commands](#ranges-and-line-commands) below.
 2. The named keys: `Home`, `End`, `PageUp`, `PageDown` and `Del` in normal and
    insert mode. People who are new to Vim press these first.
-3. The uppercase operators in visual mode: `Y`, `D`, `X`, `C`, `R`, `P`.
-4. `gq` / `gw`.
-5. The small keys: `@:`, `Q`, `Ctrl+g`, and the missing `Ctrl+w`
+3. `gq` / `gw`.
+4. The small keys: `@:`, `Q`, `Ctrl+g`, and the missing `Ctrl+w`
    window keys. Each is a small, self-contained change.
-6. Among the larger areas, folds and quickfix before tabs and tags.
+5. Among the larger areas, folds and quickfix before tabs and tags.
 
 ### Editor
 
@@ -121,10 +120,6 @@ These apply while typing a pattern after `/` or `?`.
 | `Ctrl+a` / `Ctrl+x` | Add to or subtract from the number on each selected line |
 | `g Ctrl+a` / `g Ctrl+x` | The same, but each line gets one more than the line above (1, 2, 3) |
 | `*` / `#` | Search forward / backward for the selected text (Neovim default) |
-| `Y` | Yank the selected lines |
-| `D` / `X` | Delete the selected lines |
-| `C` / `R` | Change the selected lines |
-| `P` | Paste over the selection without changing the register |
 | `Home` / `End` | Same as `0` / `$` |
 
 #### Window Management

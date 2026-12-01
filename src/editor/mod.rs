@@ -307,12 +307,15 @@ impl LastVisualSelection {
 }
 
 /// Pending Visual Block insert/append replay state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VisualBlockEdit {
     pub top: usize,
     pub bottom: usize,
     pub insert_col: usize,
     pub primary_line: usize,
+    /// Specific lines to replay on `<Esc>` for block changes (`c`/`C`), or
+    /// `None` to replay every line in `top..=bottom` (`I`/`A`).
+    pub replay_lines: Option<Vec<usize>>,
 }
 
 impl VisualSelection {
@@ -6134,16 +6137,35 @@ impl Editor {
             return;
         }
 
-        for line_idx in (block_edit.top..=block_edit.bottom).rev() {
-            if line_idx == block_edit.primary_line {
-                continue;
+        if let Some(lines) = block_edit.replay_lines.as_ref() {
+            for &line_idx in lines {
+                self.replay_visual_block_line(line_idx, &block_edit, &inserted_text);
             }
-
-            let line_len = self.buffers[self.current_buffer_idx].line_len(line_idx);
-            let insert_col = block_edit.insert_col.min(line_len);
-            self.record_change(Change::insert(line_idx, insert_col, inserted_text.clone()));
-            self.buffers[self.current_buffer_idx].insert_str(line_idx, insert_col, &inserted_text);
+        } else {
+            for line_idx in (block_edit.top..=block_edit.bottom).rev() {
+                self.replay_visual_block_line(line_idx, &block_edit, &inserted_text);
+            }
         }
+    }
+
+    fn replay_visual_block_line(
+        &mut self,
+        line_idx: usize,
+        block_edit: &VisualBlockEdit,
+        inserted_text: &str,
+    ) {
+        if line_idx == block_edit.primary_line {
+            return;
+        }
+
+        let line_len = self.buffers[self.current_buffer_idx].line_len(line_idx);
+        let insert_col = block_edit.insert_col.min(line_len);
+        self.record_change(Change::insert(
+            line_idx,
+            insert_col,
+            inserted_text.to_string(),
+        ));
+        self.buffers[self.current_buffer_idx].insert_str(line_idx, insert_col, inserted_text);
     }
 
     /// Vim's insert-mode `Ctrl+y` / `Ctrl+e`: insert the character that sits
@@ -8256,18 +8278,13 @@ impl Editor {
         let primary_col =
             insert_col.min(self.buffers[self.current_buffer_idx].line_len(primary_line));
 
-        self.last_visual_selection = Some(LastVisualSelection {
-            mode: self.mode,
-            anchor_line: self.visual.anchor_line,
-            anchor_col: self.visual.anchor_col,
-            cursor_line: self.cursor.line,
-            cursor_col: self.cursor.col,
-        });
+        self.save_last_visual_selection();
         self.pending_visual_block_edit = Some(VisualBlockEdit {
             top,
             bottom,
             insert_col,
             primary_line,
+            replay_lines: None,
         });
 
         self.mode = Mode::Insert;
@@ -8280,9 +8297,7 @@ impl Editor {
         self.scroll_to_cursor();
     }
 
-    /// Exit visual mode
-    pub fn exit_visual_mode(&mut self) {
-        // Save the visual selection for gv command
+    fn save_last_visual_selection(&mut self) {
         if self.mode.is_visual() {
             self.last_visual_selection = Some(LastVisualSelection {
                 mode: self.mode,
@@ -8292,6 +8307,12 @@ impl Editor {
                 cursor_col: self.cursor.col,
             });
         }
+    }
+
+    /// Exit visual mode
+    pub fn exit_visual_mode(&mut self) {
+        // Save the visual selection for gv command
+        self.save_last_visual_selection();
         self.input_state.count = None;
         self.mode = Mode::Normal;
         self.render_damage.mark_full();
@@ -8365,21 +8386,18 @@ impl Editor {
 
     /// Delete visual selection
     pub fn visual_delete(&mut self) {
+        if self.reject_read_only_edit() {
+            self.exit_visual_mode();
+            return;
+        }
         let (start_line, start_col, end_line, end_col) = self.get_visual_range();
 
         match self.mode {
-            Mode::VisualLine => {
-                // Line-wise delete
-                let count = end_line - start_line + 1;
-                self.cursor.line = start_line;
-                self.cursor.col = 0;
-                let text = self.delete_lines(start_line, count);
-                self.registers
-                    .delete(None, RegisterContent::Lines(text), false);
-            }
+            Mode::VisualLine => self.visual_delete_linewise(),
             Mode::Visual => {
                 // Character-wise delete
                 let text = self.get_range_text(start_line, start_col, end_line, end_col);
+                self.exit_visual_mode();
 
                 // Record for undo
                 self.cursor = Cursor {
@@ -8405,64 +8423,124 @@ impl Editor {
                 let is_small = !text.contains('\n');
                 self.registers
                     .delete(None, RegisterContent::Chars(text), is_small);
+                self.scroll_to_cursor();
             }
-            Mode::VisualBlock => {
-                // Block-wise delete
-                let (top, left, bottom, right) = self
-                    .visual
-                    .get_block_range(self.cursor.line, self.cursor.col);
-
-                self.undo_stack.begin_undo_group(top, left);
-
-                // Collect deleted text from each line (for register)
-                let mut deleted_lines: Vec<String> = Vec::new();
-
-                // Delete from bottom to top to maintain line positions
-                for line_idx in (top..=bottom).rev() {
-                    let line_len = self.buffers[self.current_buffer_idx].line_len(line_idx);
-                    if left < line_len {
-                        let actual_right = right.min(line_len.saturating_sub(1));
-                        if left <= actual_right {
-                            // Get the text being deleted
-                            let deleted: String = (left..=actual_right)
-                                .filter_map(|c| {
-                                    self.buffers[self.current_buffer_idx].char_at(line_idx, c)
-                                })
-                                .collect();
-                            deleted_lines.push(deleted.clone());
-
-                            // Record the delete for undo
-                            self.record_change(Change::delete(line_idx, left, deleted));
-
-                            // Delete the range on this line
-                            self.buffers[self.current_buffer_idx].delete_range(
-                                line_idx,
-                                left,
-                                line_idx,
-                                actual_right + 1,
-                            );
-                        }
-                    }
-                }
-
-                self.undo_stack.end_undo_group(top, left);
-
-                // Reverse to get top-to-bottom order
-                deleted_lines.reverse();
-                let block_text = deleted_lines.join("\n");
-
-                self.cursor.line = top;
-                self.cursor.col = left;
-                self.clamp_cursor();
-
-                self.registers
-                    .delete(None, RegisterContent::Chars(block_text), false);
-            }
+            Mode::VisualBlock => self.visual_delete_block(false),
             _ => {}
         }
+    }
 
-        self.mode = Mode::Normal;
+    /// Delete selected lines linewise in `v`/`V`, or delete the block in `Ctrl-v`
+    /// (`{Visual}X`, :h v_X).
+    pub fn visual_delete_linewise(&mut self) {
+        if self.mode == Mode::VisualBlock {
+            self.visual_delete();
+            return;
+        }
+        if self.reject_read_only_edit() {
+            self.exit_visual_mode();
+            return;
+        }
+        let (start_line, _, end_line, _) = self.get_visual_range();
+        let count = end_line - start_line + 1;
+        let text = self.get_lines_text(start_line, end_line);
+        let original_col = self.cursor.col;
+        self.exit_visual_mode();
+
+        // Undo returns to start_line col 0 like Neovim, while post-delete
+        // cursor keeps the pre-delete column under `nostartofline`.
+        self.cursor.line = start_line;
+        self.cursor.col = 0;
+        self.begin_change();
+        self.record_change(Change::delete(start_line, 0, text));
+
+        let deleted = self.delete_lines(start_line, count);
+        self.cursor.col = original_col;
+        self.clamp_cursor();
+        self.undo_stack
+            .end_undo_group(self.cursor.line, self.cursor.col);
+
+        self.registers
+            .delete(None, RegisterContent::Lines(deleted), false);
         self.scroll_to_cursor();
+    }
+
+    /// Delete visual selection to the end of each line (`{Visual}D`).
+    /// Linewise in `v`/`V`; deletes from the block's left edge to EOL in `Ctrl-v` (:h v_b_D).
+    pub fn visual_delete_to_line_end(&mut self) {
+        if self.mode == Mode::VisualBlock {
+            self.visual_delete_block(true);
+        } else {
+            self.visual_delete_linewise();
+        }
+    }
+
+    fn visual_delete_block(&mut self, to_line_end: bool) {
+        if self.reject_read_only_edit() {
+            self.exit_visual_mode();
+            return;
+        }
+        let (top, left, bottom, right) = self
+            .visual
+            .get_block_range(self.cursor.line, self.cursor.col);
+        self.exit_visual_mode();
+
+        self.cursor.line = top;
+        self.cursor.col = left;
+        self.clamp_cursor();
+        self.begin_change();
+
+        let block_text = self.delete_visual_block_range(top, left, bottom, right, to_line_end);
+
+        self.cursor.line = top;
+        self.cursor.col = left;
+        self.clamp_cursor();
+        self.undo_stack
+            .end_undo_group(self.cursor.line, self.cursor.col);
+
+        self.registers
+            .delete(None, RegisterContent::Chars(block_text), false);
+        self.scroll_to_cursor();
+    }
+
+    /// Delete a block of columns across `top..=bottom` inside an open undo group,
+    /// returning the deleted text joined by newlines in top-to-bottom order.
+    fn delete_visual_block_range(
+        &mut self,
+        top: usize,
+        left: usize,
+        bottom: usize,
+        right: usize,
+        to_line_end: bool,
+    ) -> String {
+        let mut deleted_lines: Vec<String> = Vec::new();
+        for line_idx in (top..=bottom).rev() {
+            let line_len = self.buffers[self.current_buffer_idx].line_len(line_idx);
+            if left < line_len {
+                let actual_right = if to_line_end {
+                    line_len - 1
+                } else {
+                    right.min(line_len - 1)
+                };
+                if left <= actual_right {
+                    let deleted = self.get_range_text(line_idx, left, line_idx, actual_right);
+                    deleted_lines.push(deleted.clone());
+                    self.record_change(Change::delete(line_idx, left, deleted));
+                    self.buffers[self.current_buffer_idx].delete_range(
+                        line_idx,
+                        left,
+                        line_idx,
+                        actual_right + 1,
+                    );
+                } else {
+                    deleted_lines.push(String::new());
+                }
+            } else if to_line_end {
+                deleted_lines.push(String::new());
+            }
+        }
+        deleted_lines.reverse();
+        deleted_lines.join("\n")
     }
 
     /// Yank visual selection
@@ -8471,12 +8549,8 @@ impl Editor {
 
         match self.mode {
             Mode::VisualLine => {
-                // Line-wise yank
-                let text = self.get_lines_text(start_line, end_line);
-                self.registers.yank(None, RegisterContent::Lines(text));
-                self.set_yank_marks(start_line, 0, end_line, 0, true);
-                let count = end_line - start_line + 1;
-                self.set_status(format!("{} line(s) yanked", count));
+                self.visual_yank_linewise();
+                return;
             }
             Mode::Visual => {
                 // Character-wise yank
@@ -8539,42 +8613,41 @@ impl Editor {
         self.scroll_to_cursor();
     }
 
+    /// Yank the selected lines linewise in `v`/`V`, or yank the block in `Ctrl-v`
+    /// (`{Visual}Y`, :h v_Y).
+    pub fn visual_yank_linewise(&mut self) {
+        if self.mode == Mode::VisualBlock {
+            self.visual_yank();
+            return;
+        }
+        let (start_line, _, end_line, _) = self.get_visual_range();
+        let text = self.get_lines_text(start_line, end_line);
+        self.registers.yank(None, RegisterContent::Lines(text));
+        self.set_yank_marks(start_line, 0, end_line, 0, true);
+        let count = end_line - start_line + 1;
+        self.set_status(format!("{} line(s) yanked", count));
+
+        self.exit_visual_mode();
+        self.cursor.line = start_line;
+        self.cursor.col = 0;
+        self.clamp_cursor();
+        self.scroll_to_cursor();
+    }
+
     /// Change visual selection (delete + insert mode)
     pub fn visual_change(&mut self) {
+        if self.reject_read_only_edit() {
+            self.exit_visual_mode();
+            return;
+        }
         let (start_line, start_col, end_line, end_col) = self.get_visual_range();
 
         match self.mode {
-            Mode::VisualLine => {
-                // For line-wise change, delete lines but leave one empty line
-                let text = self.get_lines_text(start_line, end_line);
-
-                // Begin undo group
-                self.begin_change();
-                self.record_change(Change::delete(start_line, 0, text.clone()));
-
-                self.registers
-                    .delete(None, RegisterContent::Lines(text), false);
-
-                // Delete all lines in range
-                let count = end_line - start_line + 1;
-                for _ in 0..count.saturating_sub(1) {
-                    if start_line < self.buffers[self.current_buffer_idx].len_lines() - 1 {
-                        self.delete_lines(start_line + 1, 1);
-                    }
-                }
-
-                // Clear remaining line
-                let line_len = self.buffers[self.current_buffer_idx].line_len(start_line);
-                if line_len > 0 {
-                    self.buffers[self.current_buffer_idx]
-                        .delete_range(start_line, 0, start_line, line_len);
-                }
-
-                self.enter_insert_mode_at_change(start_line, 0);
-            }
+            Mode::VisualLine => self.visual_change_linewise(),
             Mode::Visual => {
                 // Character-wise change
                 let text = self.get_range_text(start_line, start_col, end_line, end_col);
+                self.save_last_visual_selection();
 
                 // Begin undo group
                 self.cursor = Cursor {
@@ -8597,70 +8670,157 @@ impl Editor {
 
                 self.enter_insert_mode_at_change(start_line, start_col);
             }
-            Mode::VisualBlock => {
-                // Block-wise change: delete the block and enter insert mode
-                let (top, left, bottom, right) = self
-                    .visual
-                    .get_block_range(self.cursor.line, self.cursor.col);
+            Mode::VisualBlock => self.visual_change_block(false),
+            _ => {}
+        }
+    }
 
-                self.undo_stack.begin_undo_group(top, left);
+    /// Change the selected lines linewise and enter Insert mode (`{Visual}R`, and `C` in `v`/`V`).
+    /// :h v_R
+    pub fn visual_change_linewise(&mut self) {
+        if self.reject_read_only_edit() {
+            self.exit_visual_mode();
+            return;
+        }
+        let (start_line, _, end_line, _) = self.get_visual_range();
+        let text = self.get_lines_text(start_line, end_line);
+        let replacement = if text.ends_with('\n') {
+            "\n".to_string()
+        } else {
+            String::new()
+        };
 
-                // Collect deleted text from each line (for register)
-                let mut deleted_lines: Vec<String> = Vec::new();
+        self.save_last_visual_selection();
+        // Record the undo group before moving to start_line so `u` restores
+        // the cursor to where C/R was invoked, matching Neovim.
+        self.begin_change();
+        self.cursor.line = start_line;
+        self.cursor.col = 0;
+        // Replace all selected lines with one empty line so undo restores the
+        // exact original newlines without leaving an extra blank line.
+        self.record_change(Change::new(
+            start_line,
+            0,
+            text.clone(),
+            replacement.clone(),
+        ));
+        self.buffers[self.current_buffer_idx].apply_change(start_line, 0, &text, &replacement);
+        self.registers
+            .delete(None, RegisterContent::Lines(text), false);
 
-                // Delete from bottom to top to maintain line positions
-                for line_idx in (top..=bottom).rev() {
-                    let line_len = self.buffers[self.current_buffer_idx].line_len(line_idx);
-                    if left < line_len {
-                        let actual_right = right.min(line_len.saturating_sub(1));
-                        if left <= actual_right {
-                            // Get the text being deleted
-                            let deleted: String = (left..=actual_right)
-                                .filter_map(|c| {
-                                    self.buffers[self.current_buffer_idx].char_at(line_idx, c)
-                                })
-                                .collect();
-                            deleted_lines.push(deleted.clone());
+        self.enter_insert_mode_at_change(start_line, 0);
+    }
 
-                            // Record the delete for undo
-                            self.record_change(Change::delete(line_idx, left, deleted));
+    /// Change from the left edge of a Visual Block to the end of each line (`{Visual}C`),
+    /// or change selected lines linewise in `v`/`V` (:h v_b_C).
+    pub fn visual_change_to_line_end(&mut self) {
+        if self.mode == Mode::VisualBlock {
+            self.visual_change_block(true);
+        } else {
+            self.visual_change_linewise();
+        }
+    }
 
-                            // Delete the range on this line
-                            self.buffers[self.current_buffer_idx].delete_range(
-                                line_idx,
-                                left,
-                                line_idx,
-                                actual_right + 1,
-                            );
-                        }
-                    }
-                }
+    fn visual_change_block(&mut self, to_line_end: bool) {
+        if self.reject_read_only_edit() {
+            self.exit_visual_mode();
+            return;
+        }
+        let (top, left, bottom, right) = self
+            .visual
+            .get_block_range(self.cursor.line, self.cursor.col);
+        self.save_last_visual_selection();
 
-                // Note: We don't end undo group here - insert mode will continue it
-                // Reverse to get top-to-bottom order
-                deleted_lines.reverse();
-                let block_text = deleted_lines.join("\n");
+        let primary_line = top.min(
+            self.buffers[self.current_buffer_idx]
+                .len_lines()
+                .saturating_sub(1),
+        );
+        let primary_col = left.min(self.buffers[self.current_buffer_idx].line_len(primary_line));
+        self.cursor.line = primary_line;
+        self.cursor.col = primary_col;
+        // Keep the undo group open so insert typing and block replay commit as one change.
+        self.begin_change();
 
-                self.registers
-                    .delete(None, RegisterContent::Chars(block_text), false);
+        // Replay typed insert text onto every line reaching at least `left`
+        // (matching Vim/Neovim `is_short = vcol < start_vcol`), recorded before
+        // deletion shrinks affected lines.
+        let replay_lines: Vec<usize> = (top..=bottom)
+            .rev()
+            .filter(|&line_idx| self.buffer().line_len(line_idx) >= left)
+            .collect();
+        let block_text = self.delete_visual_block_range(top, left, bottom, right, to_line_end);
+        self.registers
+            .delete(None, RegisterContent::Chars(block_text), false);
 
-                self.enter_insert_mode_at_change(top, left);
+        self.pending_visual_block_edit = Some(VisualBlockEdit {
+            top,
+            bottom,
+            insert_col: left,
+            primary_line,
+            replay_lines: Some(replay_lines),
+        });
+        self.enter_insert_mode_at_change(primary_line, primary_col);
+    }
+
+    /// Paste over the current visual selection (`{Visual}p`), storing the
+    /// replaced text in the unnamed register.
+    pub fn visual_paste(&mut self, register: Option<char>) {
+        self.visual_paste_with_register_policy(register, true);
+    }
+
+    /// Paste over the current visual selection without changing any register
+    /// (`{Visual}P`, :h v_P).
+    pub fn visual_paste_keep_register(&mut self, register: Option<char>) {
+        self.visual_paste_with_register_policy(register, false);
+    }
+
+    fn visual_paste_with_register_policy(
+        &mut self,
+        register: Option<char>,
+        save_replaced_to_unnamed: bool,
+    ) {
+        if self.reject_read_only_edit() {
+            self.exit_visual_mode();
+            return;
+        }
+        let Some(content) = self.register_content_for_paste(register) else {
+            self.check_clipboard_error();
+            self.exit_visual_mode();
+            return;
+        };
+        self.check_clipboard_error();
+
+        let mode = self.mode;
+        let (start_line, start_col, _, _) = self.get_visual_range();
+        self.save_last_visual_selection();
+        let text = content.as_str().to_string();
+        let Some((deleted, is_small)) = self.replace_visual_selection_with(text.clone()) else {
+            return;
+        };
+
+        match mode {
+            Mode::Visual if !text.contains('\n') => {
+                let pasted_len = text.chars().count();
+                self.cursor.line = start_line;
+                self.cursor.col = start_col + pasted_len.saturating_sub(1);
+                self.clamp_cursor();
+                self.scroll_to_cursor();
+            }
+            Mode::VisualLine => {
+                self.cursor.line = start_line.min(
+                    self.buffers[self.current_buffer_idx]
+                        .addressable_line_count()
+                        .saturating_sub(1),
+                );
+                self.cursor.col = self.find_first_non_blank(self.cursor.line);
+                self.clamp_cursor();
+                self.scroll_to_cursor();
             }
             _ => {}
         }
 
-        self.scroll_to_cursor();
-    }
-
-    /// Paste over the current visual selection.
-    pub fn visual_paste(&mut self, register: Option<char>) {
-        let Some(content) = self.registers.get_content(register) else {
-            return;
-        };
-
-        if let Some((deleted, is_small)) =
-            self.replace_visual_selection_with(content.as_str().to_string())
-        {
+        if save_replaced_to_unnamed {
             self.registers.delete(None, deleted, is_small);
         }
     }
@@ -8686,6 +8846,8 @@ impl Editor {
                     format!("{replacement}\n")
                 };
 
+                self.cursor.line = start_line;
+                self.cursor.col = 0;
                 self.begin_change();
                 // One replacement, so the insert never lands in a buffer the
                 // delete just emptied (see record_change, #294).
@@ -8710,6 +8872,8 @@ impl Editor {
             Mode::Visual => {
                 let deleted = self.get_range_text(start_line, start_col, end_line, end_col);
 
+                self.cursor.line = start_line;
+                self.cursor.col = start_col;
                 self.begin_change();
                 self.record_change(Change::delete(start_line, start_col, deleted.clone()));
                 self.buffers[self.current_buffer_idx].delete_range(
@@ -8736,17 +8900,20 @@ impl Editor {
                 let (top, left, bottom, right) = self
                     .visual
                     .get_block_range(self.cursor.line, self.cursor.col);
-                let replacement_line = replacement
-                    .lines()
-                    .next()
-                    .unwrap_or(&replacement)
-                    .to_string();
+                let replacement_lines: Vec<&str> = replacement.lines().collect();
                 let mut deleted_lines = Vec::new();
 
+                self.cursor.line = top;
+                self.cursor.col = left.min(self.buffers[self.current_buffer_idx].line_len(top));
                 self.begin_change();
                 for line_idx in (top..=bottom).rev() {
                     let line_len = self.buffers[self.current_buffer_idx].line_len(line_idx);
                     let insert_col = left.min(line_len);
+                    let replacement_line = if replacement_lines.len() > 1 {
+                        replacement_lines.get(line_idx - top).copied().unwrap_or("")
+                    } else {
+                        replacement_lines.first().copied().unwrap_or("")
+                    };
                     if left < line_len {
                         let actual_right = right.min(line_len.saturating_sub(1));
                         let deleted = self.get_range_text(line_idx, left, line_idx, actual_right);
@@ -8765,12 +8932,12 @@ impl Editor {
                     self.record_change(Change::insert(
                         line_idx,
                         insert_col,
-                        replacement_line.clone(),
+                        replacement_line.to_string(),
                     ));
                     self.buffers[self.current_buffer_idx].insert_str(
                         line_idx,
                         insert_col,
-                        &replacement_line,
+                        replacement_line,
                     );
                 }
 
