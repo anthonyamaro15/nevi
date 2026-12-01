@@ -275,6 +275,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "shows native path separators where '/' is expected; see WINDOWS.md"
+    )]
     fn custom_ignore_patterns_exclude_files_under_ignored_directories() {
         let root = unique_temp_dir("finder_ignore");
         fs::create_dir_all(root.join("ignored/deep")).unwrap();

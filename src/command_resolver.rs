@@ -168,6 +168,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "stand-in ruby is a #!/bin/sh script, and no PATHEXT lookup finds ruby.exe; see WINDOWS.md"
+    )]
     fn ruby_lsp_resolves_from_ruby_gem_bindir_when_not_on_path() {
         let root = temp_root("ruby-lsp-gem-bindir");
         let ruby_bin = root.join("ruby-bin");

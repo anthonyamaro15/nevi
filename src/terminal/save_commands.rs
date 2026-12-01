@@ -164,6 +164,10 @@ mod tests {
         assert!(e.should_quit);
     }
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "stand-in formatter or server is a Unix tool (sh, sed, cat, false); see WINDOWS.md"
+    )]
     fn save_status_preserves_filename_formatter_and_batch_wording() {
         for command in ["w", "w!", "wa"] {
             for backend in ["raw", "sed", "cat", "false"] {
@@ -218,6 +222,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "stand-in formatter or server is a Unix tool (sh, sed, cat, false); see WINDOWS.md"
+    )]
     fn write_uses_shared_format_policy_and_saves_after_failure() {
         for backend in 0..3 {
             let f = Fixture::new();
@@ -242,6 +250,10 @@ mod tests {
         }
     }
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "stand-in formatter or server is a Unix tool (sh, sed, cat, false); see WINDOWS.md"
+    )]
     fn ctrl_s_matches_colon_write() {
         for backend in 0..4 {
             let f = Fixture::new();
@@ -272,6 +284,10 @@ mod tests {
         }
     }
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "stand-in formatter or server is a Unix tool (sh, sed, cat, false); see WINDOWS.md"
+    )]
     fn write_all_resolves_each_dirty_named_buffer() {
         let f = Fixture::new();
         let mut e = f.editor("a.md");
@@ -315,6 +331,10 @@ mod tests {
         );
     }
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "stand-in formatter or server is a Unix tool (sh, sed, cat, false); see WINDOWS.md"
+    )]
     fn write_quit_formats_external_then_closes() {
         for backend in 0..3 {
             let f = Fixture::new();
@@ -339,6 +359,10 @@ mod tests {
         assert!(!e.should_quit);
     }
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "stand-in formatter or server is a Unix tool (sh, sed, cat, false); see WINDOWS.md"
+    )]
     fn exit_formats_only_when_dirty_and_skips_lsp() {
         for command in ["x", "exit"] {
             for dirty in [false, true] {
@@ -375,6 +399,10 @@ mod tests {
         }
     }
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "stand-in formatter or server is a Unix tool (sh, sed, cat, false); see WINDOWS.md"
+    )]
     fn zz_formats_only_when_dirty_and_preserves_pane_rules() {
         for dirty in [false, true] {
             let f = Fixture::new();
@@ -407,6 +435,10 @@ mod tests {
         assert!(e.buffer().path.as_ref().unwrap().ends_with("hidden.md"));
     }
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "stand-in formatter or server is a Unix tool (sh, sed, cat, false); see WINDOWS.md"
+    )]
     fn write_quit_all_formats_external_only_per_dirty_buffer() {
         for command in ["wqa", "wqall", "xall", "xa"] {
             for backend in 0..3 {
@@ -452,6 +484,10 @@ mod tests {
         }
     }
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "stand-in formatter or server is a Unix tool (sh, sed, cat, false); see WINDOWS.md"
+    )]
     fn force_write_formats_then_overwrites_external_changes() {
         for command in ["w!", "write!"] {
             for failed in [false, true] {
@@ -589,6 +625,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "stand-in formatter or server is a Unix tool (sh, sed, cat, false); see WINDOWS.md"
+    )]
     fn colon_format_uses_languages_toml_formatter() {
         let fixture = Fixture::new();
         let tmp = fixture.0.clone();
@@ -682,6 +722,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "stand-in formatter or server is a Unix tool (sh, sed, cat, false); see WINDOWS.md"
+    )]
     fn colon_write_formats_with_languages_toml_then_saves() {
         let fixture = Fixture::new();
         let tmp = fixture.0.clone();

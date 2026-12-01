@@ -243,6 +243,10 @@ fn suspend_takes_the_screen_back_even_if_the_stop_fails() {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "external commands run through sh -c; see WINDOWS.md"
+)]
 fn external_commands_use_the_same_hand_off_as_suspend() {
     let output = SharedOutput::default();
     let mut terminal = Terminal::new_for_test(Box::new(output.clone()));

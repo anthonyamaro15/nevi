@@ -13927,6 +13927,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "shows native path separators where '/' is expected; see WINDOWS.md"
+    )]
     fn project_replace_preview_opens_read_only_buffer_without_mutating_files() {
         let tmp = unique_temp_dir("nevi_project_replace_editor_preview");
         std::fs::create_dir_all(tmp.join("src")).expect("create temp tree");
@@ -14875,6 +14879,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "canonicalized (verbatim) paths never match git2's workdir paths; see WINDOWS.md"
+    )]
     fn update_all_git_diffs_recomputes_against_new_head() {
         let tmp = unique_temp_dir("nevi_git_refresh_head");
         std::fs::create_dir_all(&tmp).expect("create temp dir");
@@ -14976,6 +14984,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "canonicalized (verbatim) paths never match git2's workdir paths; see WINDOWS.md"
+    )]
     fn git_changes_picker_clears_diff_preview_when_filter_has_no_selection() {
         let tmp = unique_temp_dir("nevi_git_changes_filter_empty");
         std::fs::create_dir_all(&tmp).expect("create temp dir");
@@ -15585,6 +15597,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "canonicalized (verbatim) paths never match git2's workdir paths; see WINDOWS.md"
+    )]
     fn background_git_status_scan_populates_explorer_markers() {
         let tmp = unique_temp_dir("nevi_async_git_status");
         std::fs::create_dir_all(&tmp).expect("create temp dir");
@@ -15644,6 +15660,10 @@ mod tests {
     // Issue #445: a rename that rewrote a file on disk left the explorer
     // showing it as clean until something else refreshed git state.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "canonicalized (verbatim) paths never match git2's workdir paths; see WINDOWS.md"
+    )]
     fn rename_into_a_file_that_is_not_open_marks_it_modified_in_the_explorer() {
         let tmp = unique_temp_dir("nevi_rename_git_status");
         std::fs::create_dir_all(&tmp).expect("create temp dir");

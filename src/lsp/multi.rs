@@ -1646,14 +1646,16 @@ mod tests {
 
     #[test]
     fn progress_status_compacts_rust_analyzer_absolute_paths() {
+        // The path must be absolute on the platform rust-analyzer runs on.
+        #[cfg(unix)]
+        let message = "191/193: /Users/aamaro/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/src/rust/library/std/src/lib.rs";
+        #[cfg(windows)]
+        let message = r"191/193: C:\Users\aamaro\.rustup\toolchains\stable-x86_64-pc-windows-msvc\lib\rustlib\src\rust\library\std\src\lib.rs";
         assert_eq!(
             MultiLspManager::format_progress_for_display(
                 "Indexing",
-                &Some(
-                    "191/193: /Users/aamaro/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/src/rust/library/std/src/lib.rs"
-                        .to_string()
-                ),
-                None,
+                &Some(message.to_string()),
+                None
             ),
             "191/193 files"
         );

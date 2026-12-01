@@ -733,6 +733,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "stand-in formatter or server is a Unix tool (sh, sed, cat, false); see WINDOWS.md"
+    )]
     fn a_server_that_exits_reports_a_fatal_channel_closed_error() {
         // `false` starts and exits at once, before any handshake. The reader
         // must say so; a silent EOF left the statusline spinning forever.

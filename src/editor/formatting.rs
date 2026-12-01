@@ -213,6 +213,10 @@ mod tests {
         }
     }
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "stand-in formatter or server is a Unix tool (sh, sed, cat, false); see WINDOWS.md"
+    )]
     fn formatter_policy_prefers_external_without_error_fallback() {
         use super::{BufferFormatOutcome as O, FormatPolicy as P};
         let f = Fixture::new();
@@ -240,6 +244,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "stand-in formatter or server is a Unix tool (sh, sed, cat, false); see WINDOWS.md"
+    )]
     fn explicit_format_shares_resolver_without_saving() {
         let f = Fixture::new();
         let mut e = f.editor("a.md");
@@ -288,6 +296,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "stand-in formatter or server is a Unix tool (sh, sed, cat, false); see WINDOWS.md"
+    )]
     fn hidden_formatting_preserves_active_editor_state() {
         let f = Fixture::new();
         let mut e = f.editor("a.md");

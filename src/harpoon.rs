@@ -200,6 +200,7 @@ impl Harpoon {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use super::Harpoon;
 
     // A project can ship .nevi/harpoon.json as a FIFO; loading it must not

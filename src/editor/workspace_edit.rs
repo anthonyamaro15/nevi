@@ -716,6 +716,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "fixture climbs from the cwd to '/'; no relative path crosses drives; see WINDOWS.md"
+    )]
     fn project_replace_blocks_a_dirty_buffer_opened_with_a_relative_path() {
         let (tmp, root, mut editor) =
             project("nevi_preplace_dirty_relative", &[("note.txt", "old one\n")]);

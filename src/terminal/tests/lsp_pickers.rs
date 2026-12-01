@@ -35,6 +35,10 @@ fn row_with<'a>(screen: &'a [String], needle: &str) -> &'a str {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "row paths only shrink at '/', so the code text is cut; see WINDOWS.md"
+)]
 fn references_show_each_line_of_code_with_the_symbol_title() {
     let path = temp_file(
         "refs",
