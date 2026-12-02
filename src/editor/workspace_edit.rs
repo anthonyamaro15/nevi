@@ -59,6 +59,9 @@ impl Editor {
                 continue;
             }
             let Some(path) = crate::lsp::uri_to_path(uri) else {
+                outcome
+                    .errors
+                    .push(format!("{uri}: invalid or unsupported file URI"));
                 continue;
             };
             let result = match self.buffer_index_for_path(&path) {
