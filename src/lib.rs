@@ -32,6 +32,7 @@ pub mod mouse;
 mod opt_in_gates;
 #[cfg(test)]
 mod parity_report;
+pub mod paths;
 pub mod perf;
 pub mod project_replace;
 pub mod recent_files;

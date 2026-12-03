@@ -384,8 +384,8 @@ fn relative_to_workdir(workdir: &Path, file_path: &Path) -> Option<PathBuf> {
         return Some(relative.to_path_buf());
     }
 
-    let canonical_workdir = workdir.canonicalize().ok()?;
-    let canonical_file = file_path.canonicalize().ok()?;
+    let canonical_workdir = crate::paths::canonicalize(workdir).ok()?;
+    let canonical_file = crate::paths::canonicalize(file_path).ok()?;
     canonical_file
         .strip_prefix(canonical_workdir)
         .ok()

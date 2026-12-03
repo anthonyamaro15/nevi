@@ -28,6 +28,13 @@ fix can un-ignore its group. They still run on macOS and Linux.
   it was ever enabled in the process panics with `"Initial console modes not
   set"`. `leave_editor_screen` now only disables it when `mouse_capture_enabled`
   is actually true.
+- **No git signs for a file named on the command line.** `canonicalize()`
+  returns verbatim paths (`\\?\C:\...`) on Windows, which never match the
+  `C:/...` workdir paths git2 reports, and they also leaked into the
+  recent-files list and the start screen. Product code now canonicalizes
+  through `nevi::paths::canonicalize` (`src/paths.rs`), which uses the `dunce`
+  crate on Windows to drop the prefix whenever the plain form names the same
+  file, and is exactly `std::fs::canonicalize` everywhere else.
 
 ## Still open
 
@@ -62,13 +69,6 @@ Product bugs, to fix and then un-ignore:
   exposed to the close hang above: the first and third hung in some runs.
 - **External commands need `sh`:**
   `terminal::tests::suspend::external_commands_use_the_same_hand_off_as_suspend`.
-- **Verbatim paths.** `canonicalize()` returns `\\?\C:\...`, which never
-  matches the `C:/...` paths git2 reports. The CLI canonicalizes path
-  arguments, so a real session hits this too:
-  `editor::tests::background_git_status_scan_populates_explorer_markers`,
-  `editor::tests::git_changes_picker_clears_diff_preview_when_filter_has_no_selection`,
-  `editor::tests::rename_into_a_file_that_is_not_open_marks_it_modified_in_the_explorer`,
-  `editor::tests::update_all_git_diffs_recomputes_against_new_head`.
 - **Path separators.** Project-relative paths are shown as `src\a.rs`, and
   picker rows only shorten paths at `/`:
   `dashboard::tests::recent_entries_show_project_relative_path_and_label`,
