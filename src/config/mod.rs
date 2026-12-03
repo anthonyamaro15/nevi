@@ -1385,6 +1385,8 @@ fn default_config_template() -> &'static str {
 # @@               - Replay last executed macro
 # @:               - Repeat the last Ex command
 # {n}@:            - Repeat the last Ex command n times
+# Q                - Replay the last recorded macro
+# {n}Q             - Replay the last recorded macro n times
 #
 # ----------------------------------------------------------------------------
 # NORMAL MODE - Search

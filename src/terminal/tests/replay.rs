@@ -37,6 +37,29 @@ fn assert_stopped_at_limit(editor: &Editor) {
     );
 }
 
+#[test]
+fn dot_repeats_only_text_typed_after_insert_arrow() {
+    let mut editor = editor_with("original\n");
+    feed(&mut editor, "ifoo<Left>bar<Esc>.");
+    assert_eq!(editor.buffer().content(), "fobabarrooriginal\n");
+    assert_eq!(editor.mode, Mode::Normal);
+}
+
+#[test]
+fn dot_keeps_previous_insert_when_arrow_is_followed_by_escape() {
+    let mut editor = editor_with("original\n");
+    feed(&mut editor, "ifoo<Left><Esc>.");
+    assert_eq!(editor.buffer().content(), "ffoooooriginal\n");
+    assert_eq!(editor.cursor.col, 3);
+}
+
+#[test]
+fn blocked_insert_arrow_does_not_split_dot_repeat() {
+    let mut editor = editor_with("original\n");
+    feed(&mut editor, "Afoo<Right>bar<Esc>.");
+    assert_eq!(editor.buffer().content(), "originalfoobarfoobar\n");
+}
+
 // #338: the dot typed after Ctrl-O was replayed as a normal-mode `.`, which
 // repeated the same keys again until the stack overflowed.
 #[test]

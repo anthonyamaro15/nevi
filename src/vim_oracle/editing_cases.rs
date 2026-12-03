@@ -654,6 +654,26 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         initial_text: "abcdefgh\n",
         keys: "qaxq3@a",
     },
+    OracleCase {
+        name: "Q replays the last recorded macro",
+        initial_text: "one\ntwo\nthree\n",
+        keys: "qaxqjQ",
+    },
+    OracleCase {
+        name: "counted Q replays the last recorded macro",
+        initial_text: "abcdefgh\n",
+        keys: "qaxq3Q",
+    },
+    OracleCase {
+        name: "Q replays the last recorded macro, not the last played",
+        initial_text: "abcd\nabcd\n",
+        keys: "qaxqqbjqgg0@aQx",
+    },
+    OracleCase {
+        name: "at at after Q repeats the macro Q played",
+        initial_text: "abcd\nabcd\nabcd\n",
+        keys: "qaxqqbjqgg0@aQ@@x",
+    },
     // Registers, observed by pasting back.
     OracleCase {
         name: "named register yank and paste",
@@ -1074,6 +1094,26 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         name: "dot repeat re-inserts the copied character not the key",
         initial_text: "ab\ncd\nef\n",
         keys: "i<C-e><Esc>j.",
+    },
+    OracleCase {
+        name: "dot after an insert arrow repeats the text typed after the move",
+        initial_text: "original\n",
+        keys: "ifoo<Left>bar<Esc>.",
+    },
+    OracleCase {
+        name: "dot after an insert arrow with no more typing keeps the previous insert",
+        initial_text: "original\n",
+        keys: "ifoo<Left><Esc>.",
+    },
+    OracleCase {
+        name: "a blocked insert arrow does not split dot repeat",
+        initial_text: "original\n",
+        keys: "Afoo<Right>bar<Esc>.",
+    },
+    OracleCase {
+        name: "dot after a vertical insert arrow repeats only the new text",
+        initial_text: "original\nsecond\n",
+        keys: "ifoo<Down>bar<Esc>.",
     },
     // Insert Ctrl-O ends the insert as a change of its own (as if <Esc> was
     // typed) and the one-shot command is its own change. Text typed after

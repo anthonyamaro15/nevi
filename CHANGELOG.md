@@ -5,6 +5,8 @@
 ### Vim Compatibility
 
 - `@:` repeats the last Ex command run this session, and `@@` repeats it again. A count runs it that many times, and one `u` undoes all of them. A command saved in the history from an earlier session is not repeated: with none run yet, `@:` shows "No previous command line". `.` after `@:` repeats the last change, not the command. (#467) Verified against real Neovim.
+- `Q` replays the macro you recorded last, like Neovim. It is not always the one `@@` repeats: `@@` follows the macro you played last. A count replays it that many times, and after `Q`, `@@` repeats the same macro. (#468) Verified against real Neovim.
+- Visual mode now implements the uppercase operators `Y`, `D`, `X`, `C`, `R`, and `P` across characterwise (`v`), linewise (`V`), and blockwise (`Ctrl+v`) selections: `R` operates linewise across all three visual modes; `Y` and `X` operate linewise in `v`/`V` and blockwise in `Ctrl+v`; `D` and `C` operate linewise in `v`/`V` and from the block's left edge to the end of each line in `Ctrl+v` (with `C` repeating typed insert text across all selected block lines); and `P` pastes over the selection without overwriting the unnamed register (`""`). `S` remains surround. (#473)
 - `_` moves to the first nonblank character of the current line. With a count it moves down one fewer line than the count, and operators such as `d_` act on whole lines. It also extends a Visual selection. (#466)
 
 ### Interface
@@ -14,6 +16,8 @@
 ### Fixed
 
 - After a macro or a counted `@:` that switched buffers, such as one holding `:bn`, the buffer it left kept an undo group open, so the next edits there were undone together. Leaving a buffer now closes its open undo group. (#467)
+- Dot repeat after an arrow-key move in Insert mode repeats the text typed after the move. Verified against real Neovim. (#371)
+
 - LSP rename now reports skipped edits to unopened files and leaves the file untouched when none of its edits apply. (#460)
 
 - `:vs file` and `:sp file` now reuse an already-open buffer instead of creating a second copy. Edits are shared between panes, including when a file is named through a relative path or symlink. (#451)

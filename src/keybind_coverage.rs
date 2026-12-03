@@ -428,6 +428,16 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "counted at colon repeats the last ex command",
     ),
     vim_oracle("{n}@{a-z}", "Play macro n times", "counted macro play"),
+    vim_oracle(
+        "Q",
+        "Replay the last recorded macro",
+        "Q replays the last recorded macro",
+    ),
+    vim_oracle(
+        "{n}Q",
+        "Replay the last recorded macro n times",
+        "counted Q replays the last recorded macro",
+    ),
     vim_oracle("\"a", "Named registers", "named register yank and paste"),
     vim_oracle("\"A", "Append to named registers", "named register append"),
     vim_oracle(
@@ -536,6 +546,36 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "gJ",
         "Join selected lines without spaces",
         "visual join without spaces keeps whitespace",
+    ),
+    visual_oracle(
+        "Y",
+        "Yank selected lines (or block in block mode)",
+        "visual uppercase yank charwise yanks whole lines",
+    ),
+    visual_oracle(
+        "D",
+        "Delete the selected lines (or to line end in block mode)",
+        "visual block D deletes from left edge to line end",
+    ),
+    visual_oracle(
+        "X",
+        "Delete selected lines (or block in block mode)",
+        "visual block X deletes block",
+    ),
+    visual_oracle(
+        "C",
+        "Change the selected lines (or to line end in block mode)",
+        "visual block C changes from left edge to line end across block",
+    ),
+    visual_oracle(
+        "R",
+        "Change the selected lines",
+        "visual block R changes whole lines",
+    ),
+    visual_oracle(
+        "P",
+        "Paste over selection without changing the register",
+        "visual uppercase P charwise keeps unnamed register",
     ),
     // `=` follows Nevi's own indenter rather than Vim's C-indenting, so it
     // is pinned natively instead of against the oracle.

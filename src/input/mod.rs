@@ -387,6 +387,8 @@ pub enum KeyAction {
     ReplayLastMacro(usize),
     /// @: repeat the last Ex command. @@ repeats it again after that.
     RepeatLastExCommand(usize),
+    /// Replay the last recorded macro (Q)
+    ReplayLastRecordedMacro(usize),
     /// Unknown/unhandled key
     Unknown,
 }
@@ -979,6 +981,11 @@ impl InputState {
                 // '@' plays a macro (waiting for register name or another @)
                 self.pending_play_macro = true;
                 KeyAction::Pending
+            }
+            (KeyModifiers::SHIFT, KeyCode::Char('Q')) => {
+                // Q - replay the last recorded macro (Neovim default)
+                self.reset();
+                KeyAction::ReplayLastRecordedMacro(count)
             }
 
             // Motions
@@ -3151,6 +3158,14 @@ mod tests {
         match run(&[key('2'), key('@'), key(':')]) {
             KeyAction::RepeatLastExCommand(2) => {}
             other => panic!("expected counted RepeatLastExCommand, got {:?}", other),
+        }
+        match run(&[shift('Q')]) {
+            KeyAction::ReplayLastRecordedMacro(1) => {}
+            other => panic!("expected ReplayLastRecordedMacro, got {:?}", other),
+        }
+        match run(&[key('3'), shift('Q')]) {
+            KeyAction::ReplayLastRecordedMacro(3) => {}
+            other => panic!("expected counted ReplayLastRecordedMacro, got {:?}", other),
         }
 
         match run(&[ctrl('w'), key('v')]) {
