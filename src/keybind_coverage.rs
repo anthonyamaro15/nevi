@@ -577,6 +577,16 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "Paste over selection without changing the register",
         "visual uppercase P charwise keeps unnamed register",
     ),
+    visual_oracle(
+        "*",
+        "Search forward for the selected text",
+        "visual star searches forward for the selection",
+    ),
+    visual_oracle(
+        "#",
+        "Search backward for the selected text",
+        "visual hash searches backward for the selection",
+    ),
     // `=` follows Nevi's own indenter rather than Vim's C-indenting, so it
     // is pinned natively instead of against the oracle.
     KeybindCoverage {

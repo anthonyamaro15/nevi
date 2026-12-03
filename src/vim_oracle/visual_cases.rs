@@ -332,4 +332,61 @@ pub(super) const VISUAL_CASES: &[OracleCase] = &[
         initial_text: "one two\n",
         keys: "yiwwvePu",
     },
+    // `*` and `#` search for the selected text as plain text (Neovim's
+    // default `xmap *` / `xmap #`).
+    OracleCase {
+        name: "visual star searches forward for the selection",
+        initial_text: "foo bar\nbar foo\nfoo\n",
+        keys: "wviw*",
+    },
+    OracleCase {
+        name: "visual hash searches backward for the selection",
+        initial_text: "foo bar\nbar foo\nfoo\n",
+        keys: "jviw#",
+    },
+    OracleCase {
+        name: "visual star matches inside longer words",
+        initial_text: "foobar\nfoo\nfoobar\n",
+        keys: "vll*",
+    },
+    OracleCase {
+        name: "visual star matches punctuation literally",
+        initial_text: "a.b\naxb\na.b\n",
+        keys: "vll*",
+    },
+    OracleCase {
+        name: "visual star then n repeats the selected text",
+        initial_text: "foo bar\nbar foo\nfoo bar\n",
+        keys: "wviw*n",
+    },
+    OracleCase {
+        name: "visual hash then n keeps searching backward",
+        initial_text: "ab x\nab y\nab z\n",
+        keys: "Gvl#n",
+    },
+    OracleCase {
+        name: "visual hash with the cursor on the selection start",
+        initial_text: "ab x\nab y\nab z\n",
+        keys: "Gvlo#",
+    },
+    OracleCase {
+        name: "visual star with a count skips matches",
+        initial_text: "ab\nab\nab\nab\n",
+        keys: "vl2*",
+    },
+    OracleCase {
+        name: "visual hash with a count skips matches",
+        initial_text: "ab\nab\nab\nab\n",
+        keys: "Gvl2#",
+    },
+    OracleCase {
+        name: "visual star leaves the unnamed register alone",
+        initial_text: "foo bar\nbar\n",
+        keys: "yiwwviw*P",
+    },
+    OracleCase {
+        name: "visual line star searches for the whole line",
+        initial_text: "foo\nfoo bar\nfoo\n",
+        keys: "V*",
+    },
 ];
