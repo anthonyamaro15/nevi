@@ -15,6 +15,7 @@
 
 ### Fixed
 
+- A code action that edits more than one file, such as a fix that also updates an import elsewhere, only changed the current file and skipped the rest. Code actions now apply their edits the same way as LSP rename: open buffers are changed and left for you to save with `:wa`, files that are not open are written the same safe way as `:w`, and the message reports how many files changed and any edits that were skipped or failed. (#459)
 - After a macro or a counted `@:` that switched buffers, such as one holding `:bn`, the buffer it left kept an undo group open, so the next edits there were undone together. Leaving a buffer now closes its open undo group. (#467)
 - Dot repeat after an arrow-key move in Insert mode repeats the text typed after the move. Verified against real Neovim. (#371)
 
