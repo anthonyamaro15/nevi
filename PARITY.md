@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **383 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **144 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **243 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+- **385 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **142 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **245 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
   - 219 verified against real Neovim (v0.11.3) by the Vim oracle
-  - 23 protected by focused Nevi regression tests
+  - 25 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
 - **777 oracle cases**: motions (169), editing (257), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (51), text-objects (30), undo-redo (2), viewport (16), visual (64)
 - **0 tracked coverage gaps**
-- **271 of 488 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **273 of 490 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -267,6 +267,8 @@ Nevi-owned behavior with no Vim equivalent to compare against.
 | `ZQ` | Quit without saving | `normal_zq_quits_without_saving` |
 | `<C-^>` | Switch to the alternate buffer | `normal_ctrl_caret_toggles_between_the_last_two_buffers` |
 | `<C-z>` | Suspend to the shell, like :stop | `ctrl_z_in_normal_mode_asks_to_suspend` |
+| `<C-g>` | Show the file name, modified state and line count | `ctrl_g_shows_file_name_modified_state_and_line_count` |
+| `g Ctrl+g` | Show the cursor position in columns, lines, words and bytes | `g_ctrl_g_shows_cursor_position_in_words_and_bytes` |
 | `[b` | Go to the previous buffer | `bracket_b_cycles_buffers_with_a_count` |
 | `]b` | Go to the next buffer | `bracket_b_cycles_buffers_with_a_count` |
 | `]m` | Move to next method/function start (tree-sitter) | `method_motion_jumps_between_function_starts` |

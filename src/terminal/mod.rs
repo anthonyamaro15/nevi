@@ -7304,6 +7304,14 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
             editor.pending_suspend = true;
         }
 
+        KeyAction::ShowFileInfo => {
+            editor.show_file_info();
+        }
+
+        KeyAction::ShowCursorPositionInfo => {
+            editor.show_cursor_position_info();
+        }
+
         KeyAction::ScrollLineUp(count) => {
             let delta = -(count.min(isize::MAX as usize) as isize);
             editor.scroll_pane_viewport(editor.active_pane_idx(), delta);
@@ -17832,6 +17840,76 @@ mod tests {
             .map(|line| line.chars().take_while(|ch| *ch == ' ').count())
             .unwrap_or(0);
         assert_eq!(editor.cursor.col, indent_width);
+    }
+
+    #[test]
+    fn ctrl_g_shows_file_name_modified_state_and_line_count() {
+        // Issue #469: Neovim's `Ctrl+g` with its default 'ruler' on.
+        let mut editor = Editor::default();
+        handle_key(&mut editor, ctrl_key('g'));
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("\"[No Name]\" --No lines in buffer--")
+        );
+
+        editor.replace_buffer_content("foo bar\nbaz qux quux\n\nend\n");
+        editor.buffer_mut().path = Some(std::path::PathBuf::from("a.txt"));
+        editor.buffer_mut().dirty = false;
+        handle_key(&mut editor, key('j'));
+        handle_key(&mut editor, ctrl_key('g'));
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("\"a.txt\" 4 lines --50%--")
+        );
+
+        handle_key(&mut editor, key('x'));
+        handle_key(&mut editor, ctrl_key('g'));
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("\"a.txt\" [Modified] 4 lines --50%--")
+        );
+    }
+
+    #[test]
+    fn g_ctrl_g_shows_cursor_position_in_words_and_bytes() {
+        // Issue #469: Neovim's `g Ctrl+g`, messages copied from nvim 0.11.
+        let mut editor = Editor::default();
+        handle_key(&mut editor, key('g'));
+        handle_key(&mut editor, ctrl_key('g'));
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("--No lines in buffer--")
+        );
+
+        editor.replace_buffer_content("foo bar\nbaz qux quux\n\nend\n");
+        for k in [key('j'), key('w'), key('g'), ctrl_key('g')] {
+            handle_key(&mut editor, k);
+        }
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("Col 5 of 12; Line 2 of 4; Word 4 of 6; Byte 13 of 26")
+        );
+
+        // An empty line.
+        for k in [key('j'), key('g'), ctrl_key('g')] {
+            handle_key(&mut editor, k);
+        }
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("Col 1 of 0; Line 3 of 4; Word 5 of 6; Byte 22 of 26")
+        );
+
+        // Multibyte text: byte and screen columns differ and `Char` shows.
+        editor.replace_buffer_content("h\u{e9}llo w\u{f6}rld\nx\n");
+        editor.cursor.line = 0;
+        editor.cursor.col = 7;
+        for k in [key('g'), ctrl_key('g')] {
+            handle_key(&mut editor, k);
+        }
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("Col 9-8 of 13-11; Line 1 of 2; Word 2 of 3; Char 8 of 14; Byte 10 of 16")
+        );
     }
 
     #[test]

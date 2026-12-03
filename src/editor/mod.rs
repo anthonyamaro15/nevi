@@ -1,5 +1,6 @@
 mod buffer;
 mod cursor;
+mod file_info;
 mod formatting;
 mod save;
 pub use formatting::{BufferFormatOutcome, FormatPolicy};
