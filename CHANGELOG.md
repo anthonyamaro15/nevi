@@ -8,6 +8,7 @@
 - `Q` replays the macro you recorded last, like Neovim. It is not always the one `@@` repeats: `@@` follows the macro you played last. A count replays it that many times, and after `Q`, `@@` repeats the same macro. (#468) Verified against real Neovim.
 - Visual mode now implements the uppercase operators `Y`, `D`, `X`, `C`, `R`, and `P` across characterwise (`v`), linewise (`V`), and blockwise (`Ctrl+v`) selections: `R` operates linewise across all three visual modes; `Y` and `X` operate linewise in `v`/`V` and blockwise in `Ctrl+v`; `D` and `C` operate linewise in `v`/`V` and from the block's left edge to the end of each line in `Ctrl+v` (with `C` repeating typed insert text across all selected block lines); and `P` pastes over the selection without overwriting the unnamed register (`""`). `S` remains surround. (#473)
 - `_` moves to the first nonblank character of the current line. With a count it moves down one fewer line than the count, and operators such as `d_` act on whole lines. It also extends a Visual selection. (#466)
+- Moving the cursor with an arrow key during a counted insert (`3i`, `3a`, `3o`) drops the count, so text typed after the arrow is inserted once instead of being repeated on Esc. `3iX<Right>Y<Esc>` on `abc` gives `XaYbc`. (#492) Verified against real Neovim.
 
 ### Interface
 

@@ -1390,4 +1390,19 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         initial_text: "aaaa\n",
         keys: ":s/a/b/<CR>x@:.",
     },
+    OracleCase {
+        name: "counted insert drops its count after an arrow key",
+        initial_text: "abc\n",
+        keys: "3iX<Right>Y<Esc>",
+    },
+    OracleCase {
+        name: "counted append drops its count after an arrow key",
+        initial_text: "abc\n",
+        keys: "3aX<Right>Y<Esc>",
+    },
+    OracleCase {
+        name: "counted open line drops its count after an arrow key",
+        initial_text: "abc\n",
+        keys: "3oX<Left>Y<Esc>",
+    },
 ];
