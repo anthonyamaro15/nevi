@@ -1004,6 +1004,20 @@ status = "implemented"
 vim_default = true
 
 [[normal.macros]]
+key = "@:"
+action = "repeat_last_ex_command"
+desc = "Repeat the last Ex command"
+status = "implemented"
+vim_default = true
+
+[[normal.macros]]
+key = "{n}@:"
+action = "repeat_last_ex_command_count"
+desc = "Repeat the last Ex command n times"
+status = "implemented"
+vim_default = true
+
+[[normal.macros]]
 key = "Q"
 action = "replay_last_recorded_macro"
 desc = "Replay the last recorded macro"

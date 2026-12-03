@@ -1453,6 +1453,9 @@ pub struct CommandLine {
     pub cursor: usize,
     /// Command history
     pub history: Vec<String>,
+    /// Last command run this session, for `@:`. Not saved with the history,
+    /// so a fresh start has none, like Vim.
+    pub last_executed: Option<String>,
     /// Current position in history (for up/down navigation)
     pub history_index: Option<usize>,
     /// Saved input when browsing history
@@ -1928,6 +1931,7 @@ impl CommandLine {
                 self.history.drain(0..extra);
             }
             self.save_history();
+            self.last_executed = Some(input.clone());
         }
 
         let cmd = parse_command(&input);

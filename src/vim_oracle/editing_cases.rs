@@ -1365,4 +1365,29 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         initial_text: "a a\n",
         keys: ":s/a/aa/g<CR>",
     },
+    OracleCase {
+        name: "at colon repeats the last ex command",
+        initial_text: "a\nb\nc\n",
+        keys: ":3<CR>gg@:",
+    },
+    OracleCase {
+        name: "counted at colon repeats the last ex command",
+        initial_text: "aaa\n",
+        keys: ":s/a/b/<CR>2@:",
+    },
+    OracleCase {
+        name: "at at repeats the last ex command",
+        initial_text: "a\nb\nc\n",
+        keys: ":3<CR>gg@:gg@@",
+    },
+    OracleCase {
+        name: "counted at colon undoes as one step",
+        initial_text: "aaaa\n",
+        keys: ":s/a/b/<CR>3@:u",
+    },
+    OracleCase {
+        name: "dot after at colon repeats the last normal change",
+        initial_text: "aaaa\n",
+        keys: ":s/a/b/<CR>x@:.",
+    },
 ];

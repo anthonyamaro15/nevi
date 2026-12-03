@@ -4,7 +4,7 @@ Nevi aims for full vim/neovim keybind compatibility. Defaults follow Neovim, and
 keybinds are configurable — sensible defaults out of the box, overridable to your
 own taste.
 
-**Status: 382 keybinds implemented, 145 planned Vim/Neovim parity defaults.**
+**Status: 383 keybinds implemented, 144 planned Vim/Neovim parity defaults.**
 
 The Status line above is the hand-maintained source that the parity report
 reads to build [PARITY.md](PARITY.md). When a planned keybind lands, remove it
@@ -46,7 +46,7 @@ immediately. The ones most hands reach for first:
 2. The named keys: `Home`, `End`, `PageUp`, `PageDown` and `Del` in normal and
    insert mode. People who are new to Vim press these first.
 3. `gq` / `gw`.
-4. The small keys: `@:`, `Ctrl+g`, and the missing `Ctrl+w`
+4. The small keys: `Ctrl+g` and the missing `Ctrl+w`
    window keys. Each is a small, self-contained change.
 5. Among the larger areas, folds and quickfix before tabs and tags.
 
@@ -103,12 +103,6 @@ These apply while typing a pattern after `/` or `?`.
 | `Ctrl+t` | Move to the previous match without leaving the prompt |
 | `Home` / `End` | Move to the start / end of the pattern |
 | `Del` | Delete the character under the cursor |
-
-#### Macros
-
-| Keybind | Planned behavior |
-|---------|------------------|
-| `@:` | Repeat the last Ex command |
 
 #### Visual Mode
 

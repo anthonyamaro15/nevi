@@ -7129,12 +7129,14 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
             play_macro(editor, register, count);
         }
 
-        KeyAction::ReplayLastMacro(count) => {
-            if let Some(register) = editor.macros.last_executed() {
-                play_macro(editor, register, count);
-            } else {
-                editor.set_status("No macro recorded");
-            }
+        KeyAction::ReplayLastMacro(count) => match editor.macros.last_executed() {
+            Some(':') => repeat_last_ex_command(editor, count),
+            Some(register) => play_macro(editor, register, count),
+            None => editor.set_status("No macro recorded"),
+        },
+
+        KeyAction::RepeatLastExCommand(count) => {
+            repeat_last_ex_command(editor, count);
         }
 
         KeyAction::ReplayLastRecordedMacro(count) => {
@@ -10162,6 +10164,36 @@ fn close_pane_or_quit(editor: &mut Editor) -> CommandResult {
         }
         None => CommandResult::Quit,
     }
+}
+
+/// `@:` runs the last Ex command again. `@@` does the same after that,
+/// because the last `@` is recorded as register `:`. A count runs it that
+/// many times, as one undo step.
+fn repeat_last_ex_command(editor: &mut Editor, count: usize) {
+    let Some(command) = editor.command_line.last_executed.clone() else {
+        editor.set_status("No previous command line");
+        return;
+    };
+
+    // `:` is not a macro register. @@ checks for it before playing a register.
+    editor.macros.set_last_executed(':');
+    // `.` repeats the last normal-mode change, not the command: drop what
+    // `@:` would otherwise leave as the candidate.
+    editor.dot_repeat.abandon_candidate();
+    // The command is already in the history, so skip execute() and its save.
+    editor
+        .undo_stack
+        .begin_compound_group(editor.cursor.line, editor.cursor.col);
+    for _ in 0..count.max(1) {
+        if editor.should_quit {
+            break;
+        }
+        editor.mode = Mode::Normal;
+        execute_command(editor, parse_command(&command));
+    }
+    editor
+        .undo_stack
+        .end_compound_group(editor.cursor.line, editor.cursor.col);
 }
 
 fn execute_command(editor: &mut Editor, cmd: Command) {
@@ -20404,6 +20436,327 @@ mod tests {
         handle_key(&mut editor, key('p'));
 
         assert_eq!(editor.buffer().content(), "xbuffers\n");
+    }
+
+    fn press_enter(editor: &mut Editor) {
+        handle_key(editor, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    }
+
+    #[test]
+    fn at_colon_repeats_the_last_ex_command() {
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("a\nb\nc\nd\n");
+
+        handle_key(&mut editor, key(':'));
+        handle_key(&mut editor, key('3'));
+        press_enter(&mut editor);
+        assert_eq!(editor.cursor.line, 2);
+
+        handle_key(&mut editor, key('g'));
+        handle_key(&mut editor, key('g'));
+        assert_eq!(editor.cursor.line, 0);
+
+        handle_key(&mut editor, key('@'));
+        handle_key(&mut editor, key(':'));
+        assert_eq!(editor.cursor.line, 2);
+
+        handle_key(&mut editor, key('g'));
+        handle_key(&mut editor, key('g'));
+        handle_key(&mut editor, key('@'));
+        handle_key(&mut editor, key('@'));
+        assert_eq!(editor.cursor.line, 2);
+    }
+
+    #[test]
+    fn counted_at_colon_repeats_the_last_ex_command() {
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("aaa\n");
+
+        handle_key(&mut editor, key(':'));
+        handle_key(&mut editor, key('s'));
+        handle_key(&mut editor, key('/'));
+        handle_key(&mut editor, key('a'));
+        handle_key(&mut editor, key('/'));
+        handle_key(&mut editor, key('b'));
+        handle_key(&mut editor, key('/'));
+        press_enter(&mut editor);
+        assert_eq!(editor.buffer().content(), "baa\n");
+
+        handle_key(&mut editor, key('2'));
+        handle_key(&mut editor, key('@'));
+        handle_key(&mut editor, key(':'));
+        assert_eq!(editor.buffer().content(), "bbb\n");
+    }
+
+    #[test]
+    fn at_colon_with_no_previous_command_reports_that() {
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("a\nb\n");
+        editor.cursor.line = 1;
+
+        handle_key(&mut editor, key('@'));
+        handle_key(&mut editor, key(':'));
+
+        assert_eq!(editor.cursor.line, 1);
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("No previous command line")
+        );
+    }
+
+    #[test]
+    fn at_colon_ignores_history_from_a_previous_session() {
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("a\nb\n");
+        editor.cursor.line = 1;
+        // History loaded from disk, but no command run yet this session.
+        editor.command_line.history = vec!["q".to_string()];
+
+        handle_key(&mut editor, key('@'));
+        handle_key(&mut editor, key(':'));
+
+        assert!(!editor.should_quit);
+        assert_eq!(editor.cursor.line, 1);
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("No previous command line")
+        );
+    }
+
+    #[test]
+    fn counted_at_colon_undoes_as_one_step() {
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("aaaa\n");
+
+        for c in ":s/a/b/".chars() {
+            handle_key(&mut editor, key(c));
+        }
+        press_enter(&mut editor);
+        assert_eq!(editor.buffer().content(), "baaa\n");
+
+        handle_key(&mut editor, key('3'));
+        handle_key(&mut editor, key('@'));
+        handle_key(&mut editor, key(':'));
+        assert_eq!(editor.buffer().content(), "bbbb\n");
+
+        handle_key(&mut editor, key('u'));
+        assert_eq!(editor.buffer().content(), "baaa\n");
+    }
+
+    #[test]
+    fn dot_after_at_colon_repeats_the_last_normal_change() {
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("aaaa\n");
+
+        for c in ":s/a/b/".chars() {
+            handle_key(&mut editor, key(c));
+        }
+        press_enter(&mut editor);
+        assert_eq!(editor.buffer().content(), "baaa\n");
+
+        handle_key(&mut editor, key('x'));
+        assert_eq!(editor.buffer().content(), "aaa\n");
+        handle_key(&mut editor, key('@'));
+        handle_key(&mut editor, key(':'));
+        assert_eq!(editor.buffer().content(), "baa\n");
+
+        handle_key(&mut editor, key('.'));
+        assert_eq!(editor.buffer().content(), "aa\n");
+    }
+
+    #[test]
+    fn at_colon_that_switches_buffers_leaves_no_undo_group_open() {
+        let tmp = unique_temp_dir("nevi_at_colon_switches_buffers");
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        let first = tmp.join("first.txt");
+        let second = tmp.join("second.txt");
+        std::fs::write(&first, "abc\n").expect("write first");
+        std::fs::write(&second, "xyz\n").expect("write second");
+
+        let mut editor = Editor::default();
+        editor.open_file(first).expect("open first");
+        editor.open_file(second).expect("open second");
+
+        // :bn goes to first.txt; @: runs it again and opens a compound undo
+        // group there before switching to second.txt.
+        for c in ":bn".chars() {
+            handle_key(&mut editor, key(c));
+        }
+        press_enter(&mut editor);
+        assert_eq!(editor.buffer().content(), "abc\n");
+        handle_key(&mut editor, key('@'));
+        handle_key(&mut editor, key(':'));
+        assert_eq!(editor.buffer().content(), "xyz\n");
+
+        // Back in first.txt, two edits must stay two undo steps.
+        for c in ":bn".chars() {
+            handle_key(&mut editor, key(c));
+        }
+        press_enter(&mut editor);
+        assert_eq!(editor.buffer().content(), "abc\n");
+        editor.cursor.col = 0;
+        handle_key(&mut editor, key('x'));
+        handle_key(&mut editor, key('x'));
+        assert_eq!(editor.buffer().content(), "c\n");
+        handle_key(&mut editor, key('u'));
+        assert_eq!(editor.buffer().content(), "bc\n");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn macro_that_switches_buffers_leaves_no_undo_group_open() {
+        let tmp = unique_temp_dir("nevi_macro_switches_buffers");
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        let first = tmp.join("first.txt");
+        let second = tmp.join("second.txt");
+        std::fs::write(&first, "abc\n").expect("write first");
+        std::fs::write(&second, "xyz\n").expect("write second");
+
+        let mut editor = Editor::default();
+        editor.open_file(first).expect("open first");
+        editor.open_file(second).expect("open second");
+
+        // Record qa:bn<CR>q (to first.txt), then play it from there (to second.txt).
+        handle_key(&mut editor, key('q'));
+        handle_key(&mut editor, key('a'));
+        for c in ":bn".chars() {
+            handle_key(&mut editor, key(c));
+        }
+        press_enter(&mut editor);
+        handle_key(&mut editor, key('q'));
+        assert_eq!(editor.buffer().content(), "abc\n");
+        handle_key(&mut editor, key('@'));
+        handle_key(&mut editor, key('a'));
+        assert_eq!(editor.buffer().content(), "xyz\n");
+
+        for c in ":bn".chars() {
+            handle_key(&mut editor, key(c));
+        }
+        press_enter(&mut editor);
+        assert_eq!(editor.buffer().content(), "abc\n");
+        editor.cursor.col = 0;
+        handle_key(&mut editor, key('x'));
+        handle_key(&mut editor, key('x'));
+        handle_key(&mut editor, key('u'));
+        assert_eq!(editor.buffer().content(), "bc\n");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Record `qa x <C-w>w x q` in two windows on one buffer, play it
+    /// `count` times, and return the text after one `u`.
+    fn undo_after_window_macro(count: Option<char>) -> String {
+        let mut editor = Editor::default();
+        editor.set_size(80, 24);
+        editor.replace_buffer_content("abcdefghij\n");
+        editor.cursor.col = 0;
+        for c in ":vs".chars() {
+            handle_key(&mut editor, key(c));
+        }
+        press_enter(&mut editor);
+
+        for k in [key('q'), key('a'), key('x'), ctrl_key('w'), key('w')] {
+            handle_key(&mut editor, k);
+        }
+        handle_key(&mut editor, key('x'));
+        handle_key(&mut editor, key('q'));
+        assert_eq!(editor.buffer().content(), "cdefghij\n");
+
+        if let Some(count) = count {
+            handle_key(&mut editor, key(count));
+        }
+        handle_key(&mut editor, key('@'));
+        handle_key(&mut editor, key('a'));
+        handle_key(&mut editor, key('u'));
+        editor.buffer().content()
+    }
+
+    // Switching windows keeps the buffer, so the playback stays one undo
+    // step. Matches Neovim.
+    #[test]
+    fn macro_across_windows_on_one_buffer_is_one_undo_step() {
+        assert_eq!(undo_after_window_macro(None), "cdefghij\n");
+    }
+
+    #[test]
+    fn counted_macro_across_windows_on_one_buffer_is_one_undo_step() {
+        assert_eq!(undo_after_window_macro(Some('2')), "cdefghij\n");
+    }
+
+    // Leaving a buffer ends its undo block even mid-macro, so a macro that
+    // goes to another buffer and back is two steps here. Matches Neovim.
+    #[test]
+    fn macro_that_leaves_a_buffer_and_returns_undoes_in_steps() {
+        let tmp = unique_temp_dir("nevi_macro_leaves_and_returns");
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        let first = tmp.join("first.txt");
+        let second = tmp.join("second.txt");
+        std::fs::write(&first, "abc\n").expect("write first");
+        std::fs::write(&second, "abcdefghij\n").expect("write second");
+
+        let mut editor = Editor::default();
+        editor.open_file(first).expect("open first");
+        editor.open_file(second).expect("open second");
+        editor.cursor.col = 0;
+
+        handle_key(&mut editor, key('q'));
+        handle_key(&mut editor, key('a'));
+        handle_key(&mut editor, key('x'));
+        for _ in 0..2 {
+            for c in ":bn".chars() {
+                handle_key(&mut editor, key(c));
+            }
+            press_enter(&mut editor);
+        }
+        handle_key(&mut editor, key('x'));
+        handle_key(&mut editor, key('q'));
+        assert_eq!(editor.buffer().content(), "cdefghij\n");
+
+        handle_key(&mut editor, key('@'));
+        handle_key(&mut editor, key('a'));
+        assert_eq!(editor.buffer().content(), "efghij\n");
+        handle_key(&mut editor, key('u'));
+        assert_eq!(editor.buffer().content(), "defghij\n");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn insert_survives_an_edit_to_another_open_buffer() {
+        let tmp = unique_temp_dir("nevi_insert_survives_other_buffer_edit");
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        let other = tmp.join("other.txt");
+        let current = tmp.join("current.txt");
+        std::fs::write(&other, "xyz\n").expect("write other");
+        std::fs::write(&current, "abcdefghij\n").expect("write current");
+
+        let mut editor = Editor::default();
+        editor.open_file(other.clone()).expect("open other");
+        editor.open_file(current).expect("open current");
+
+        handle_key(&mut editor, key('i'));
+        handle_key(&mut editor, key('A'));
+        handle_key(&mut editor, key('B'));
+        // An LSP edit to the other buffer lands in the middle of the insert.
+        let edit = crate::lsp::types::TextEdit {
+            start_line: 0,
+            start_col: 0,
+            end_line: 0,
+            end_col: 1,
+            new_text: "Q".to_string(),
+        };
+        let outcome = editor.apply_workspace_edit(&[(crate::lsp::path_to_uri(&other), vec![edit])]);
+        assert_eq!(outcome.files_changed, 1);
+        handle_key(&mut editor, key('C'));
+        handle_key(&mut editor, key('D'));
+        handle_key(&mut editor, esc_key());
+        assert_eq!(editor.buffer().content(), "ABCDabcdefghij\n");
+
+        handle_key(&mut editor, key('u'));
+        assert_eq!(editor.buffer().content(), "abcdefghij\n");
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

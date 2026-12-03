@@ -417,6 +417,16 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "record and play macro",
     ),
     vim_oracle("@@", "Replay last executed macro", "replay last macro"),
+    vim_oracle(
+        "@:",
+        "Repeat the last Ex command",
+        "at colon repeats the last ex command",
+    ),
+    vim_oracle(
+        "{n}@:",
+        "Repeat the last Ex command n times",
+        "counted at colon repeats the last ex command",
+    ),
     vim_oracle("{n}@{a-z}", "Play macro n times", "counted macro play"),
     vim_oracle(
         "Q",
