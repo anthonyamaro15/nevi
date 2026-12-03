@@ -480,9 +480,15 @@ Moving the cursor cancels that restoration and counted replay history.
 | `Ctrl+z` | Exit visual mode and suspend to the shell |
 | `_` | Extend the selection to the first nonblank; a count moves to the count-th line starting at the cursor |
 | `d` | Delete selection |
+| `D` | Delete selected lines (or from block left edge to line end in block mode) |
+| `X` | Delete selected lines (or block in block mode) |
 | `c` | Change selection |
+| `C` | Change selected lines (or from block left edge to line end in block mode) |
+| `R` | Change selected lines |
 | `y` | Yank selection |
+| `Y` | Yank selected lines (or block in block mode) |
 | `p` | Paste over selection |
+| `P` | Paste over selection without changing the register |
 | `~` | Toggle case of selection |
 | `u` / `U` | Lowercase / uppercase selection |
 | `gu` / `gU` / `g~` | Lowercase / uppercase / toggle case of selection |

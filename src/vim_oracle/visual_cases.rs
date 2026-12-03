@@ -176,4 +176,160 @@ pub(super) const VISUAL_CASES: &[OracleCase] = &[
         initial_text: "abcdef\nabcdef\n",
         keys: "l<C-v>jllOO",
     },
+    // Uppercase Visual operators: Y, D, X, C, R, P.
+    OracleCase {
+        name: "visual uppercase yank charwise yanks whole lines",
+        initial_text: "alpha\nbeta\ngamma\n",
+        keys: "llvjYGp",
+    },
+    OracleCase {
+        name: "visual uppercase yank linewise",
+        initial_text: "alpha\nbeta\ngamma\n",
+        keys: "lVjYGp",
+    },
+    OracleCase {
+        name: "visual block Y yanks block",
+        initial_text: "aXc\naXd\n123\n456\n",
+        keys: "l<C-v>jYjj<C-v>jP",
+    },
+    OracleCase {
+        name: "visual uppercase yank moves cursor to start of first yanked line",
+        initial_text: "alpha\nbeta\ngamma\n",
+        keys: "jllvjY",
+    },
+    OracleCase {
+        name: "visual uppercase D charwise deletes whole lines",
+        initial_text: "alpha\nbeta\ngamma\n",
+        keys: "llvjD",
+    },
+    OracleCase {
+        name: "visual uppercase D linewise",
+        initial_text: "alpha\nbeta\ngamma\n",
+        keys: "jVD",
+    },
+    OracleCase {
+        name: "visual block D deletes from left edge to line end",
+        initial_text: "alpha\nbeta\ngamma\n",
+        keys: "ll<C-v>jlD",
+    },
+    OracleCase {
+        name: "visual block D skips short lines",
+        initial_text: "abcdef\nx\nghijkl\n",
+        keys: "ll<C-v>jjD",
+    },
+    OracleCase {
+        name: "visual block D then undo",
+        initial_text: "abcdef\nx\nghijkl\n",
+        keys: "ll<C-v>jjDu",
+    },
+    OracleCase {
+        name: "visual uppercase D then undo",
+        initial_text: "alpha\nbeta\ngamma\n",
+        keys: "llvjDu",
+    },
+    OracleCase {
+        name: "visual uppercase X charwise deletes whole lines",
+        initial_text: "alpha\nbeta\ngamma\n",
+        keys: "llvjX",
+    },
+    OracleCase {
+        name: "visual uppercase X linewise",
+        initial_text: "alpha\nbeta\ngamma\n",
+        keys: "jVjX",
+    },
+    OracleCase {
+        name: "visual block X deletes block",
+        initial_text: "alpha\nbeta\ngamma\n",
+        keys: "ll<C-v>jX",
+    },
+    OracleCase {
+        name: "visual uppercase C charwise changes whole lines",
+        initial_text: "alpha\nbeta\ngamma\n",
+        keys: "llvjCdone<Esc>",
+    },
+    OracleCase {
+        name: "visual uppercase C linewise",
+        initial_text: "alpha\nbeta\ngamma\n",
+        keys: "VjCdone<Esc>",
+    },
+    OracleCase {
+        name: "visual uppercase C then undo",
+        initial_text: "alpha\nbeta\ngamma\n",
+        keys: "VjCdone<Esc>u",
+    },
+    OracleCase {
+        name: "visual block C changes from left edge to line end across block",
+        initial_text: "alpha\nbravo\ncharlie\n",
+        keys: "l<C-v>jjCXY<Esc>",
+    },
+    OracleCase {
+        name: "visual block C with empty insert deletes to line end",
+        initial_text: "alpha\nbravo\n",
+        keys: "ll<C-v>jC<Esc>",
+    },
+    OracleCase {
+        name: "visual block C skips short lines",
+        initial_text: "abcdef\nx\nghijkl\n",
+        keys: "ll<C-v>jjCXY<Esc>",
+    },
+    OracleCase {
+        name: "visual block C appends to line ending at left edge",
+        initial_text: "abcdef\nab\nghijkl\n",
+        keys: "ll<C-v>jjCXY<Esc>",
+    },
+    OracleCase {
+        name: "visual block c skips short lines",
+        initial_text: "abcdef\nx\nghijkl\n",
+        keys: "ll<C-v>jjcXY<Esc>",
+    },
+    OracleCase {
+        name: "visual block c appends to line ending at left edge",
+        initial_text: "abcdef\nab\nghi\n",
+        keys: "ll<C-v>jjcXY<Esc>",
+    },
+    OracleCase {
+        name: "visual uppercase R charwise changes whole lines",
+        initial_text: "alpha\nbeta\ngamma\n",
+        keys: "llvjRdone<Esc>",
+    },
+    OracleCase {
+        name: "visual uppercase R linewise",
+        initial_text: "alpha\nbeta\ngamma\n",
+        keys: "VjRdone<Esc>",
+    },
+    OracleCase {
+        name: "visual block R changes whole lines",
+        initial_text: "alpha\nbeta\ngamma\n",
+        keys: "l<C-v>jRdone<Esc>",
+    },
+    OracleCase {
+        name: "visual uppercase R then undo",
+        initial_text: "alpha\nbeta\ngamma\n",
+        keys: "VjRdone<Esc>u",
+    },
+    OracleCase {
+        name: "visual uppercase P charwise keeps unnamed register",
+        initial_text: "one two three\n",
+        keys: "yiwwvePwveP",
+    },
+    OracleCase {
+        name: "visual uppercase P keeps unnamed register for normal paste",
+        initial_text: "one two\n",
+        keys: "yiwwveP$p",
+    },
+    OracleCase {
+        name: "visual uppercase P linewise keeps unnamed register",
+        initial_text: "  alpha\n  beta\n  gamma\n",
+        keys: "yyjVPjVP",
+    },
+    OracleCase {
+        name: "visual block P keeps unnamed register",
+        initial_text: "aXc\naXd\n123\n456\n789\n012\n",
+        keys: "l<C-v>jyjj<C-v>jPjj<C-v>jP",
+    },
+    OracleCase {
+        name: "visual uppercase P then undo",
+        initial_text: "one two\n",
+        keys: "yiwwvePu",
+    },
 ];

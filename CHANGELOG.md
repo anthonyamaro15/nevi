@@ -5,6 +5,7 @@
 ### Vim Compatibility
 
 - `Q` replays the macro you recorded last, like Neovim. It is not always the one `@@` repeats: `@@` follows the macro you played last. A count replays it that many times, and after `Q`, `@@` repeats the same macro. (#468) Verified against real Neovim.
+- Visual mode now implements the uppercase operators `Y`, `D`, `X`, `C`, `R`, and `P` across characterwise (`v`), linewise (`V`), and blockwise (`Ctrl+v`) selections: `R` operates linewise across all three visual modes; `Y` and `X` operate linewise in `v`/`V` and blockwise in `Ctrl+v`; `D` and `C` operate linewise in `v`/`V` and from the block's left edge to the end of each line in `Ctrl+v` (with `C` repeating typed insert text across all selected block lines); and `P` pastes over the selection without overwriting the unnamed register (`""`). `S` remains surround. (#473)
 - `_` moves to the first nonblank character of the current line. With a count it moves down one fewer line than the count, and operators such as `d_` act on whole lines. It also extends a Visual selection. (#466)
 
 ### Interface
@@ -12,6 +13,8 @@
 - The end-of-buffer marker now starts at the left edge of each window, even with line numbers or the sign column enabled. (#415)
 
 ### Fixed
+
+- Dot repeat after an arrow-key move in Insert mode repeats the text typed after the move. Verified against real Neovim. (#371)
 
 - LSP rename now reports skipped edits to unopened files and leaves the file untouched when none of its edits apply. (#460)
 

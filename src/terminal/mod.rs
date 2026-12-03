@@ -8175,30 +8175,43 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
             editor.insert_char(c);
         }
 
-        // Arrow keys work in insert mode too
-        (_, KeyCode::Left) => {
-            if editor.cursor.col > 0 {
-                editor.cursor.col -= 1;
+        (_, KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down) => {
+            let previous = editor.cursor;
+            match key.code {
+                KeyCode::Left => editor.cursor.col = editor.cursor.col.saturating_sub(1),
+                KeyCode::Right => {
+                    let line_len = editor.buffer().line_len(editor.cursor.line);
+                    if editor.cursor.col < line_len {
+                        editor.cursor.col += 1;
+                    }
+                }
+                KeyCode::Up if editor.cursor.line > 0 => {
+                    editor.cursor.line -= 1;
+                    editor.clamp_cursor();
+                    editor.scroll_to_cursor();
+                }
+                KeyCode::Down
+                    if editor.cursor.line + 1 < editor.buffer().addressable_line_count() =>
+                {
+                    editor.cursor.line += 1;
+                    editor.clamp_cursor();
+                    editor.scroll_to_cursor();
+                }
+                _ => {}
             }
-        }
-        (_, KeyCode::Right) => {
-            let line_len = editor.buffer().line_len(editor.cursor.line);
-            if editor.cursor.col < line_len {
-                editor.cursor.col += 1;
-            }
-        }
-        (_, KeyCode::Up) => {
-            if editor.cursor.line > 0 {
-                editor.cursor.line -= 1;
-                editor.clamp_cursor();
-                editor.scroll_to_cursor();
-            }
-        }
-        (_, KeyCode::Down) => {
-            if editor.cursor.line + 1 < editor.buffer().addressable_line_count() {
-                editor.cursor.line += 1;
-                editor.clamp_cursor();
-                editor.scroll_to_cursor();
+
+            // A real move ends the insertion for dot repeat. A blocked arrow
+            // does not split it, and neither arrow should be replayed.
+            if editor.cursor != previous {
+                editor
+                    .dot_repeat
+                    .replace_last_key(&[KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)]);
+                let version = editor.buffer().version();
+                editor
+                    .dot_repeat
+                    .resume_insert(version, editor.current_buffer_index());
+            } else {
+                editor.dot_repeat.replace_last_key(&[]);
             }
         }
 
@@ -8900,15 +8913,34 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         (KeyModifiers::NONE, KeyCode::Char('d')) | (KeyModifiers::NONE, KeyCode::Char('x')) => {
             editor.visual_delete();
         }
+        (KeyModifiers::SHIFT, KeyCode::Char('D')) | (KeyModifiers::NONE, KeyCode::Char('D')) => {
+            editor.visual_delete_to_line_end();
+        }
+        (KeyModifiers::SHIFT, KeyCode::Char('X')) | (KeyModifiers::NONE, KeyCode::Char('X')) => {
+            editor.visual_delete_linewise();
+        }
         (KeyModifiers::NONE, KeyCode::Char('c')) | (KeyModifiers::NONE, KeyCode::Char('s')) => {
             editor.visual_change();
+        }
+        (KeyModifiers::SHIFT, KeyCode::Char('C')) | (KeyModifiers::NONE, KeyCode::Char('C')) => {
+            editor.visual_change_to_line_end();
+        }
+        (KeyModifiers::SHIFT, KeyCode::Char('R')) | (KeyModifiers::NONE, KeyCode::Char('R')) => {
+            editor.visual_change_linewise();
         }
         (KeyModifiers::NONE, KeyCode::Char('y')) => {
             editor.visual_yank();
         }
+        (KeyModifiers::SHIFT, KeyCode::Char('Y')) | (KeyModifiers::NONE, KeyCode::Char('Y')) => {
+            editor.visual_yank_linewise();
+        }
         (KeyModifiers::NONE, KeyCode::Char('p')) => {
             let register = editor.input_state.take_register();
             editor.visual_paste(register);
+        }
+        (KeyModifiers::SHIFT, KeyCode::Char('P')) | (KeyModifiers::NONE, KeyCode::Char('P')) => {
+            let register = editor.input_state.take_register();
+            editor.visual_paste_keep_register(register);
         }
         (KeyModifiers::SHIFT, KeyCode::Char('I')) if editor.mode == Mode::VisualBlock => {
             editor.enter_visual_block_insert_mode(false);
@@ -20843,6 +20875,369 @@ mod tests {
 
         assert_eq!(editor.buffer().content(), "\"hello\"\n");
         assert_eq!(editor.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn visual_uppercase_yank_handles_linewise_and_blockwise() {
+        for enter in [key('v'), shift_key('V')] {
+            let mut editor = Editor::default();
+            editor.replace_buffer_content("alpha\nbeta\ngamma\n");
+            editor.cursor.col = 2;
+
+            handle_key(&mut editor, enter);
+            handle_key(&mut editor, key('j'));
+            handle_key(&mut editor, shift_key('Y'));
+
+            assert_eq!(editor.mode, Mode::Normal);
+            assert_eq!((editor.cursor.line, editor.cursor.col), (0, 0));
+            assert_eq!(editor.buffer().content(), "alpha\nbeta\ngamma\n");
+            assert_eq!(
+                editor.registers.get(None),
+                Some(&RegisterContent::Lines("alpha\nbeta\n".to_string()))
+            );
+            assert_eq!(
+                editor.registers.get(Some('0')),
+                Some(&RegisterContent::Lines("alpha\nbeta\n".to_string()))
+            );
+        }
+
+        // Ctrl-v + Y yanks blockwise (matching Neovim's visual block Y).
+        let mut block = Editor::default();
+        block.replace_buffer_content("alpha\nbeta\ngamma\n");
+        block.cursor.col = 2;
+        handle_key(&mut block, ctrl_key('v'));
+        handle_key(&mut block, key('j'));
+        handle_key(&mut block, shift_key('Y'));
+        assert_eq!(block.mode, Mode::Normal);
+        assert_eq!((block.cursor.line, block.cursor.col), (0, 2));
+        assert_eq!(
+            block.registers.get(None),
+            Some(&RegisterContent::Chars("p\nt".to_string()))
+        );
+        assert_eq!(
+            block.registers.get(Some('0')),
+            Some(&RegisterContent::Chars("p\nt".to_string()))
+        );
+
+        // Terminals that send uppercase chars without SHIFT still trigger Y.
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("first\nsecond\n");
+        editor.cursor.col = 2;
+        handle_key(&mut editor, key('v'));
+        handle_key(&mut editor, key('Y'));
+        assert_eq!(
+            editor.registers.get(Some('0')),
+            Some(&RegisterContent::Lines("first\n".to_string()))
+        );
+    }
+
+    #[test]
+    fn visual_uppercase_delete_keys_handle_linewise_blockwise_and_undo() {
+        // v + D/X and V + D/X delete selected lines linewise, preserve column
+        // (nostartofline), and undo cleanly.
+        for (enter, op) in [
+            (key('v'), shift_key('D')),
+            (key('v'), shift_key('X')),
+            (shift_key('V'), shift_key('D')),
+            (shift_key('V'), shift_key('X')),
+        ] {
+            let mut editor = Editor::default();
+            editor.replace_buffer_content("alpha\nbeta\ngamma\n");
+            editor.cursor.col = 2;
+
+            handle_key(&mut editor, enter);
+            handle_key(&mut editor, key('j'));
+            handle_key(&mut editor, op);
+
+            assert_eq!(editor.mode, Mode::Normal);
+            assert_eq!(editor.buffer().content(), "gamma\n");
+            assert_eq!((editor.cursor.line, editor.cursor.col), (0, 2));
+            assert_eq!(
+                editor.registers.get(None),
+                Some(&RegisterContent::Lines("alpha\nbeta\n".to_string()))
+            );
+
+            handle_key(&mut editor, key('u'));
+            assert_eq!(editor.buffer().content(), "alpha\nbeta\ngamma\n");
+            assert_eq!((editor.cursor.line, editor.cursor.col), (0, 0));
+        }
+
+        for op in [shift_key('D'), shift_key('X')] {
+            let mut editor = Editor::default();
+            editor.replace_buffer_content("alpha\nbeta\ngamma\n");
+            handle_key(&mut editor, shift_key('V'));
+            handle_key(&mut editor, key('j'));
+            handle_key(&mut editor, op);
+            assert_eq!(editor.buffer().content(), "gamma\n");
+            assert_eq!((editor.cursor.line, editor.cursor.col), (0, 0));
+        }
+
+        // Ctrl-v + X deletes blockwise, whereas Ctrl-v + D deletes from the
+        // block's left edge to the end of each selected line.
+        let mut block_x = Editor::default();
+        block_x.replace_buffer_content("alpha\nbeta\ngamma\n");
+        block_x.cursor.col = 2;
+        handle_key(&mut block_x, ctrl_key('v'));
+        handle_key(&mut block_x, key('j'));
+        handle_key(&mut block_x, shift_key('X'));
+        assert_eq!(block_x.mode, Mode::Normal);
+        assert_eq!(block_x.buffer().content(), "alha\nbea\ngamma\n");
+        assert_eq!((block_x.cursor.line, block_x.cursor.col), (0, 2));
+        assert_eq!(
+            block_x.registers.get(None),
+            Some(&RegisterContent::Chars("p\nt".to_string()))
+        );
+        handle_key(&mut block_x, key('u'));
+        assert_eq!(block_x.buffer().content(), "alpha\nbeta\ngamma\n");
+
+        let mut block_d = Editor::default();
+        block_d.replace_buffer_content("alpha\nbeta\ngamma\n");
+        block_d.cursor.col = 2;
+        handle_key(&mut block_d, ctrl_key('v'));
+        handle_key(&mut block_d, key('j'));
+        handle_key(&mut block_d, key('l'));
+        handle_key(&mut block_d, shift_key('D'));
+        assert_eq!(block_d.mode, Mode::Normal);
+        assert_eq!(block_d.buffer().content(), "al\nbe\ngamma\n");
+        assert_eq!((block_d.cursor.line, block_d.cursor.col), (0, 1));
+        assert_eq!(
+            block_d.registers.get(None),
+            Some(&RegisterContent::Chars("pha\nta".to_string()))
+        );
+        handle_key(&mut block_d, key('u'));
+        assert_eq!(block_d.buffer().content(), "alpha\nbeta\ngamma\n");
+        assert_eq!((block_d.cursor.line, block_d.cursor.col), (0, 2));
+    }
+
+    #[test]
+    fn visual_uppercase_change_keys_handle_linewise_blockwise_and_undo() {
+        // C in v/V and R in v/V/Ctrl-v change whole lines and undo in 1 step
+        // back to the pre-operator cursor without leaving an extra blank line.
+        for (enter, op) in [
+            (key('v'), shift_key('C')),
+            (shift_key('V'), shift_key('C')),
+            (key('v'), shift_key('R')),
+            (shift_key('V'), shift_key('R')),
+            (ctrl_key('v'), shift_key('R')),
+        ] {
+            let mut editor = Editor::default();
+            editor.replace_buffer_content("alpha\nbeta\ngamma\n");
+            editor.cursor.col = 2;
+
+            handle_key(&mut editor, enter);
+            handle_key(&mut editor, key('j'));
+            handle_key(&mut editor, op);
+
+            assert_eq!(editor.mode, Mode::Insert);
+            assert_eq!((editor.cursor.line, editor.cursor.col), (0, 0));
+            assert_eq!(
+                editor.registers.get(None),
+                Some(&RegisterContent::Lines("alpha\nbeta\n".to_string()))
+            );
+
+            handle_key(&mut editor, key('Z'));
+            handle_key(&mut editor, esc_key());
+
+            assert_eq!(editor.mode, Mode::Normal);
+            assert_eq!(editor.buffer().content(), "Z\ngamma\n");
+
+            handle_key(&mut editor, key('u'));
+            assert_eq!(editor.buffer().content(), "alpha\nbeta\ngamma\n");
+            assert_eq!((editor.cursor.line, editor.cursor.col), (1, 2));
+        }
+
+        // Linewise V starting at col 0 restores cursor to (1, 0) on undo.
+        for op in [shift_key('C'), shift_key('R')] {
+            let mut editor = Editor::default();
+            editor.replace_buffer_content("alpha\nbeta\ngamma\n");
+            handle_key(&mut editor, shift_key('V'));
+            handle_key(&mut editor, key('j'));
+            handle_key(&mut editor, op);
+            handle_key(&mut editor, key('Z'));
+            handle_key(&mut editor, esc_key());
+            handle_key(&mut editor, key('u'));
+            assert_eq!(editor.buffer().content(), "alpha\nbeta\ngamma\n");
+            assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
+        }
+
+        // Ctrl-v + C deletes from the left edge to EOL and replays typed
+        // insert text onto every line of the block on Escape.
+        let mut block_c = Editor::default();
+        block_c.replace_buffer_content("alpha\nbravo\ncharlie\n");
+        block_c.cursor.col = 1;
+
+        handle_key(&mut block_c, ctrl_key('v'));
+        handle_key(&mut block_c, key('j'));
+        handle_key(&mut block_c, key('j'));
+        handle_key(&mut block_c, key('l'));
+        handle_key(&mut block_c, shift_key('C'));
+
+        assert_eq!(block_c.mode, Mode::Insert);
+        assert_eq!((block_c.cursor.line, block_c.cursor.col), (0, 1));
+        assert_eq!(
+            block_c.registers.get(None),
+            Some(&RegisterContent::Chars("lpha\nravo\nharlie".to_string()))
+        );
+
+        handle_key(&mut block_c, key('X'));
+        handle_key(&mut block_c, key('Y'));
+        handle_key(&mut block_c, esc_key());
+
+        assert_eq!(block_c.mode, Mode::Normal);
+        assert_eq!(block_c.buffer().content(), "aXY\nbXY\ncXY\n");
+        assert_eq!((block_c.cursor.line, block_c.cursor.col), (0, 2));
+
+        handle_key(&mut block_c, key('u'));
+        assert_eq!(block_c.buffer().content(), "alpha\nbravo\ncharlie\n");
+        assert_eq!((block_c.cursor.line, block_c.cursor.col), (0, 1));
+    }
+
+    #[test]
+    fn visual_block_change_skips_short_lines_and_supports_undo() {
+        // Lines shorter than `left` (`x`) are skipped; lines ending right at
+        // `left` (`ab`, len == 2) append at `left`, matching Neovim.
+        for (op, initial, expected) in [
+            (shift_key('C'), "abcdef\nx\nghijkl\n", "abXY\nx\nghXY\n"),
+            (key('c'), "abcdef\nx\nghijkl\n", "abXYdef\nx\nghXYjkl\n"),
+            (shift_key('C'), "abcdef\nab\nghijkl\n", "abXY\nabXY\nghXY\n"),
+            (key('c'), "abcdef\nab\nghi\n", "abXYdef\nabXY\nghXY\n"),
+        ] {
+            let mut editor = Editor::default();
+            editor.replace_buffer_content(initial);
+
+            handle_key(&mut editor, key('l'));
+            handle_key(&mut editor, key('l'));
+            handle_key(&mut editor, ctrl_key('v'));
+            handle_key(&mut editor, key('j'));
+            handle_key(&mut editor, key('j'));
+            handle_key(&mut editor, op);
+
+            assert_eq!(editor.mode, Mode::Insert);
+            assert_eq!((editor.cursor.line, editor.cursor.col), (0, 2));
+
+            handle_key(&mut editor, key('X'));
+            handle_key(&mut editor, key('Y'));
+            handle_key(&mut editor, esc_key());
+
+            assert_eq!(editor.mode, Mode::Normal);
+            assert_eq!(editor.buffer().content(), expected);
+            assert_eq!((editor.cursor.line, editor.cursor.col), (0, 3));
+
+            handle_key(&mut editor, key('u'));
+            assert_eq!(editor.buffer().content(), initial);
+            assert_eq!((editor.cursor.line, editor.cursor.col), (0, 2));
+        }
+    }
+
+    #[test]
+    fn visual_uppercase_paste_preserves_unnamed_and_yank_registers_and_supports_undo() {
+        // Charwise v + P keeps "" and "0 intact so subsequent P/p pastes the same yank.
+        let mut charwise = Editor::default();
+        charwise.replace_buffer_content("one two three\n");
+        handle_key(&mut charwise, key('y'));
+        handle_key(&mut charwise, key('i'));
+        handle_key(&mut charwise, key('w'));
+        handle_key(&mut charwise, key('w'));
+        handle_key(&mut charwise, key('v'));
+        handle_key(&mut charwise, key('e'));
+        handle_key(&mut charwise, shift_key('P'));
+
+        assert_eq!(charwise.mode, Mode::Normal);
+        assert_eq!(charwise.buffer().content(), "one one three\n");
+        assert_eq!((charwise.cursor.line, charwise.cursor.col), (0, 6));
+        assert_eq!(
+            charwise.registers.get(None),
+            Some(&RegisterContent::Chars("one".to_string()))
+        );
+        assert_eq!(
+            charwise.registers.get(Some('0')),
+            Some(&RegisterContent::Chars("one".to_string()))
+        );
+
+        handle_key(&mut charwise, key('w'));
+        handle_key(&mut charwise, key('v'));
+        handle_key(&mut charwise, key('e'));
+        handle_key(&mut charwise, shift_key('P'));
+        assert_eq!(charwise.buffer().content(), "one one one\n");
+        assert_eq!(
+            charwise.registers.get(None),
+            Some(&RegisterContent::Chars("one".to_string()))
+        );
+
+        handle_key(&mut charwise, key('u'));
+        assert_eq!(charwise.buffer().content(), "one one three\n");
+        assert_eq!((charwise.cursor.line, charwise.cursor.col), (0, 8));
+
+        // Linewise V + P keeps "" intact and lands on the first non-blank.
+        let mut linewise = Editor::default();
+        linewise.replace_buffer_content("  alpha\n  beta\n  gamma\n");
+        handle_key(&mut linewise, key('y'));
+        handle_key(&mut linewise, key('y'));
+        handle_key(&mut linewise, key('j'));
+        handle_key(&mut linewise, shift_key('V'));
+        handle_key(&mut linewise, shift_key('P'));
+
+        assert_eq!(linewise.buffer().content(), "  alpha\n  alpha\n  gamma\n");
+        assert_eq!((linewise.cursor.line, linewise.cursor.col), (1, 2));
+        assert_eq!(
+            linewise.registers.get(None),
+            Some(&RegisterContent::Lines("  alpha\n".to_string()))
+        );
+        handle_key(&mut linewise, key('u'));
+        assert_eq!(linewise.buffer().content(), "  alpha\n  beta\n  gamma\n");
+
+        // Blockwise Ctrl-v + P replaces the block without overwriting "".
+        let mut blockwise = Editor::default();
+        blockwise.replace_buffer_content("aXc\naXd\n123\n456\n");
+        handle_key(&mut blockwise, key('l'));
+        handle_key(&mut blockwise, ctrl_key('v'));
+        handle_key(&mut blockwise, key('j'));
+        handle_key(&mut blockwise, key('y'));
+        handle_key(&mut blockwise, key('j'));
+        handle_key(&mut blockwise, key('j'));
+        handle_key(&mut blockwise, ctrl_key('v'));
+        handle_key(&mut blockwise, key('j'));
+        handle_key(&mut blockwise, shift_key('P'));
+
+        assert_eq!(blockwise.buffer().content(), "aXc\naXd\n1X3\n4X6\n");
+        assert_eq!((blockwise.cursor.line, blockwise.cursor.col), (2, 1));
+        assert_eq!(
+            blockwise.registers.get(None),
+            Some(&RegisterContent::Chars("X\nX".to_string()))
+        );
+        handle_key(&mut blockwise, key('u'));
+        assert_eq!(blockwise.buffer().content(), "aXc\naXd\n123\n456\n");
+
+        // Explicit named register P leaves unnamed, "0, named, and clipboard registers intact.
+        let mut named = Editor::default();
+        named.replace_buffer_content("hello world\n");
+        named
+            .registers
+            .yank(None, RegisterContent::Chars("kept".to_string()));
+        named
+            .registers
+            .set(Some('a'), RegisterContent::Chars("nevi".to_string()));
+        named.enter_visual_mode();
+        named.apply_motion(Motion::WordEnd, 1);
+        named.input_state.selected_register = Some('a');
+        handle_key(&mut named, shift_key('P'));
+        assert_eq!(named.buffer().content(), "nevi world\n");
+        assert_eq!(
+            named.registers.get(None),
+            Some(&RegisterContent::Chars("kept".to_string()))
+        );
+        assert_eq!(
+            named.registers.get(Some('0')),
+            Some(&RegisterContent::Chars("kept".to_string()))
+        );
+        assert_eq!(
+            named.registers.get(Some('a')),
+            Some(&RegisterContent::Chars("nevi".to_string()))
+        );
+        assert_eq!(
+            named.registers.get_content(None),
+            Some(RegisterContent::Chars("kept".to_string()))
+        );
     }
 
     #[test]
