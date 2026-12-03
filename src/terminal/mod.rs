@@ -10205,6 +10205,9 @@ fn execute_command(editor: &mut Editor, cmd: Command) {
         | Command::WriteQuitIfModified
         | Command::WriteQuitAll
         | Command::WriteQuitAllIfModified) => save_commands::execute_write_command(editor, command),
+        // :update is :w when the buffer is modified, otherwise nothing.
+        Command::Update if !editor.has_unsaved_changes() => CommandResult::Ok,
+        Command::Update => save_commands::execute_write_command(editor, Command::Write(None)),
 
         Command::Quit if editor.has_pending_saves() => {
             CommandResult::Error("A requested write is still pending".into())

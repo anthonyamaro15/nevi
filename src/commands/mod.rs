@@ -30,6 +30,8 @@ pub enum Command {
     WriteQuitIfModified,
     /// :xa - Write all if modified and quit all
     WriteQuitAllIfModified,
+    /// :up[date] - Write buffer only if modified
+    Update,
     /// :sus[pend][!] / :st[op][!] - Suspend with job control
     Suspend,
     /// :e [filename] - Edit a file
@@ -301,6 +303,12 @@ const COMMAND_SPECS: &[CommandSpec] = &[
         command: "xa",
         aliases: &[],
         description: "Write all if modified and quit all",
+        takes_args: false,
+    },
+    CommandSpec {
+        command: "update",
+        aliases: &["up"],
+        description: "Write current buffer only if modified",
         takes_args: false,
     },
     CommandSpec {
@@ -1134,6 +1142,8 @@ pub fn parse_command(input: &str) -> Command {
         "wqa" | "wqall" | "xall" => Command::WriteQuitAll,
         "x" | "exit" => Command::WriteQuitIfModified,
         "xa" => Command::WriteQuitAllIfModified,
+        // :up[date], with every abbreviation Vim accepts
+        name if name.len() >= 2 && "update".starts_with(name) => Command::Update,
 
         name if is_suspend_command(name) => Command::Suspend,
 
@@ -2094,6 +2104,12 @@ mod tests {
             Command::WriteQuitAllIfModified
         ));
         assert!(matches!(parse_command("wq"), Command::WriteQuit));
+        for text in ["up", "upd", "upda", "updat", "update"] {
+            assert!(matches!(parse_command(text), Command::Update), ":{text}");
+        }
+        for text in ["u", "updates"] {
+            assert!(!matches!(parse_command(text), Command::Update), ":{text}");
+        }
         assert!(matches!(parse_command("q!"), Command::ForceQuit));
         assert!(matches!(parse_command("qa!"), Command::ForceQuitAll));
     }
