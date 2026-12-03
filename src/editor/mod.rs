@@ -7392,6 +7392,9 @@ impl Editor {
             // preview: the match the user saw is the match they get, and a
             // failed pattern leaves the cursor where the prompt opened.
             self.restore_search_origin();
+            // Search is a jump motion (:h jump-motions): record the origin so
+            // Ctrl+o returns to where the search started.
+            self.record_jump();
             if self.do_search(&pattern, direction, true) {
                 self.refresh_visible_search_matches(&pattern);
                 self.update_search_match_stats(&pattern);
@@ -7623,6 +7626,8 @@ impl Editor {
         self.search.record_history(pattern.clone());
         self.search.last_pattern = Some(pattern.clone());
         self.search.last_direction = direction;
+        // `*` and `#` are jump motions too, like `n` and `/`.
+        self.record_jump();
         if self.do_search(&pattern, direction, true) {
             self.refresh_visible_search_matches(&pattern);
             self.update_search_match_stats(&pattern);
@@ -13268,6 +13273,39 @@ mod tests {
             editor.status_message.as_deref(),
             Some("Pattern not found: old_render_target_24000")
         );
+    }
+
+    #[test]
+    fn ctrl_o_after_search_returns_to_search_start() {
+        // #489: `/`, `?` and `*` are jump motions, so Ctrl+o goes back to
+        // the position the search started from.
+        let mut editor = Editor::default();
+        editor.set_size(80, 8);
+        editor.replace_buffer_content("x yz\nfoo\nbar foo\n");
+
+        editor.cursor.col = 1;
+        editor.enter_search_forward();
+        editor.search.input = "foo".to_string();
+        editor.execute_search();
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
+        assert!(editor.jump_back());
+        assert_eq!((editor.cursor.line, editor.cursor.col), (0, 1));
+
+        editor.cursor.line = 2;
+        editor.cursor.col = 0;
+        editor.enter_search_backward();
+        editor.search.input = "foo".to_string();
+        editor.execute_search();
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
+        assert!(editor.jump_back());
+        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
+
+        editor.cursor.line = 1;
+        editor.cursor.col = 0;
+        editor.search_word_forward();
+        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 4));
+        assert!(editor.jump_back());
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
     }
 
     #[test]
