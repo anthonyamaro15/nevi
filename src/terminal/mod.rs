@@ -20604,6 +20604,121 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    /// Record `qa x <C-w>w x q` in two windows on one buffer, play it
+    /// `count` times, and return the text after one `u`.
+    fn undo_after_window_macro(count: Option<char>) -> String {
+        let mut editor = Editor::default();
+        editor.set_size(80, 24);
+        editor.replace_buffer_content("abcdefghij\n");
+        editor.cursor.col = 0;
+        for c in ":vs".chars() {
+            handle_key(&mut editor, key(c));
+        }
+        press_enter(&mut editor);
+
+        for k in [key('q'), key('a'), key('x'), ctrl_key('w'), key('w')] {
+            handle_key(&mut editor, k);
+        }
+        handle_key(&mut editor, key('x'));
+        handle_key(&mut editor, key('q'));
+        assert_eq!(editor.buffer().content(), "cdefghij\n");
+
+        if let Some(count) = count {
+            handle_key(&mut editor, key(count));
+        }
+        handle_key(&mut editor, key('@'));
+        handle_key(&mut editor, key('a'));
+        handle_key(&mut editor, key('u'));
+        editor.buffer().content()
+    }
+
+    // Switching windows keeps the buffer, so the playback stays one undo
+    // step. Matches Neovim.
+    #[test]
+    fn macro_across_windows_on_one_buffer_is_one_undo_step() {
+        assert_eq!(undo_after_window_macro(None), "cdefghij\n");
+    }
+
+    #[test]
+    fn counted_macro_across_windows_on_one_buffer_is_one_undo_step() {
+        assert_eq!(undo_after_window_macro(Some('2')), "cdefghij\n");
+    }
+
+    // Leaving a buffer ends its undo block even mid-macro, so a macro that
+    // goes to another buffer and back is two steps here. Matches Neovim.
+    #[test]
+    fn macro_that_leaves_a_buffer_and_returns_undoes_in_steps() {
+        let tmp = unique_temp_dir("nevi_macro_leaves_and_returns");
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        let first = tmp.join("first.txt");
+        let second = tmp.join("second.txt");
+        std::fs::write(&first, "abc\n").expect("write first");
+        std::fs::write(&second, "abcdefghij\n").expect("write second");
+
+        let mut editor = Editor::default();
+        editor.open_file(first).expect("open first");
+        editor.open_file(second).expect("open second");
+        editor.cursor.col = 0;
+
+        handle_key(&mut editor, key('q'));
+        handle_key(&mut editor, key('a'));
+        handle_key(&mut editor, key('x'));
+        for _ in 0..2 {
+            for c in ":bn".chars() {
+                handle_key(&mut editor, key(c));
+            }
+            press_enter(&mut editor);
+        }
+        handle_key(&mut editor, key('x'));
+        handle_key(&mut editor, key('q'));
+        assert_eq!(editor.buffer().content(), "cdefghij\n");
+
+        handle_key(&mut editor, key('@'));
+        handle_key(&mut editor, key('a'));
+        assert_eq!(editor.buffer().content(), "efghij\n");
+        handle_key(&mut editor, key('u'));
+        assert_eq!(editor.buffer().content(), "defghij\n");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn insert_survives_an_edit_to_another_open_buffer() {
+        let tmp = unique_temp_dir("nevi_insert_survives_other_buffer_edit");
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        let other = tmp.join("other.txt");
+        let current = tmp.join("current.txt");
+        std::fs::write(&other, "xyz\n").expect("write other");
+        std::fs::write(&current, "abcdefghij\n").expect("write current");
+
+        let mut editor = Editor::default();
+        editor.open_file(other.clone()).expect("open other");
+        editor.open_file(current).expect("open current");
+
+        handle_key(&mut editor, key('i'));
+        handle_key(&mut editor, key('A'));
+        handle_key(&mut editor, key('B'));
+        // An LSP edit to the other buffer lands in the middle of the insert.
+        let edit = crate::lsp::types::TextEdit {
+            start_line: 0,
+            start_col: 0,
+            end_line: 0,
+            end_col: 1,
+            new_text: "Q".to_string(),
+        };
+        let outcome = editor.apply_workspace_edit(&[(crate::lsp::path_to_uri(&other), vec![edit])]);
+        assert_eq!(outcome.files_changed, 1);
+        handle_key(&mut editor, key('C'));
+        handle_key(&mut editor, key('D'));
+        handle_key(&mut editor, esc_key());
+        assert_eq!(editor.buffer().content(), "ABCDabcdefghij\n");
+
+        handle_key(&mut editor, key('u'));
+        assert_eq!(editor.buffer().content(), "abcdefghij\n");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     #[test]
     fn normal_quote_hash_pastes_alternate_filename() {
         let tmp = unique_temp_dir("nevi_alternate_filename_register");

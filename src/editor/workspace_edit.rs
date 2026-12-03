@@ -237,7 +237,7 @@ impl Editor {
         // edit timestamp drives the current buffer's syntax debounce.
         let change_list = std::mem::take(&mut self.change_list);
         let last_edit_at = self.last_edit_at;
-        self.load_current_undo_stack();
+        self.restore_current_undo_stack();
 
         self.apply_text_edits(edits);
 
@@ -246,7 +246,7 @@ impl Editor {
         self.cursor = cursor;
         self.change_list = change_list;
         self.last_edit_at = last_edit_at;
-        self.load_current_undo_stack();
+        self.restore_current_undo_stack();
     }
 
     /// Keep panes other than the active one inside their buffer after an

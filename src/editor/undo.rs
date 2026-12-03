@@ -250,12 +250,17 @@ impl UndoStack {
         self.last_edit_time = None;
     }
 
-    /// Close whatever group is open, compound groups included. Called when
-    /// the editor leaves this stack's buffer: a group opened on one buffer
-    /// must not stay open there while edits happen in another.
-    pub fn close_open_groups(&mut self, cursor_line: usize, cursor_col: usize) {
+    /// Close whatever group is open, compound groups included. Called on the
+    /// saved stack of a buffer the editor has just left, since Vim ends a
+    /// buffer's undo block when it is left. The group keeps the last cursor
+    /// it recorded while its buffer was current.
+    pub fn close_open_groups(&mut self) {
         self.compound_group_depth = 0;
-        self.finish_undo_group(cursor_line, cursor_col);
+        let (line, col) = self
+            .current_entry
+            .as_ref()
+            .map_or((0, 0), |entry| entry.cursor_after);
+        self.finish_undo_group(line, col);
     }
 
     /// Start a compound undo group that nested edit commands cannot split.

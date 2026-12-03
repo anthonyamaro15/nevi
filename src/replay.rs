@@ -68,7 +68,7 @@ fn replay_keys(editor: &mut Editor, keys: &[KeyEvent], count: usize) {
     }
 
     let undo_entries = editor.undo_stack.undo_count();
-    let buffer_idx = editor.current_buffer_index();
+    let start_buffer = editor.buffer().id();
     editor.replay.depth += 1;
     editor
         .undo_stack
@@ -105,8 +105,8 @@ fn replay_keys(editor: &mut Editor, keys: &[KeyEvent], count: usize) {
         // failed motion does not end playback yet, #372), so its edits are
         // rolled back. A playback that changed nothing pushed no undo entry,
         // and undoing then would revert the user's previous change instead.
-        let rolled_back = editor.current_buffer_index() == buffer_idx
-            && editor.undo_stack.undo_count() > undo_entries;
+        let rolled_back =
+            editor.buffer().id() == start_buffer && editor.undo_stack.undo_count() > undo_entries;
         if rolled_back {
             editor.undo();
         }

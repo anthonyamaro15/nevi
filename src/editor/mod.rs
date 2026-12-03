@@ -3414,18 +3414,32 @@ impl Editor {
     }
 
     fn save_current_undo_stack(&mut self) {
-        // Leaving this buffer (or saving its state on the way out): a group
-        // still open here, such as the compound group of a counted `@:` or a
-        // macro that switches buffers, would otherwise stay open and swallow
-        // the next edits made here into one undo step.
-        self.undo_stack
-            .close_open_groups(self.cursor.line, self.cursor.col);
         if let Some(stack) = self.undo_stacks.get_mut(self.current_buffer_idx) {
             *stack = self.undo_stack.clone();
         }
     }
 
+    /// Make the current buffer's stack live after the editor moved to it.
+    ///
+    /// Vim ends a buffer's undo block when the buffer is left, so only the
+    /// current buffer may keep a group open. Without this, a macro or counted
+    /// `@:` that switches buffers leaves its compound group open where it
+    /// started, and every later edit there undoes together. In Neovim a macro
+    /// that leaves a buffer and comes back is more than one undo step, while
+    /// one that only moves between windows on the same buffer is one.
     fn load_current_undo_stack(&mut self) {
+        for (idx, stack) in self.undo_stacks.iter_mut().enumerate() {
+            if idx != self.current_buffer_idx {
+                stack.close_open_groups();
+            }
+        }
+        self.restore_current_undo_stack();
+    }
+
+    /// Load the current buffer's stack without ending anything, for a
+    /// visit that is not the user leaving a buffer (an edit applied to
+    /// another open buffer must not cut an insert in progress).
+    fn restore_current_undo_stack(&mut self) {
         self.undo_stack = self
             .undo_stacks
             .get(self.current_buffer_idx)
