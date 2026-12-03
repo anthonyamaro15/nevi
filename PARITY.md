@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **381 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **146 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **239 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 215 verified against real Neovim (v0.11.3) by the Vim oracle
+- **382 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **145 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **241 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 217 verified against real Neovim (v0.11.3) by the Vim oracle
   - 23 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **768 oracle cases**: motions (169), editing (248), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (51), text-objects (30), undo-redo (2), viewport (16), visual (64)
+- **772 oracle cases**: motions (169), editing (252), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (51), text-objects (30), undo-redo (2), viewport (16), visual (64)
 - **0 tracked coverage gaps**
-- **267 of 484 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **269 of 486 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -135,6 +135,8 @@ claim protection.
 | `@{a-z}` | Play macro from register | `record and play macro` |
 | `@@` | Replay last executed macro | `replay last macro` |
 | `{n}@{a-z}` | Play macro n times | `counted macro play` |
+| `Q` | Replay the last recorded macro | `Q replays the last recorded macro` |
+| `{n}Q` | Replay the last recorded macro n times | `counted Q replays the last recorded macro` |
 | `"a` | Named registers | `named register yank and paste` |
 | `"A` | Append to named registers | `named register append` |
 | `"_` | Black hole register | `black hole delete keeps unnamed register` |

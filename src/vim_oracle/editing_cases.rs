@@ -654,6 +654,26 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         initial_text: "abcdefgh\n",
         keys: "qaxq3@a",
     },
+    OracleCase {
+        name: "Q replays the last recorded macro",
+        initial_text: "one\ntwo\nthree\n",
+        keys: "qaxqjQ",
+    },
+    OracleCase {
+        name: "counted Q replays the last recorded macro",
+        initial_text: "abcdefgh\n",
+        keys: "qaxq3Q",
+    },
+    OracleCase {
+        name: "Q replays the last recorded macro, not the last played",
+        initial_text: "abcd\nabcd\n",
+        keys: "qaxqqbjqgg0@aQx",
+    },
+    OracleCase {
+        name: "at at after Q repeats the macro Q played",
+        initial_text: "abcd\nabcd\nabcd\n",
+        keys: "qaxqqbjqgg0@aQ@@x",
+    },
     // Registers, observed by pasting back.
     OracleCase {
         name: "named register yank and paste",
