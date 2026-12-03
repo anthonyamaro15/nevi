@@ -13,6 +13,8 @@
 
 ### Fixed
 
+- Dot repeat after an arrow-key move in Insert mode repeats the text typed after the move. Verified against real Neovim. (#371)
+
 - LSP rename now reports skipped edits to unopened files and leaves the file untouched when none of its edits apply. (#460)
 
 - `:vs file` and `:sp file` now reuse an already-open buffer instead of creating a second copy. Edits are shared between panes, including when a file is named through a relative path or symlink. (#451)

@@ -29,7 +29,7 @@ pub struct DotRepeat {
     /// buffer is unchanged (`i<Esc>`), because Vim records those too and a
     /// stale earlier change must not survive as "the last change".
     ran_insert_session: bool,
-    /// The candidate is an insert resumed after an insert Ctrl-O command.
+    /// The candidate is an insert resumed after Ctrl-O or an arrow move.
     /// Unlike `i<Esc>`, it only becomes the last change if the buffer
     /// changes; Vim starts its redo on the first edit, not on resuming.
     resumed_insert: bool,
@@ -127,11 +127,9 @@ impl DotRepeat {
         Some(self.redo_keys.clone())
     }
 
-    /// Insert mode resumed after an insert Ctrl-O command. The one-shot
-    /// command settles as a change of its own, and whatever is typed next is
-    /// recorded behind an `i`, like Vim's "pretend we start an insertion".
-    /// Typed keys then replay as text: a typed `.` replayed as a command
-    /// would repeat itself forever (#338).
+    /// Settle the preceding change after Ctrl-O or an arrow move and start
+    /// the new insertion behind an `i`. Typed keys then replay as text:
+    /// a typed `.` replayed as a command would repeat itself forever (#338).
     pub fn resume_insert(&mut self, version: u64, buffer_idx: usize) {
         if self.replaying {
             return;

@@ -8167,30 +8167,43 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
             editor.insert_char(c);
         }
 
-        // Arrow keys work in insert mode too
-        (_, KeyCode::Left) => {
-            if editor.cursor.col > 0 {
-                editor.cursor.col -= 1;
+        (_, KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down) => {
+            let previous = editor.cursor;
+            match key.code {
+                KeyCode::Left => editor.cursor.col = editor.cursor.col.saturating_sub(1),
+                KeyCode::Right => {
+                    let line_len = editor.buffer().line_len(editor.cursor.line);
+                    if editor.cursor.col < line_len {
+                        editor.cursor.col += 1;
+                    }
+                }
+                KeyCode::Up if editor.cursor.line > 0 => {
+                    editor.cursor.line -= 1;
+                    editor.clamp_cursor();
+                    editor.scroll_to_cursor();
+                }
+                KeyCode::Down
+                    if editor.cursor.line + 1 < editor.buffer().addressable_line_count() =>
+                {
+                    editor.cursor.line += 1;
+                    editor.clamp_cursor();
+                    editor.scroll_to_cursor();
+                }
+                _ => {}
             }
-        }
-        (_, KeyCode::Right) => {
-            let line_len = editor.buffer().line_len(editor.cursor.line);
-            if editor.cursor.col < line_len {
-                editor.cursor.col += 1;
-            }
-        }
-        (_, KeyCode::Up) => {
-            if editor.cursor.line > 0 {
-                editor.cursor.line -= 1;
-                editor.clamp_cursor();
-                editor.scroll_to_cursor();
-            }
-        }
-        (_, KeyCode::Down) => {
-            if editor.cursor.line + 1 < editor.buffer().addressable_line_count() {
-                editor.cursor.line += 1;
-                editor.clamp_cursor();
-                editor.scroll_to_cursor();
+
+            // A real move ends the insertion for dot repeat. A blocked arrow
+            // does not split it, and neither arrow should be replayed.
+            if editor.cursor != previous {
+                editor
+                    .dot_repeat
+                    .replace_last_key(&[KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)]);
+                let version = editor.buffer().version();
+                editor
+                    .dot_repeat
+                    .resume_insert(version, editor.current_buffer_index());
+            } else {
+                editor.dot_repeat.replace_last_key(&[]);
             }
         }
 
