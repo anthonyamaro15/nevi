@@ -684,6 +684,15 @@ mod tests {
     };
     use serde_json::json;
 
+    /// An absolute path that is never created on disk. `Url::from_file_path`
+    /// needs a drive letter on Windows, so there it lives on `C:`.
+    fn fake_abs(path: &str) -> PathBuf {
+        #[cfg(windows)]
+        return PathBuf::from(format!("C:{}", path.replace('/', "\\")));
+        #[cfg(not(windows))]
+        PathBuf::from(path)
+    }
+
     fn workspace_folder(path: &Path) -> WorkspaceFolder {
         WorkspaceFolder {
             uri: Url::from_file_path(path).expect("workspace URI"),
@@ -819,7 +828,7 @@ mod tests {
 
     #[test]
     fn matching_events_preserves_rename_delete_then_create_order() {
-        let root = PathBuf::from("/tmp/nevi-watch-root");
+        let root = fake_abs("/tmp/nevi-watch-root");
         let mut state = RegistrationState::default();
         state
             .register(
@@ -851,7 +860,7 @@ mod tests {
 
     #[test]
     fn worker_flushes_due_batch_while_events_keep_arriving() {
-        let root = PathBuf::from("/tmp/nevi-watch-root");
+        let root = fake_abs("/tmp/nevi-watch-root");
         let (events_tx, events_rx) = mpsc::channel();
         let mut handle = WatchedFilesHandle::start_with_sink(
             root.clone(),
@@ -936,7 +945,7 @@ mod tests {
 
     #[test]
     fn registration_state_adds_and_removes_registration_by_id() {
-        let root = PathBuf::from("/tmp/nevi-watch-root");
+        let root = fake_abs("/tmp/nevi-watch-root");
         let mut state = RegistrationState::default();
 
         state
@@ -1071,7 +1080,7 @@ mod tests {
 
     #[test]
     fn relative_pattern_matches_only_under_its_base_uri() {
-        let root = PathBuf::from("/tmp/nevi-watch-root");
+        let root = fake_abs("/tmp/nevi-watch-root");
         let watcher = FileSystemWatcher {
             glob_pattern: GlobPattern::Relative(RelativePattern {
                 base_uri: OneOf::Left(workspace_folder(&root)),
@@ -1084,13 +1093,13 @@ mod tests {
 
         assert!(compiled.matches(&root.join("src/main.rs"), FileChangeType::CHANGED));
         assert!(!compiled.matches(&root.join("README.md"), FileChangeType::CHANGED));
-        assert!(!compiled.matches(Path::new("/tmp/other/src/main.rs"), FileChangeType::CHANGED));
+        assert!(!compiled.matches(&fake_abs("/tmp/other/src/main.rs"), FileChangeType::CHANGED));
     }
 
     #[test]
     fn relative_pattern_accepts_base_uri_as_url() {
-        let workspace_root = PathBuf::from("/tmp/nevi-watch-workspace");
-        let base = PathBuf::from("/tmp/nevi-watch-base");
+        let workspace_root = fake_abs("/tmp/nevi-watch-workspace");
+        let base = fake_abs("/tmp/nevi-watch-base");
         let watcher = FileSystemWatcher {
             glob_pattern: GlobPattern::Relative(RelativePattern {
                 base_uri: OneOf::Right(Url::from_file_path(&base).expect("base URI")),
@@ -1103,11 +1112,11 @@ mod tests {
 
         assert_eq!(compiled.root, base);
         assert!(compiled.matches(
-            Path::new("/tmp/nevi-watch-base/src/nested/lib.rs"),
+            &fake_abs("/tmp/nevi-watch-base/src/nested/lib.rs"),
             FileChangeType::CHANGED
         ));
         assert!(!compiled.matches(
-            Path::new("/tmp/nevi-watch-workspace/src/nested/lib.rs"),
+            &fake_abs("/tmp/nevi-watch-workspace/src/nested/lib.rs"),
             FileChangeType::CHANGED
         ));
     }

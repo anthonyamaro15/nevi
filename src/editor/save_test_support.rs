@@ -1,6 +1,8 @@
 use super::Editor;
 use crate::config::{FormatterConfig, LanguageConfig, LanguagesConfig};
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) struct Fixture(pub PathBuf);

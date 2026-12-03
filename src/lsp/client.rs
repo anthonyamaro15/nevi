@@ -2854,6 +2854,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "stand-in formatter or server is a Unix tool (sh, sed, cat, false); see WINDOWS.md"
+    )]
     fn did_save_sends_a_text_free_notification_for_the_uri() {
         // `cat` echoes the framed message back, so this reads the exact bytes
         // a server would receive.

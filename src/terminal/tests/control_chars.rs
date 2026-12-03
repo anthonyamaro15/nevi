@@ -109,6 +109,8 @@ fn status_message_counts_a_newline_as_a_cell() {
     assert!(last.chars().count() <= WIDTH as usize, "{last:?}");
 }
 
+// Windows forbids control characters in file names.
+#[cfg(unix)]
 #[test]
 fn file_names_in_the_statusline_and_bufferline_draw_control_characters_as_blanks() {
     let dir = temp_dir("names");
@@ -137,6 +139,8 @@ fn file_names_in_the_statusline_and_bufferline_draw_control_characters_as_blanks
     let _ = std::fs::remove_dir_all(dir);
 }
 
+// Windows forbids control characters in file names.
+#[cfg(unix)]
 #[test]
 fn file_names_in_the_explorer_draw_control_characters_as_blanks() {
     let dir = temp_dir("explorer");
@@ -282,6 +286,8 @@ fn markdown_preview_draws_control_characters_as_blanks_and_keeps_its_border() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+// Windows forbids control characters in file names.
+#[cfg(unix)]
 #[test]
 fn dashboard_recent_files_draw_control_characters_as_blanks() {
     let dir = temp_dir("dashboard");

@@ -231,8 +231,9 @@ agreed before the code exists. Then:
 - **Describe it from the user's side.** What was wrong or missing, what it
   does now, and how you verified it. Paste the oracle output or the before and
   after numbers.
-- **CI must be green on both jobs**, macOS and Linux: fmt, the full suite, the
-  frame budget guard, and the real-Neovim oracle smoke.
+- **CI must be green on every job.** macOS and Linux run fmt, the full suite,
+  the frame budget guard, and the real-Neovim oracle smoke. Windows runs the
+  full suite; see `WINDOWS.md` for the tests it skips.
 
 Checklist to paste into the description:
 

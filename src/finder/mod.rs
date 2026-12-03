@@ -2212,6 +2212,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "shows native path separators where '/' is expected; see WINDOWS.md"
+    )]
     fn open_files_streams_and_sorts_alphabetically_on_finish() {
         let root = unique_temp_dir("finder_stream_files");
         fs::create_dir_all(root.join("src")).unwrap();

@@ -186,6 +186,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "stand-in formatter or server is a Unix tool (sh, sed, cat, false); see WINDOWS.md"
+    )]
     fn formatter_returns_timeout_when_process_exceeds_limit() {
         let formatter = ExternalFormatter {
             command: "sh".to_string(),
@@ -209,6 +213,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "stand-in formatter or server is a Unix tool (sh, sed, cat, false); see WINDOWS.md"
+    )]
     fn command_that_exits_without_reading_its_input_still_formats() {
         let result = shell("printf new").format(&large_input(), "/tmp/input.txt");
 
@@ -216,6 +224,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "stand-in formatter or server is a Unix tool (sh, sed, cat, false); see WINDOWS.md"
+    )]
     fn command_that_fails_before_reading_its_input_reports_its_own_error() {
         let result =
             shell("echo 'bad config' >&2; exit 3").format(&large_input(), "/tmp/input.txt");

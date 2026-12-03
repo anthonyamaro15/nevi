@@ -524,6 +524,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "stand-in formatter or server is a Unix tool (sh, sed, cat, false); see WINDOWS.md"
+    )]
     fn save_rechecks_conflicts_after_formatting() {
         let f = Fixture::new();
         let mut e = f.editor("a.md");

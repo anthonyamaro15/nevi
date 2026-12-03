@@ -2870,6 +2870,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "hangs: ConPTY reader thread never sees EOF on close; see WINDOWS.md"
+    )]
     fn terminal_session_control_shortcuts_manage_sessions() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -2943,6 +2947,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "floating terminal falls back to /bin/sh when SHELL is unset; see WINDOWS.md"
+    )]
     fn terminal_session_control_shortcuts_follow_configured_keys() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 

@@ -551,11 +551,12 @@ mod tests {
         // The colons in the file name used to be able to move highlights.
         let root = unique_temp_dir("grep_row_text");
         fs::create_dir_all(&root).unwrap();
-        fs::write(
-            root.join("notes:v2:needle.txt"),
-            "\t  let x = Needle; // needle\n",
-        )
-        .unwrap();
+        // Windows forbids ':' in file names; the name still holds the pattern.
+        #[cfg(unix)]
+        let name = "notes:v2:needle.txt";
+        #[cfg(windows)]
+        let name = "notes-v2-needle.txt";
+        fs::write(root.join(name), "\t  let x = Needle; // needle\n").unwrap();
 
         let results = GrepSearcher::new().search(&root, "needle");
 

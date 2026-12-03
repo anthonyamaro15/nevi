@@ -1,0 +1,5 @@
+# Check text files out with LF on every platform. Some tests include_str! repo
+# files and compare them byte for byte, which breaks under a CRLF checkout.
+* text=auto eol=lf
+
+*.gif binary

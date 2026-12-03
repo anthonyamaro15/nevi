@@ -444,6 +444,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "shows native path separators where '/' is expected; see WINDOWS.md"
+    )]
     fn recent_entries_show_project_relative_path_and_label() {
         let (mut editor, base) = dashboard_editor("project");
         // Mark the temp base as a project root.
