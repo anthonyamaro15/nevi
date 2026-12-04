@@ -258,9 +258,17 @@ pub enum KeyAction {
     WindowSplitVertical,
     WindowSplitHorizontal,
     WindowClose,
+    /// `Ctrl-w c`: like `WindowClose`, but never quits on the last window
+    WindowCloseKeepLast,
     WindowCloseOthers,
+    /// `Ctrl-w n`: split and edit a new empty buffer
+    WindowNew,
     WindowNext,
     WindowPrev,
+    /// `Ctrl-w p`: the previously accessed window
+    WindowLastAccessed,
+    WindowTopLeft,
+    WindowBottomRight,
     WindowLeft,
     WindowRight,
     WindowUp,
@@ -2015,11 +2023,16 @@ impl InputState {
             (KeyModifiers::NONE, KeyCode::Char('w')) => KeyAction::WindowNext,
             (KeyModifiers::SHIFT, KeyCode::Char('W' | 'w'))
             | (KeyModifiers::NONE, KeyCode::Char('W')) => KeyAction::WindowPrev,
+            (KeyModifiers::NONE, KeyCode::Char('p')) => KeyAction::WindowLastAccessed,
+            (KeyModifiers::NONE, KeyCode::Char('t')) => KeyAction::WindowTopLeft,
+            (KeyModifiers::NONE, KeyCode::Char('b')) => KeyAction::WindowBottomRight,
             // Splits
             (KeyModifiers::NONE, KeyCode::Char('v')) => KeyAction::WindowSplitVertical,
             (KeyModifiers::NONE, KeyCode::Char('s')) => KeyAction::WindowSplitHorizontal,
+            (KeyModifiers::NONE, KeyCode::Char('n')) => KeyAction::WindowNew,
             // Close
             (KeyModifiers::NONE, KeyCode::Char('q')) => KeyAction::WindowClose,
+            (KeyModifiers::NONE, KeyCode::Char('c')) => KeyAction::WindowCloseKeepLast,
             (KeyModifiers::NONE, KeyCode::Char('o')) => KeyAction::WindowCloseOthers,
             // Equalize
             (KeyModifiers::NONE, KeyCode::Char('=')) => KeyAction::WindowEqualize,

@@ -226,11 +226,15 @@ pub struct Pane {
     pub rect: Rect,
     /// Relative size in the active split axis.
     pub size_weight: u16,
+    /// Identity that survives reordering, for `Ctrl-w p`.
+    pub id: u64,
 }
 
 impl Pane {
     pub fn new(buffer_idx: usize) -> Self {
+        static NEXT_PANE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         Self {
+            id: NEXT_PANE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             buffer_idx,
             cursor: Cursor::default(),
             desired_col: None,
@@ -1133,6 +1137,10 @@ pub struct Editor {
     panes: Vec<Pane>,
     /// Index of the currently active pane
     active_pane: usize,
+    /// Id of the pane whose state was loaded last
+    focused_pane_id: u64,
+    /// Id of the pane focused before it (Vim's `prevwin`, `Ctrl-w p`)
+    previous_pane_id: Option<u64>,
     /// Split layout orientation
     split_layout: SplitLayout,
     /// Cursor position (active pane's cursor)
@@ -1751,11 +1759,14 @@ impl Editor {
         let mut preview_syntax = SyntaxManager::new();
         preview_syntax.sync_theme(theme_manager.theme());
 
+        let first_pane = Pane::new(0);
         Self {
             buffers: vec![Buffer::new()],
             current_buffer_idx: 0,
             alternate_file_path: None,
-            panes: vec![Pane::new(0)],
+            focused_pane_id: first_pane.id,
+            previous_pane_id: None,
+            panes: vec![first_pane],
             active_pane: 0,
             split_layout: SplitLayout::Vertical,
             cursor: Cursor::default(),
@@ -3675,6 +3686,15 @@ impl Editor {
     /// Load pane state when switching to it
     fn load_pane_state(&mut self) {
         if self.active_pane < self.panes.len() {
+            // Vim keeps `prevwin` when the window being left was closed.
+            let id = self.panes[self.active_pane].id;
+            let left = self.focused_pane_id;
+            if id != left {
+                if self.panes.iter().any(|pane| pane.id == left) {
+                    self.previous_pane_id = Some(left);
+                }
+                self.focused_pane_id = id;
+            }
             self.cursor = self.panes[self.active_pane].cursor;
             self.desired_col = self.panes[self.active_pane].desired_col;
             self.viewport_offset = self.panes[self.active_pane].viewport_offset;
@@ -3703,10 +3723,6 @@ impl Editor {
         file_path: Option<std::path::PathBuf>,
         layout: SplitLayout,
     ) -> anyhow::Result<()> {
-        // Save current pane state
-        self.save_pane_state();
-        self.split_layout = layout;
-
         // Determine which buffer the new pane shows
         let new_buffer_idx = if let Some(path) = file_path {
             if let Some(existing_idx) = self.buffer_index_for_path(&path) {
@@ -3721,6 +3737,21 @@ impl Editor {
             // Same buffer as current pane
             self.current_buffer_idx
         };
+        self.split_pane_showing(new_buffer_idx, layout);
+        Ok(())
+    }
+
+    /// `Ctrl-w n` (`:new`): split and edit a new empty buffer.
+    pub fn new_window(&mut self) {
+        self.buffers.push(Buffer::new());
+        self.undo_stacks.push(UndoStack::new());
+        self.split_pane_showing(self.buffers.len() - 1, SplitLayout::Horizontal);
+    }
+
+    fn split_pane_showing(&mut self, new_buffer_idx: usize, layout: SplitLayout) {
+        // Save current pane state
+        self.save_pane_state();
+        self.split_layout = layout;
 
         // Create new pane
         let new_pane = Pane::new(new_buffer_idx);
@@ -3740,7 +3771,32 @@ impl Editor {
             self.active_pane + 1,
             self.panes.len()
         ));
-        Ok(())
+    }
+
+    /// Switch to the pane at `pane_idx` (`Ctrl-w t` is 0, `Ctrl-w b` the last).
+    pub fn switch_to_pane(&mut self, pane_idx: usize) {
+        if pane_idx < self.panes.len() && pane_idx != self.active_pane {
+            self.save_pane_state();
+            self.active_pane = pane_idx;
+            self.load_pane_state();
+            self.set_status(format!(
+                "Pane {}/{}",
+                self.active_pane + 1,
+                self.panes.len()
+            ));
+        }
+    }
+
+    /// `Ctrl-w p`: go to the previously accessed window. Like Vim, nothing
+    /// happens when there is none or it was closed.
+    pub fn last_accessed_pane(&mut self) {
+        if let Some(idx) = self
+            .panes
+            .iter()
+            .position(|pane| Some(pane.id) == self.previous_pane_id)
+        {
+            self.switch_to_pane(idx);
+        }
     }
 
     /// Switch to the next pane
@@ -14451,6 +14507,7 @@ mod tests {
             half_page_scroll_rows,
             rect: _,
             size_weight: _,
+            id: _,
         } = pane;
 
         // Editor-mirrored fields must match the Editor's copies after load.

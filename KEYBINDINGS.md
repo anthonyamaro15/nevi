@@ -651,10 +651,15 @@ Split and navigate between windows.
 |-----|--------|
 | `Ctrl+w v` | Split window vertically |
 | `Ctrl+w s` | Split window horizontally |
+| `Ctrl+w n` | Open a new window with an empty buffer |
 | `Ctrl+w q` | Close current window |
+| `Ctrl+w c` | Close current window, but never the last one |
 | `Ctrl+w o` | Close all other windows |
 | `Ctrl+w w` | Move to next window |
 | `Ctrl+w W` | Move to previous window |
+| `Ctrl+w p` | Move to the previously used window |
+| `Ctrl+w t` | Move to the top-left window |
+| `Ctrl+w b` | Move to the bottom-right window |
 | `Ctrl+w h` | Move to window on the left |
 | `Ctrl+w j` | Move to window below |
 | `Ctrl+w k` | Move to window above |
