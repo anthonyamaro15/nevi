@@ -20851,6 +20851,23 @@ mod tests {
     }
 
     #[test]
+    fn empty_recording_clears_the_macro_register() {
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("abcdefgh\n");
+
+        // qa x q records x; qa q records nothing, which empties a (#491).
+        for k in [key('q'), key('a'), key('x'), key('q'), key('q'), key('a')] {
+            handle_key(&mut editor, k);
+        }
+        handle_key(&mut editor, key('q'));
+        assert_eq!(editor.macros.get_macro('a'), None);
+
+        handle_key(&mut editor, key('@'));
+        handle_key(&mut editor, key('a'));
+        assert_eq!(editor.buffer().content(), "bcdefgh\n");
+    }
+
+    #[test]
     fn shift_q_with_nothing_recorded_reports_that() {
         let mut editor = Editor::default();
         editor.replace_buffer_content("abc\n");
