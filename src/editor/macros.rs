@@ -40,11 +40,9 @@ impl MacroState {
     /// Stop recording and save the macro
     pub fn stop_recording(&mut self) {
         if let Some(register) = self.recording.take() {
-            // Only save if we recorded something
-            if !self.current_recording.is_empty() {
-                self.macros.insert(register, self.current_recording.clone());
-            }
-            self.current_recording.clear();
+            // An empty recording (`qaq`) empties the register, as in Vim.
+            let keys = std::mem::take(&mut self.current_recording);
+            self.set_macro(register, keys);
             self.last_recorded = Some(register);
         }
     }
