@@ -4,6 +4,7 @@
 
 ### Vim Compatibility
 
+- `:close` (`:clo`) closes the current window like `Ctrl+w c`, and on the last window it shows "E444: Cannot close last window" instead of quitting. The buffer stays open, also with unsaved changes. (#510)
 - `Ctrl+w c`, `p`, `n`, `t` and `b` now work. `Ctrl+w c` closes the current window like `:close`, and on the last window it shows "E444: Cannot close last window" instead of quitting. `Ctrl+w p` goes back to the window you used before, also after windows are moved or the current one is closed, and does nothing when that window is gone. `Ctrl+w n` opens an empty buffer in a new window, placed below like `Ctrl+w s`. `Ctrl+w t` and `Ctrl+w b` go to the top-left and bottom-right windows. (#470)
 - `:update` (`:up`) saves the buffer like `:w` when it has unsaved changes, and does nothing when it has none, so the file on disk is left untouched. `:update {file}` writes to that file like `:w {file}`. (#494)
 - `:pwd` (`:pw`) shows the current working directory in the status line, like Neovim. (#493)
