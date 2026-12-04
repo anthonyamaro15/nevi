@@ -61,13 +61,13 @@ fn comparable_file_path(path: &std::path::Path) -> std::path::PathBuf {
             .unwrap_or_else(|_| path.to_path_buf())
     };
 
-    absolute.canonicalize().unwrap_or_else(|_| {
+    crate::paths::canonicalize(&absolute).unwrap_or_else(|_| {
         let Some(file_name) = absolute.file_name() else {
             return absolute.clone();
         };
         absolute
             .parent()
-            .and_then(|parent| parent.canonicalize().ok())
+            .and_then(|parent| crate::paths::canonicalize(parent).ok())
             .map(|parent| parent.join(file_name))
             .unwrap_or(absolute)
     })
@@ -5813,6 +5813,12 @@ impl Editor {
         if self.mode == Mode::Insert {
             self.insert_session_repeat_count = count.max(1);
         }
+    }
+
+    /// Vim drops the count of `3i` once the cursor is moved with an arrow
+    /// key in Insert mode: text typed afterwards is inserted once.
+    pub fn drop_insert_repeat_count(&mut self) {
+        self.insert_session_repeat_count = 1;
     }
 
     /// Enter insert mode at start of line (first non-blank)
@@ -15122,14 +15128,10 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "canonicalized (verbatim) paths never match git2's workdir paths; see WINDOWS.md"
-    )]
     fn update_all_git_diffs_recomputes_against_new_head() {
         let tmp = unique_temp_dir("nevi_git_refresh_head");
         std::fs::create_dir_all(&tmp).expect("create temp dir");
-        let root = tmp.canonicalize().expect("canonical temp dir");
+        let root = crate::paths::canonicalize(&tmp).expect("canonical temp dir");
         let path = root.join("tracked.rs");
         std::fs::write(&path, "old\n").expect("write tracked file");
         let repo = git2::Repository::init(&root).expect("init repo");
@@ -15227,14 +15229,10 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "canonicalized (verbatim) paths never match git2's workdir paths; see WINDOWS.md"
-    )]
     fn git_changes_picker_clears_diff_preview_when_filter_has_no_selection() {
         let tmp = unique_temp_dir("nevi_git_changes_filter_empty");
         std::fs::create_dir_all(&tmp).expect("create temp dir");
-        let root = tmp.canonicalize().expect("canonical temp dir");
+        let root = crate::paths::canonicalize(&tmp).expect("canonical temp dir");
         let path = root.join("tracked.rs");
         std::fs::write(&path, "old\n").expect("write original");
         let repo = git2::Repository::init(&root).expect("init repo");
@@ -16090,14 +16088,10 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "canonicalized (verbatim) paths never match git2's workdir paths; see WINDOWS.md"
-    )]
     fn background_git_status_scan_populates_explorer_markers() {
         let tmp = unique_temp_dir("nevi_async_git_status");
         std::fs::create_dir_all(&tmp).expect("create temp dir");
-        let root = tmp.canonicalize().expect("canonical temp dir");
+        let root = crate::paths::canonicalize(&tmp).expect("canonical temp dir");
         std::fs::write(root.join("tracked.rs"), "old\n").expect("write");
         let repo = git2::Repository::init(&root).expect("init repo");
         commit_file(&repo, Path::new("tracked.rs"), "initial");
@@ -16153,14 +16147,10 @@ mod tests {
     // Issue #445: a rename that rewrote a file on disk left the explorer
     // showing it as clean until something else refreshed git state.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "canonicalized (verbatim) paths never match git2's workdir paths; see WINDOWS.md"
-    )]
     fn rename_into_a_file_that_is_not_open_marks_it_modified_in_the_explorer() {
         let tmp = unique_temp_dir("nevi_rename_git_status");
         std::fs::create_dir_all(&tmp).expect("create temp dir");
-        let root = tmp.canonicalize().expect("canonical temp dir");
+        let root = crate::paths::canonicalize(&tmp).expect("canonical temp dir");
         let lib = root.join("lib.rs");
         std::fs::write(&lib, "fn old() {}\n").expect("write");
         let repo = git2::Repository::init(&root).expect("init repo");

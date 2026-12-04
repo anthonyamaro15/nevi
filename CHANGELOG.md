@@ -11,6 +11,7 @@
 - Visual mode now implements the uppercase operators `Y`, `D`, `X`, `C`, `R`, and `P` across characterwise (`v`), linewise (`V`), and blockwise (`Ctrl+v`) selections: `R` operates linewise across all three visual modes; `Y` and `X` operate linewise in `v`/`V` and blockwise in `Ctrl+v`; `D` and `C` operate linewise in `v`/`V` and from the block's left edge to the end of each line in `Ctrl+v` (with `C` repeating typed insert text across all selected block lines); and `P` pastes over the selection without overwriting the unnamed register (`""`). `S` remains surround. (#473)
 - A search with `/`, `?`, `*`, `#`, `g*` or `g#` now adds the position it started from to the jump list, so `Ctrl+o` goes back there, like Neovim. Before, `Ctrl+o` after the search did not return to where it started. (#489) Verified against real Neovim.
 - `_` moves to the first nonblank character of the current line. With a count it moves down one fewer line than the count, and operators such as `d_` act on whole lines. It also extends a Visual selection. (#466)
+- Moving the cursor with an arrow key during a counted insert (`3i`, `3a`, `3o`) drops the count, so text typed after the arrow is inserted once instead of being repeated on Esc. `3iX<Right>Y<Esc>` on `abc` gives `XaYbc`. (#492) Verified against real Neovim.
 - Recording an empty macro, as in `qaq`, now empties the register like Neovim, so a later `@a` does nothing. Before, the old macro stayed in the register and `@a` replayed it. (#491) Verified against real Neovim.
 
 ### Interface
@@ -20,6 +21,7 @@
 ### Fixed
 
 - A code action that edits more than one file, such as a fix that also updates an import elsewhere, only changed the current file and skipped the rest. Code actions now apply their edits the same way as LSP rename: open buffers are changed and left for you to save with `:wa`, files that are not open are written the same safe way as `:w`, and the message reports how many files changed and any edits that were skipped or failed. (#459)
+- On Windows, a file or folder named on the command line got no git signs in the gutter, no git markers in the file explorer, and no diffs in the git changes picker. The path was resolved to the `\\?\C:\...` form, which never matched the `C:/...` paths git reports. Paths are now resolved to the ordinary `C:\...` form, which also keeps the `\\?\` prefix out of the recent files list and the start screen. macOS and Linux are not affected. (#123)
 - After a macro or a counted `@:` that switched buffers, such as one holding `:bn`, the buffer it left kept an undo group open, so the next edits there were undone together. Leaving a buffer now closes its open undo group. (#467)
 - Dot repeat after an arrow-key move in Insert mode repeats the text typed after the move. Verified against real Neovim. (#371)
 
