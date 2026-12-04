@@ -5815,6 +5815,12 @@ impl Editor {
         }
     }
 
+    /// Vim drops the count of `3i` once the cursor is moved with an arrow
+    /// key in Insert mode: text typed afterwards is inserted once.
+    pub fn drop_insert_repeat_count(&mut self) {
+        self.insert_session_repeat_count = 1;
+    }
+
     /// Enter insert mode at start of line (first non-blank)
     pub fn enter_insert_mode_start(&mut self) {
         if self.reject_read_only_edit() {
