@@ -82,7 +82,7 @@ impl Editor {
             .map(|(idx, p)| {
                 (
                     idx + 1,
-                    std::fs::canonicalize(p).unwrap_or_else(|_| p.clone()),
+                    crate::paths::canonicalize(p).unwrap_or_else(|_| p.clone()),
                 )
             })
             .filter(|(_, p)| p.is_file())
@@ -392,7 +392,7 @@ mod tests {
         assert!(editor.open_dashboard_entry(2));
         assert_eq!(
             editor.buffer().path.as_deref(),
-            Some(std::fs::canonicalize(&b).unwrap().as_path())
+            Some(crate::paths::canonicalize(&b).unwrap().as_path())
         );
         assert!(!editor.dashboard_active());
 

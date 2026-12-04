@@ -4,7 +4,7 @@ Nevi aims for full vim/neovim keybind compatibility. Defaults follow Neovim, and
 keybinds are configurable — sensible defaults out of the box, overridable to your
 own taste.
 
-**Status: 387 keybinds implemented, 140 planned Vim/Neovim parity defaults.**
+**Status: 392 keybinds implemented, 135 planned Vim/Neovim parity defaults.**
 
 The Status line above is the hand-maintained source that the parity report
 reads to build [PARITY.md](PARITY.md). When a planned keybind lands, remove it
@@ -46,8 +46,8 @@ immediately. The ones most hands reach for first:
 2. The named keys: `Home`, `End`, `PageUp`, `PageDown` and `Del` in normal and
    insert mode. People who are new to Vim press these first.
 3. `gq` / `gw`.
-4. The small keys: the missing `Ctrl+w`
-   window keys. Each is a small, self-contained change.
+4. The small keys that are still missing. Each is a small, self-contained
+   change.
 5. Among the larger areas, folds and quickfix before tabs and tags.
 
 ### Editor
@@ -112,16 +112,6 @@ These apply while typing a pattern after `/` or `?`.
 | `g Ctrl+a` / `g Ctrl+x` | The same, but each line gets one more than the line above (1, 2, 3) |
 | `*` / `#` | Search forward / backward for the selected text (Neovim default) |
 | `Home` / `End` | Same as `0` / `$` |
-
-#### Window Management
-
-| Keybind | Planned behavior |
-|---------|------------------|
-| `Ctrl+w c` | Close the current window |
-| `Ctrl+w p` | Go to the previous window |
-| `Ctrl+w n` | Open a new window with an empty buffer |
-| `Ctrl+w t` | Go to the top-left window |
-| `Ctrl+w b` | Go to the bottom-right window |
 
 #### Buffers
 

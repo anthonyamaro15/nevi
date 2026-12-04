@@ -924,6 +924,33 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "Search backward and select match",
         "gN selects match backward",
     ),
+    // The oracle compares one window's text, cursor, viewport and mode, so
+    // window commands are pinned natively.
+    nevi_regression(
+        "<C-w>c",
+        "Close current window, but never the last one",
+        "normal_ctrl_w_c_closes_window_but_not_the_last_one",
+    ),
+    nevi_regression(
+        "<C-w>p",
+        "Move to the previously used window",
+        "normal_ctrl_w_p_goes_to_the_previously_used_window",
+    ),
+    nevi_regression(
+        "<C-w>n",
+        "Open a new window with an empty buffer",
+        "normal_ctrl_w_n_opens_an_empty_buffer_in_a_new_window",
+    ),
+    nevi_regression(
+        "<C-w>t",
+        "Move to the top-left window",
+        "normal_ctrl_w_t_and_b_go_to_the_first_and_last_window",
+    ),
+    nevi_regression(
+        "<C-w>b",
+        "Move to the bottom-right window",
+        "normal_ctrl_w_t_and_b_go_to_the_first_and_last_window",
+    ),
     KeybindCoverage {
         mode: KeybindMode::Normal,
         key: "1-9 (start screen)",

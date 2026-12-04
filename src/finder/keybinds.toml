@@ -1415,7 +1415,7 @@ vim_default = true
 [[normal.window]]
 key = "<C-w>c"
 action = "close_window"
-desc = "Close current window"
+desc = "Close current window, but never the last one"
 status = "implemented"
 vim_default = true
 
@@ -1442,8 +1442,29 @@ vim_default = true
 
 [[normal.window]]
 key = "<C-w>p"
-action = "prev_window"
-desc = "Move to previous window"
+action = "last_accessed_window"
+desc = "Move to the previously used window"
+status = "implemented"
+vim_default = true
+
+[[normal.window]]
+key = "<C-w>n"
+action = "new_window"
+desc = "Open a new window with an empty buffer"
+status = "implemented"
+vim_default = true
+
+[[normal.window]]
+key = "<C-w>t"
+action = "top_left_window"
+desc = "Move to the top-left window"
+status = "implemented"
+vim_default = true
+
+[[normal.window]]
+key = "<C-w>b"
+action = "bottom_right_window"
+desc = "Move to the bottom-right window"
 status = "implemented"
 vim_default = true
 

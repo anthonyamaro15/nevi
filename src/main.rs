@@ -486,7 +486,7 @@ fn project_root_for_file(parent: &std::path::Path) -> PathBuf {
 /// so a new file inside a symlinked folder resolves exactly like an existing
 /// file in that folder would.
 fn absolute_path_for_arg(path: &Path) -> PathBuf {
-    if let Ok(abs) = path.canonicalize() {
+    if let Ok(abs) = nevi::paths::canonicalize(path) {
         return abs;
     }
     // Fails only for an empty argument (or an unreadable cwd): keep it as typed.
@@ -494,7 +494,7 @@ fn absolute_path_for_arg(path: &Path) -> PathBuf {
     let (Some(parent), Some(name)) = (absolute.parent(), absolute.file_name()) else {
         return absolute;
     };
-    match parent.canonicalize() {
+    match nevi::paths::canonicalize(parent) {
         // The parent exists (possibly through a symlink): resolve it.
         Ok(real_parent) => real_parent.join(name),
         // Parent folders are missing too; nothing on disk to resolve against.
@@ -646,7 +646,7 @@ fn main() -> anyhow::Result<()> {
     if let Some(root_arg) = pick_root {
         let root = match root_arg {
             Some(path) => {
-                let abs_path = path.canonicalize().unwrap_or_else(|_| path.clone());
+                let abs_path = nevi::paths::canonicalize(&path).unwrap_or_else(|_| path.clone());
                 if !abs_path.is_dir() {
                     anyhow::bail!("pick expects a directory: {}", path.display());
                 }
@@ -2987,7 +2987,7 @@ mod tests {
     #[test]
     fn a_relative_path_to_a_missing_file_resolves_to_an_absolute_path() {
         let cwd = std::env::current_dir().expect("current dir");
-        let canonical_cwd = cwd.canonicalize().expect("canonical cwd");
+        let canonical_cwd = nevi::paths::canonicalize(&cwd).expect("canonical cwd");
 
         let abs = absolute_path_for_arg(Path::new("deploy.sh"));
         assert_eq!(abs, canonical_cwd.join("deploy.sh"));
@@ -3019,7 +3019,7 @@ mod tests {
         let in_repo = absolute_path_for_arg(&base.join("repo/src/deploy.sh"));
         assert_eq!(
             project_root_for_file(in_repo.parent().expect("absolute path has a parent")),
-            base.join("repo").canonicalize().expect("canonical repo")
+            nevi::paths::canonicalize(base.join("repo")).expect("canonical repo")
         );
 
         // No marker anywhere: the file's own (absolute) directory. Like
@@ -3027,9 +3027,7 @@ mod tests {
         let plain = absolute_path_for_arg(&base.join("plain/src/deploy.sh"));
         assert_eq!(
             project_root_for_file(plain.parent().expect("absolute path has a parent")),
-            base.join("plain/src")
-                .canonicalize()
-                .expect("canonical dir")
+            nevi::paths::canonicalize(base.join("plain/src")).expect("canonical dir")
         );
 
         // Folders that do not exist yet still yield an absolute root.
@@ -3043,10 +3041,49 @@ mod tests {
         let dotted = absolute_path_for_arg(&base.join("plain/src/../deploy.sh"));
         assert_eq!(
             dotted,
-            base.join("plain")
-                .canonicalize()
+            nevi::paths::canonicalize(base.join("plain"))
                 .expect("canonical plain")
                 .join("deploy.sh")
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A file named on the command line inside a repo gets git signs. On
+    /// Windows the canonical argument used to be a verbatim `\\?\C:\...` path,
+    /// which never matched the `C:/...` workdir git2 reports.
+    #[test]
+    fn a_file_argument_inside_a_repo_gets_git_signs() {
+        let base = unique_temp_dir("nevi_cli_path_git");
+        std::fs::create_dir_all(&base).expect("create repo dir");
+        let file = base.join("tracked.rs");
+        std::fs::write(&file, "old\n").expect("write tracked file");
+        let repo = git2::Repository::init(&base).expect("init repo");
+        let mut index = repo.index().expect("index");
+        index.add_path(Path::new("tracked.rs")).expect("add file");
+        index.write().expect("write index");
+        let tree = repo
+            .find_tree(index.write_tree().expect("write tree"))
+            .expect("find tree");
+        let signature =
+            git2::Signature::now("Nevi Test", "nevi-test@example.com").expect("signature");
+        repo.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
+            .expect("initial commit");
+        std::fs::write(&file, "new\n").expect("modify tracked file");
+
+        // The same steps main() takes for a file argument.
+        let abs_path = absolute_path_for_arg(&file);
+        let mut editor = test_editor();
+        editor.set_project_root(project_root_for_file(
+            abs_path.parent().expect("absolute path has a parent"),
+        ));
+        editor.open_file(abs_path).expect("open tracked file");
+        editor.init_git();
+        editor.update_git_diff();
+
+        assert_eq!(
+            editor.git_status_for_line(0),
+            Some(nevi::git::GitLineStatus::Modified)
         );
 
         let _ = std::fs::remove_dir_all(&base);

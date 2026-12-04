@@ -62,13 +62,13 @@ fn comparable_file_path(path: &std::path::Path) -> std::path::PathBuf {
             .unwrap_or_else(|_| path.to_path_buf())
     };
 
-    absolute.canonicalize().unwrap_or_else(|_| {
+    crate::paths::canonicalize(&absolute).unwrap_or_else(|_| {
         let Some(file_name) = absolute.file_name() else {
             return absolute.clone();
         };
         absolute
             .parent()
-            .and_then(|parent| parent.canonicalize().ok())
+            .and_then(|parent| crate::paths::canonicalize(parent).ok())
             .map(|parent| parent.join(file_name))
             .unwrap_or(absolute)
     })
@@ -227,11 +227,15 @@ pub struct Pane {
     pub rect: Rect,
     /// Relative size in the active split axis.
     pub size_weight: u16,
+    /// Identity that survives reordering, for `Ctrl-w p`.
+    pub id: u64,
 }
 
 impl Pane {
     pub fn new(buffer_idx: usize) -> Self {
+        static NEXT_PANE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         Self {
+            id: NEXT_PANE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             buffer_idx,
             cursor: Cursor::default(),
             desired_col: None,
@@ -1134,6 +1138,10 @@ pub struct Editor {
     panes: Vec<Pane>,
     /// Index of the currently active pane
     active_pane: usize,
+    /// Id of the pane whose state was loaded last
+    focused_pane_id: u64,
+    /// Id of the pane focused before it (Vim's `prevwin`, `Ctrl-w p`)
+    previous_pane_id: Option<u64>,
     /// Split layout orientation
     split_layout: SplitLayout,
     /// Cursor position (active pane's cursor)
@@ -1752,11 +1760,14 @@ impl Editor {
         let mut preview_syntax = SyntaxManager::new();
         preview_syntax.sync_theme(theme_manager.theme());
 
+        let first_pane = Pane::new(0);
         Self {
             buffers: vec![Buffer::new()],
             current_buffer_idx: 0,
             alternate_file_path: None,
-            panes: vec![Pane::new(0)],
+            focused_pane_id: first_pane.id,
+            previous_pane_id: None,
+            panes: vec![first_pane],
             active_pane: 0,
             split_layout: SplitLayout::Vertical,
             cursor: Cursor::default(),
@@ -3676,6 +3687,15 @@ impl Editor {
     /// Load pane state when switching to it
     fn load_pane_state(&mut self) {
         if self.active_pane < self.panes.len() {
+            // Vim keeps `prevwin` when the window being left was closed.
+            let id = self.panes[self.active_pane].id;
+            let left = self.focused_pane_id;
+            if id != left {
+                if self.panes.iter().any(|pane| pane.id == left) {
+                    self.previous_pane_id = Some(left);
+                }
+                self.focused_pane_id = id;
+            }
             self.cursor = self.panes[self.active_pane].cursor;
             self.desired_col = self.panes[self.active_pane].desired_col;
             self.viewport_offset = self.panes[self.active_pane].viewport_offset;
@@ -3704,10 +3724,6 @@ impl Editor {
         file_path: Option<std::path::PathBuf>,
         layout: SplitLayout,
     ) -> anyhow::Result<()> {
-        // Save current pane state
-        self.save_pane_state();
-        self.split_layout = layout;
-
         // Determine which buffer the new pane shows
         let new_buffer_idx = if let Some(path) = file_path {
             if let Some(existing_idx) = self.buffer_index_for_path(&path) {
@@ -3722,6 +3738,21 @@ impl Editor {
             // Same buffer as current pane
             self.current_buffer_idx
         };
+        self.split_pane_showing(new_buffer_idx, layout);
+        Ok(())
+    }
+
+    /// `Ctrl-w n` (`:new`): split and edit a new empty buffer.
+    pub fn new_window(&mut self) {
+        self.buffers.push(Buffer::new());
+        self.undo_stacks.push(UndoStack::new());
+        self.split_pane_showing(self.buffers.len() - 1, SplitLayout::Horizontal);
+    }
+
+    fn split_pane_showing(&mut self, new_buffer_idx: usize, layout: SplitLayout) {
+        // Save current pane state
+        self.save_pane_state();
+        self.split_layout = layout;
 
         // Create new pane
         let new_pane = Pane::new(new_buffer_idx);
@@ -3741,7 +3772,32 @@ impl Editor {
             self.active_pane + 1,
             self.panes.len()
         ));
-        Ok(())
+    }
+
+    /// Switch to the pane at `pane_idx` (`Ctrl-w t` is 0, `Ctrl-w b` the last).
+    pub fn switch_to_pane(&mut self, pane_idx: usize) {
+        if pane_idx < self.panes.len() && pane_idx != self.active_pane {
+            self.save_pane_state();
+            self.active_pane = pane_idx;
+            self.load_pane_state();
+            self.set_status(format!(
+                "Pane {}/{}",
+                self.active_pane + 1,
+                self.panes.len()
+            ));
+        }
+    }
+
+    /// `Ctrl-w p`: go to the previously accessed window. Like Vim, nothing
+    /// happens when there is none or it was closed.
+    pub fn last_accessed_pane(&mut self) {
+        if let Some(idx) = self
+            .panes
+            .iter()
+            .position(|pane| Some(pane.id) == self.previous_pane_id)
+        {
+            self.switch_to_pane(idx);
+        }
     }
 
     /// Switch to the next pane
@@ -5814,6 +5870,12 @@ impl Editor {
         if self.mode == Mode::Insert {
             self.insert_session_repeat_count = count.max(1);
         }
+    }
+
+    /// Vim drops the count of `3i` once the cursor is moved with an arrow
+    /// key in Insert mode: text typed afterwards is inserted once.
+    pub fn drop_insert_repeat_count(&mut self) {
+        self.insert_session_repeat_count = 1;
     }
 
     /// Enter insert mode at start of line (first non-blank)
@@ -14446,6 +14508,7 @@ mod tests {
             half_page_scroll_rows,
             rect: _,
             size_weight: _,
+            id: _,
         } = pane;
 
         // Editor-mirrored fields must match the Editor's copies after load.
@@ -15085,14 +15148,10 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "canonicalized (verbatim) paths never match git2's workdir paths; see WINDOWS.md"
-    )]
     fn update_all_git_diffs_recomputes_against_new_head() {
         let tmp = unique_temp_dir("nevi_git_refresh_head");
         std::fs::create_dir_all(&tmp).expect("create temp dir");
-        let root = tmp.canonicalize().expect("canonical temp dir");
+        let root = crate::paths::canonicalize(&tmp).expect("canonical temp dir");
         let path = root.join("tracked.rs");
         std::fs::write(&path, "old\n").expect("write tracked file");
         let repo = git2::Repository::init(&root).expect("init repo");
@@ -15190,14 +15249,10 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "canonicalized (verbatim) paths never match git2's workdir paths; see WINDOWS.md"
-    )]
     fn git_changes_picker_clears_diff_preview_when_filter_has_no_selection() {
         let tmp = unique_temp_dir("nevi_git_changes_filter_empty");
         std::fs::create_dir_all(&tmp).expect("create temp dir");
-        let root = tmp.canonicalize().expect("canonical temp dir");
+        let root = crate::paths::canonicalize(&tmp).expect("canonical temp dir");
         let path = root.join("tracked.rs");
         std::fs::write(&path, "old\n").expect("write original");
         let repo = git2::Repository::init(&root).expect("init repo");
@@ -16053,14 +16108,10 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "canonicalized (verbatim) paths never match git2's workdir paths; see WINDOWS.md"
-    )]
     fn background_git_status_scan_populates_explorer_markers() {
         let tmp = unique_temp_dir("nevi_async_git_status");
         std::fs::create_dir_all(&tmp).expect("create temp dir");
-        let root = tmp.canonicalize().expect("canonical temp dir");
+        let root = crate::paths::canonicalize(&tmp).expect("canonical temp dir");
         std::fs::write(root.join("tracked.rs"), "old\n").expect("write");
         let repo = git2::Repository::init(&root).expect("init repo");
         commit_file(&repo, Path::new("tracked.rs"), "initial");
@@ -16116,14 +16167,10 @@ mod tests {
     // Issue #445: a rename that rewrote a file on disk left the explorer
     // showing it as clean until something else refreshed git state.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "canonicalized (verbatim) paths never match git2's workdir paths; see WINDOWS.md"
-    )]
     fn rename_into_a_file_that_is_not_open_marks_it_modified_in_the_explorer() {
         let tmp = unique_temp_dir("nevi_rename_git_status");
         std::fs::create_dir_all(&tmp).expect("create temp dir");
-        let root = tmp.canonicalize().expect("canonical temp dir");
+        let root = crate::paths::canonicalize(&tmp).expect("canonical temp dir");
         let lib = root.join("lib.rs");
         std::fs::write(&lib, "fn old() {}\n").expect("write");
         let repo = git2::Repository::init(&root).expect("init repo");
