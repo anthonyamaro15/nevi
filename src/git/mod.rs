@@ -384,8 +384,12 @@ fn relative_to_workdir(workdir: &Path, file_path: &Path) -> Option<PathBuf> {
         return Some(relative.to_path_buf());
     }
 
-    let canonical_workdir = crate::paths::canonicalize(workdir).ok()?;
-    let canonical_file = crate::paths::canonicalize(file_path).ok()?;
+    // Plain std here, not `crate::paths::canonicalize`: the two results are
+    // only compared with each other, and that helper keeps the Windows `\\?\`
+    // prefix on some paths (reserved names such as `nul.txt`, long paths) but
+    // not on their folder, so the pair would stop matching.
+    let canonical_workdir = workdir.canonicalize().ok()?;
+    let canonical_file = file_path.canonicalize().ok()?;
     canonical_file
         .strip_prefix(canonical_workdir)
         .ok()
@@ -802,6 +806,29 @@ mod tests {
         let preview = repo.diff_preview(&path, GitFileStatus::Untracked, 50);
 
         assert_eq!(preview, vec!["File is binary or unreadable"]);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The workdir is spelled differently from the file's path, so the plain
+    /// prefix match fails and both sides are canonicalized. `nul.txt` is a
+    /// reserved name: a prefix-dropping canonicalize keeps `\\?\` on it but
+    /// not on the folder, and the two would no longer match.
+    #[cfg(windows)]
+    #[test]
+    fn relative_to_workdir_matches_a_reserved_file_name_under_a_respelled_workdir() {
+        let name = format!("nevi_git_relative_reserved_{}", std::process::id());
+        let root = std::env::temp_dir().join(&name);
+        std::fs::create_dir_all(&root).expect("create temp dir");
+        let path = root.join("nul.txt");
+        std::fs::write(&path, "hello\n").expect("write file");
+        let respelled = std::env::temp_dir().join(name.to_uppercase());
+
+        assert!(path.strip_prefix(&respelled).is_err());
+        assert_eq!(
+            relative_to_workdir(&respelled, &path),
+            Some(PathBuf::from("nul.txt"))
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }

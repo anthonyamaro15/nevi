@@ -34,7 +34,10 @@ fix can un-ignore its group. They still run on macOS and Linux.
   recent-files list and the start screen. Product code now canonicalizes
   through `nevi::paths::canonicalize` (`src/paths.rs`), which uses the `dunce`
   crate on Windows to drop the prefix whenever the plain form names the same
-  file, and is exactly `std::fs::canonicalize` everywhere else.
+  file, and is exactly `std::fs::canonicalize` everywhere else. Paths that
+  need the prefix keep it (longer than `MAX_PATH`, or a reserved name such as
+  `nul.txt`), so code that canonicalizes two paths only to compare them
+  (`relative_to_workdir` in `src/git/mod.rs`) stays on `std::fs::canonicalize`.
 
 ## Still open
 
