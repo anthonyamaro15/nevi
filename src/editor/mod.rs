@@ -7643,8 +7643,9 @@ impl Editor {
     /// mapping stores the selection as a `\V` (literal) pattern in the
     /// search register and history without touching any other register,
     /// then types `<Esc>{count}n`. So the text matches literally, also
-    /// inside longer words, and `n` / `N` keep using it. Search patterns
-    /// here are already literal, so the text is stored as is.
+    /// inside longer words, and `n` / `N` keep using it. The text is stored
+    /// behind `\V` so a selection such as `\<foo\>` is not read as the
+    /// whole-word `foo`.
     ///
     /// Forward, `n` starts from the cursor end of the selection. Backward,
     /// Neovim adds one to the count when the cursor is not at the start of
@@ -7672,14 +7673,17 @@ impl Editor {
                 self.set_status("Searching for a multi-line selection is not supported");
                 return;
             }
-            Some(text) if text.is_empty() => {
+            // On an empty line the selection is just the line break, which
+            // Neovim treats as no text at all.
+            Some(text) if text.trim_end_matches(['\n', '\r']).is_empty() => {
                 self.set_status("E348: No string under cursor");
                 return;
             }
             Some(text) => text,
         };
-        self.search.record_history(text.clone());
-        self.search.last_pattern = Some(text);
+        let pattern = SearchPattern::literal(&text);
+        self.search.record_history(pattern.clone());
+        self.search.last_pattern = Some(pattern);
         self.search.last_direction = direction;
         if direction == SearchDirection::Backward {
             self.cursor.line = start_line;

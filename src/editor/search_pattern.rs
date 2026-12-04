@@ -6,6 +6,8 @@
 //! exactly like Vim does, so `n`, `N`, `gn`, `gN`, the highlights, the
 //! match counter, and an empty `/` prompt all respect the boundaries
 //! without a separate flag that could drift from the stored pattern.
+//! A leading `\V` marks the rest as fully literal, so `{Visual}*` can
+//! store a selection that itself starts with `\<` or ends with `\>`.
 
 use super::Editor;
 
@@ -18,6 +20,13 @@ pub struct SearchPattern<'a> {
 
 impl<'a> SearchPattern<'a> {
     pub fn parse(pattern: &'a str) -> Self {
+        if let Some(text) = pattern.strip_prefix("\\V") {
+            return Self {
+                text,
+                word_start: false,
+                word_end: false,
+            };
+        }
         let (text, word_start) = match pattern.strip_prefix("\\<") {
             Some(rest) => (rest, true),
             None => (pattern, false),
@@ -36,6 +45,12 @@ impl<'a> SearchPattern<'a> {
     /// The pattern `*` and `#` record for a keyword under the cursor.
     pub fn whole_word(word: &str) -> String {
         format!("\\<{word}\\>")
+    }
+
+    /// The pattern `{Visual}*` and `{Visual}#` record for the selected
+    /// text: every char after `\V` is matched as is, boundary atoms too.
+    pub fn literal(text: &str) -> String {
+        format!("\\V{text}")
     }
 
     pub fn is_empty(&self) -> bool {
@@ -91,6 +106,16 @@ impl<'a> SearchPattern<'a> {
 #[cfg(test)]
 mod tests {
     use super::SearchPattern;
+
+    #[test]
+    fn very_nomagic_prefix_keeps_boundary_atoms_literal() {
+        let stored = SearchPattern::literal("\\<foo\\>");
+        assert_eq!(stored, "\\V\\<foo\\>");
+        let pat = SearchPattern::parse(&stored);
+        assert_eq!(pat.text, "\\<foo\\>");
+        assert_eq!(pat.find("foo \\<foo\\>", 0), Some(4));
+        assert_eq!(SearchPattern::parse("\\Vfoo").find("xfoox", 0), Some(1));
+    }
 
     #[test]
     fn plain_pattern_matches_inside_words() {

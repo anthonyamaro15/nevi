@@ -389,4 +389,19 @@ pub(super) const VISUAL_CASES: &[OracleCase] = &[
         initial_text: "foo\nfoo bar\nfoo\n",
         keys: "V*",
     },
+    OracleCase {
+        name: "visual star keeps word boundary atoms in the selection literal",
+        initial_text: "\\<foo\\> a\nfoo\n\\<foo\\>\n",
+        keys: "vE*",
+    },
+    OracleCase {
+        name: "visual star on an empty line keeps the cursor",
+        initial_text: "x\n\nfoo\n\ny\n",
+        keys: "jv*",
+    },
+    OracleCase {
+        name: "visual hash on the only match stays on the selection",
+        initial_text: "foo bar\nbaz\n",
+        keys: "wviw#",
+    },
 ];

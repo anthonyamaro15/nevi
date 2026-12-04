@@ -17921,7 +17921,7 @@ mod tests {
         }
         assert_eq!(editor.mode, Mode::Normal);
         assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
-        assert_eq!(editor.search.last_pattern.as_deref(), Some("a.b"));
+        assert_eq!(editor.search.last_pattern.as_deref(), Some("\\Va.b"));
         assert!(editor.registers.get(None).is_none());
 
         // `n` continues with the same text.
