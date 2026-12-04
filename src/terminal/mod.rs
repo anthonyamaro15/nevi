@@ -17994,6 +17994,77 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_g_names_the_file_relative_to_the_working_directory() {
+        // Neovim names the file relative to the directory `:pwd` shows, not
+        // the project root, and gives the full path for a file outside it.
+        let cwd = std::env::current_dir().expect("cwd");
+        let mut editor = Editor::default();
+        editor.project_root = Some(cwd.join("sub"));
+        editor.replace_buffer_content("hi\n");
+        editor.buffer_mut().dirty = false;
+
+        editor.buffer_mut().path = Some(cwd.join("sub").join("a.txt"));
+        handle_key(&mut editor, ctrl_key('g'));
+        let relative = std::path::Path::new("sub").join("a.txt");
+        assert_eq!(
+            editor.status_message,
+            Some(format!("\"{}\" 1 line --100%--", relative.display()))
+        );
+
+        let outside = cwd
+            .parent()
+            .expect("cwd has a parent")
+            .join("nevi_ctrl_g_outside.txt");
+        editor.buffer_mut().path = Some(outside.clone());
+        handle_key(&mut editor, ctrl_key('g'));
+        assert_eq!(
+            editor.status_message,
+            Some(format!("\"{}\" 1 line --100%--", outside.display()))
+        );
+    }
+
+    /// `g Ctrl+g` on `content` with the cursor at `col` of the first line
+    /// and a tab width of 4 (`:set ts=4`).
+    fn g_ctrl_g_message(content: &str, col: usize) -> Option<String> {
+        let mut editor = Editor::default();
+        editor.settings.editor.tab_width = 4;
+        editor.replace_buffer_content(content);
+        editor.cursor.line = 0;
+        editor.cursor.col = col;
+        for k in [key('g'), ctrl_key('g')] {
+            handle_key(&mut editor, k);
+        }
+        editor.status_message
+    }
+
+    #[test]
+    fn g_ctrl_g_puts_the_screen_column_on_the_last_cell_of_a_tab() {
+        // Message copied from nvim 0.11.3.
+        assert_eq!(
+            g_ctrl_g_message("\tabcdefg\nx\n", 0).as_deref(),
+            Some("Col 1-4 of 8-11; Line 1 of 2; Word 0 of 2; Byte 1 of 11")
+        );
+    }
+
+    #[test]
+    fn g_ctrl_g_splits_words_only_on_ascii_blanks() {
+        // A non-breaking space does not separate words. From nvim 0.11.3.
+        assert_eq!(
+            g_ctrl_g_message("a\u{a0}b c\n", 0).as_deref(),
+            Some("Col 1 of 6-5; Line 1 of 1; Word 1 of 2; Char 1 of 6; Byte 1 of 7")
+        );
+    }
+
+    #[test]
+    fn g_ctrl_g_does_not_count_the_cr_of_a_crlf_line_as_a_column() {
+        // From nvim 0.11.3 on a file with CRLF line endings.
+        assert_eq!(
+            g_ctrl_g_message("ab\r\ncd\r\n", 1).as_deref(),
+            Some("Col 2 of 2; Line 1 of 2; Word 1 of 2; Byte 2 of 8")
+        );
+    }
+
+    #[test]
     fn normal_zz_refuses_dirty_unnamed_buffer_without_quitting() {
         let mut editor = Editor::default();
         editor.replace_buffer_content("scratch edit\n");
