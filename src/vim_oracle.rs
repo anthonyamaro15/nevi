@@ -991,6 +991,26 @@ const MOTION_CASES: &[OracleCase] = &[
         keys: "G<C-o>",
     },
     OracleCase {
+        name: "jump list older position with count",
+        initial_text: "1\n2\n3\n4\n5\n6\n",
+        keys: "3G5G2<C-o>",
+    },
+    OracleCase {
+        name: "jump list older position with large count",
+        initial_text: "1\n2\n3\n4\n5\n6\n",
+        keys: "2G4G6G3<C-o>",
+    },
+    OracleCase {
+        name: "jump list newer position with count",
+        initial_text: "1\n2\n3\n4\n5\n6\n",
+        keys: "2G4G6G<C-o><C-o><C-o>2<C-i>",
+    },
+    OracleCase {
+        name: "jump list count too large does nothing",
+        initial_text: "1\n2\n3\n4\n5\n6\n",
+        keys: "3G5G9<C-o>",
+    },
+    OracleCase {
         name: "jump list newer position",
         initial_text: "one\ntwo\nthree\nfour\n",
         keys: "G<C-o><C-i>",

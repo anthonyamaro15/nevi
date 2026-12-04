@@ -197,8 +197,8 @@ Nevi tracks where you jump from, so you can navigate back and forth.
 
 | Key | Action |
 |-----|--------|
-| `Ctrl+o` | Jump to older position |
-| `Ctrl+i` | Jump to newer position |
+| `Ctrl+o` / `{n}Ctrl+o` | Jump to older position (count: that many entries) |
+| `Ctrl+i` / `{n}Ctrl+i` | Jump to newer position (count: that many entries) |
 | `''` | Jump to the line before the last jump |
 | ``` `` ``` | Jump to the exact position before the last jump |
 | <code>``</code> | Jump to the exact position before the last jump |

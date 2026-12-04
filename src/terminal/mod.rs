@@ -7589,14 +7589,14 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
             editor.pending_lsp_action = Some(crate::editor::LspAction::PrepareRename);
         }
 
-        KeyAction::JumpBack => {
-            if !editor.jump_back() {
+        KeyAction::JumpBack(count) => {
+            if !editor.jump_back(count) {
                 editor.set_status("Already at oldest position");
             }
         }
 
-        KeyAction::JumpForward => {
-            if !editor.jump_forward() {
+        KeyAction::JumpForward(count) => {
+            if !editor.jump_forward(count) {
                 editor.set_status("Already at newest position");
             }
         }

@@ -170,9 +170,19 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "jump list older position",
     ),
     vim_oracle(
+        "{n}<C-o>",
+        "Jump to older position n times",
+        "jump list older position with count",
+    ),
+    vim_oracle(
         "<C-i>",
         "Jump to newer position",
         "jump list newer position",
+    ),
+    vim_oracle(
+        "{n}<C-i>",
+        "Jump to newer position n times",
+        "jump list newer position with count",
     ),
     vim_oracle(
         "''",
