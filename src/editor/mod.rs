@@ -7695,6 +7695,59 @@ impl Editor {
         }
     }
 
+    /// `{Visual}*` / `{Visual}#` (`:h v_star-default`). Neovim's default
+    /// mapping stores the selection as a `\V` (literal) pattern in the
+    /// search register and history without touching any other register,
+    /// then types `<Esc>{count}n`. So the text matches literally, also
+    /// inside longer words, and `n` / `N` keep using it. The text is stored
+    /// behind `\V` so a selection such as `\<foo\>` is not read as the
+    /// whole-word `foo`.
+    ///
+    /// Forward, `n` starts from the cursor end of the selection. Backward,
+    /// Neovim adds one to the count when the cursor is not at the start of
+    /// the selection so the selection itself is skipped; starting from the
+    /// selection start gives the same match.
+    pub fn search_visual_selection(&mut self, direction: SearchDirection, count: usize) {
+        let (start_line, start_col, end_line, end_col) = self.get_visual_range();
+        let text: Option<String> = if start_line != end_line {
+            None
+        } else if self.mode == Mode::VisualLine {
+            self.buffer().line(start_line).map(|line| {
+                line.chars()
+                    .filter(|ch| !matches!(ch, '\n' | '\r'))
+                    .collect()
+            })
+        } else {
+            Some(self.get_range_text(start_line, start_col, end_line, end_col))
+        };
+        self.exit_visual_mode();
+        self.render_damage.mark_full();
+        let text = match text {
+            // Search matches within one line, so a selection spanning lines
+            // (Neovim joins them with `\n`) cannot be searched yet.
+            None => {
+                self.set_status("Searching for a multi-line selection is not supported");
+                return;
+            }
+            // On an empty line the selection is just the line break, which
+            // Neovim treats as no text at all.
+            Some(text) if text.trim_end_matches(['\n', '\r']).is_empty() => {
+                self.set_status("E348: No string under cursor");
+                return;
+            }
+            Some(text) => text,
+        };
+        let pattern = SearchPattern::literal(&text);
+        self.search.record_history(pattern.clone());
+        self.search.last_pattern = Some(pattern);
+        self.search.last_direction = direction;
+        if direction == SearchDirection::Backward {
+            self.cursor.line = start_line;
+            self.cursor.col = start_col;
+        }
+        self.search_next(count);
+    }
+
     /// Search forward for the last pattern and select the match (gn).
     pub fn search_select_next(&mut self, count: usize) {
         self.search_select_match(SearchDirection::Forward, count);
