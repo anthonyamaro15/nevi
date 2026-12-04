@@ -6878,11 +6878,16 @@ impl Editor {
 
     /// Record current position in jump list (call before jumping)
     pub fn record_jump(&mut self) {
+        self.record_jump_at(self.cursor.line, self.cursor.col);
+    }
+
+    /// Record a jump from `line`/`col` in the current buffer, for motions
+    /// that only count as a jump once they have moved the cursor.
+    fn record_jump_at(&mut self, line: usize, col: usize) {
         let path = self.buffer().path.clone();
-        // Save current position as "previous jump position" for '' command
-        self.previous_jump_position = Some((path.clone(), self.cursor.line, self.cursor.col));
-        self.jump_list
-            .record(path, self.cursor.line, self.cursor.col);
+        // Save the position as "previous jump position" for '' command
+        self.previous_jump_position = Some((path.clone(), line, col));
+        self.jump_list.record(path, line, col);
     }
 
     /// Go back in jump list (Ctrl+o)
@@ -7398,10 +7403,12 @@ impl Editor {
             // preview: the match the user saw is the match they get, and a
             // failed pattern leaves the cursor where the prompt opened.
             self.restore_search_origin();
-            // Search is a jump motion (:h jump-motions): record the origin so
-            // Ctrl+o returns to where the search started.
-            self.record_jump();
+            let (origin_line, origin_col) = (self.cursor.line, self.cursor.col);
             if self.do_search(&pattern, direction, true) {
+                // Search is a jump motion (:h jump-motions): record the origin
+                // so Ctrl+o returns to where the search started. A search
+                // that finds nothing does not move, so it records no jump.
+                self.record_jump_at(origin_line, origin_col);
                 self.refresh_visible_search_matches(&pattern);
                 self.update_search_match_stats(&pattern);
             } else {
@@ -7632,9 +7639,10 @@ impl Editor {
         self.search.record_history(pattern.clone());
         self.search.last_pattern = Some(pattern.clone());
         self.search.last_direction = direction;
-        // `*` and `#` are jump motions too, like `n` and `/`.
-        self.record_jump();
+        let (origin_line, origin_col) = (self.cursor.line, self.cursor.col);
         if self.do_search(&pattern, direction, true) {
+            // `*` and `#` are jump motions too, like `n` and `/`.
+            self.record_jump_at(origin_line, origin_col);
             self.refresh_visible_search_matches(&pattern);
             self.update_search_match_stats(&pattern);
         } else {
@@ -13330,6 +13338,34 @@ mod tests {
         assert_eq!((editor.cursor.line, editor.cursor.col), (2, 4));
         assert!(editor.jump_back());
         assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
+    }
+
+    #[test]
+    fn failed_search_records_no_jump() {
+        // #489 review: a search that finds nothing does not move, so the next
+        // Ctrl+o must go to the jump before it, not to where the cursor is.
+        let mut editor = Editor::default();
+        editor.set_size(80, 8);
+        editor.replace_buffer_content(
+            "one
+two
+foo
+four
+five
+six
+",
+        );
+
+        editor.enter_search_forward();
+        editor.search.input = "foo".to_string();
+        editor.execute_search();
+        assert_eq!(editor.cursor.line, 2);
+        editor.enter_search_forward();
+        editor.search.input = "zzz".to_string();
+        editor.execute_search();
+        assert_eq!(editor.cursor.line, 2);
+        assert!(editor.jump_back());
+        assert_eq!((editor.cursor.line, editor.cursor.col), (0, 0));
     }
 
     #[test]

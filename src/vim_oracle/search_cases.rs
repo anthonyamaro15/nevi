@@ -306,6 +306,41 @@ pub(super) const SEARCH_CASES: &[OracleCase] = &[
         initial_text: "foo\nx\nfoo\n",
         keys: "G#<C-o>",
     },
+    // A search that finds nothing does not move, so it records no jump:
+    // the next Ctrl+o goes to the jump before it.
+    OracleCase {
+        name: "ctrl-o after failed forward search skips it",
+        initial_text: "one
+two
+three
+four
+five
+six
+",
+        keys: "G/zzz<CR><C-o>",
+    },
+    OracleCase {
+        name: "ctrl-o after failed backward search skips it",
+        initial_text: "one
+two
+three
+four
+five
+six
+",
+        keys: "G?zzz<CR><C-o>",
+    },
+    OracleCase {
+        name: "ctrl-o after found then failed search returns to first start",
+        initial_text: "one
+two
+foo
+four
+five
+six
+",
+        keys: "/foo<CR>/zzz<CR><C-o>",
+    },
 ];
 
 // Known divergence, deliberately not an active case (it would fail CI):
