@@ -8205,6 +8205,7 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
             // A real move ends the insertion for dot repeat. A blocked arrow
             // does not split it, and neither arrow should be replayed.
             if editor.cursor != previous {
+                editor.drop_insert_repeat_count();
                 editor
                     .dot_repeat
                     .replace_last_key(&[KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)]);
@@ -13594,7 +13595,7 @@ mod tests {
 
         assert_eq!(
             editor.buffer().path.as_deref(),
-            Some(std::fs::canonicalize(&second).unwrap().as_path()),
+            Some(crate::paths::canonicalize(&second).unwrap().as_path()),
             "pressing 2 opens the second numbered entry"
         );
         assert!(!editor.dashboard_active());
@@ -15654,6 +15655,54 @@ mod tests {
         handle_key(&mut editor, esc_key());
 
         assert_eq!(editor.buffer().content(), "\tz\nab\tc\n");
+    }
+
+    #[test]
+    fn insert_count_is_dropped_after_an_arrow_key() {
+        // Vim: `3iX<Right>Y<Esc>` gives `XaYbc`, the count no longer applies.
+        for (keys, expected) in [(vec!['3', 'i'], "XaYbc\n"), (vec!['3', 'a'], "aXbYc\n")] {
+            let mut editor = Editor::default();
+            editor.replace_buffer_content("abc\n");
+            for k in keys {
+                handle_key(&mut editor, key(k));
+            }
+            handle_key(&mut editor, key('X'));
+            handle_key(
+                &mut editor,
+                KeyEvent::new(KeyCode::Right, KeyModifiers::NONE),
+            );
+            handle_key(&mut editor, key('Y'));
+            handle_key(&mut editor, esc_key());
+            assert_eq!(editor.buffer().content(), expected);
+        }
+    }
+
+    #[test]
+    fn insert_count_is_kept_after_a_blocked_arrow_key() {
+        // Vim: `3i<Left>X<Esc>` on `abc` gives `XXXabc`, the cursor did not move.
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("abc\n");
+        for k in ['3', 'i'] {
+            handle_key(&mut editor, key(k));
+        }
+        handle_key(
+            &mut editor,
+            KeyEvent::new(KeyCode::Left, KeyModifiers::NONE),
+        );
+        handle_key(&mut editor, key('X'));
+        handle_key(&mut editor, esc_key());
+        assert_eq!(editor.buffer().content(), "XXXabc\n");
+    }
+
+    #[test]
+    fn insert_count_still_applies_without_an_arrow_key() {
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("abc\n");
+        for k in ['3', 'i', 'X', 'Y'] {
+            handle_key(&mut editor, key(k));
+        }
+        handle_key(&mut editor, esc_key());
+        assert_eq!(editor.buffer().content(), "XYXYXYabc\n");
     }
 
     #[test]

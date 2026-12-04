@@ -83,6 +83,10 @@ similar = "2.6"
 # Job-control suspend (Ctrl-Z, :suspend)
 libc = "0.2"
 
+[target.'cfg(windows)'.dependencies]
+# Canonical paths without the verbatim \\?\ prefix (src/paths.rs)
+dunce = "1.0"
+
 [profile.release]
 lto = true
 codegen-units = 1
