@@ -665,7 +665,7 @@ pub struct JumpLocation {
 }
 
 /// Jump list for navigation history (like Vim's Ctrl+o/Ctrl+i)
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct JumpList {
     /// List of jump locations
     jumps: Vec<JumpLocation>,
@@ -768,6 +768,52 @@ impl JumpList {
         } else {
             None
         }
+    }
+
+    /// Whether `steps` Ctrl+o motions are possible from the current location.
+    /// Per :h CTRL-O, a count larger than the jump list does nothing.
+    pub fn can_go_back(
+        &self,
+        current_path: Option<std::path::PathBuf>,
+        current_line: usize,
+        current_col: usize,
+        steps: usize,
+    ) -> bool {
+        let mut trial = self.clone();
+        Self::walk_back(&mut trial, current_path, current_line, current_col, steps)
+    }
+
+    /// Whether `steps` Ctrl+i motions are possible from the current navigator position.
+    pub fn can_go_forward(&self, steps: usize) -> bool {
+        let mut trial = self.clone();
+        Self::walk_forward(&mut trial, steps)
+    }
+
+    fn walk_back(
+        jump_list: &mut JumpList,
+        mut current_path: Option<std::path::PathBuf>,
+        mut current_line: usize,
+        mut current_col: usize,
+        steps: usize,
+    ) -> bool {
+        for _ in 0..steps {
+            let Some(loc) = jump_list.go_back(current_path, current_line, current_col) else {
+                return false;
+            };
+            current_path = loc.path.clone();
+            current_line = loc.line;
+            current_col = loc.col;
+        }
+        true
+    }
+
+    fn walk_forward(jump_list: &mut JumpList, steps: usize) -> bool {
+        for _ in 0..steps {
+            if jump_list.go_forward().is_none() {
+                return false;
+            }
+        }
+        true
     }
 }
 
@@ -6941,54 +6987,71 @@ impl Editor {
             .record(path, self.cursor.line, self.cursor.col);
     }
 
-    /// Go back in jump list (Ctrl+o)
-    pub fn jump_back(&mut self) -> bool {
+    /// Go back in the jump list (Ctrl+o). A count goes back that many entries;
+    /// if the count exceeds the list, the cursor stays put (:h CTRL-O).
+    pub fn jump_back(&mut self, count: usize) -> bool {
+        let count = count.max(1);
         let current_path = self.buffer().path.clone();
         let current_line = self.cursor.line;
         let current_col = self.cursor.col;
 
-        if let Some(loc) = self
+        if !self
             .jump_list
-            .go_back(current_path, current_line, current_col)
-            .cloned()
+            .can_go_back(current_path.clone(), current_line, current_col, count)
         {
-            // Check if we need to switch files
-            if loc.path != self.buffer().path {
-                if let Some(path) = loc.path {
-                    if self.open_file(path).is_err() {
-                        return false;
-                    }
-                }
-            }
-            self.cursor.line = loc.line;
-            self.cursor.col = loc.col;
-            self.clamp_cursor();
-            self.scroll_to_cursor();
-            true
-        } else {
-            false
+            return false;
         }
+
+        for _ in 0..count {
+            let current_path = self.buffer().path.clone();
+            let current_line = self.cursor.line;
+            let current_col = self.cursor.col;
+            let Some(loc) = self
+                .jump_list
+                .go_back(current_path, current_line, current_col)
+                .cloned()
+            else {
+                return false;
+            };
+            if !self.jump_to_list_location(loc) {
+                return false;
+            }
+        }
+        true
     }
 
-    /// Go forward in jump list (Ctrl+i)
-    pub fn jump_forward(&mut self) -> bool {
-        if let Some(loc) = self.jump_list.go_forward().cloned() {
-            // Check if we need to switch files
-            if loc.path != self.buffer().path {
-                if let Some(path) = loc.path {
-                    if self.open_file(path).is_err() {
-                        return false;
-                    }
+    /// Go forward in the jump list (Ctrl+i). Same count rules as jump_back.
+    pub fn jump_forward(&mut self, count: usize) -> bool {
+        let count = count.max(1);
+
+        if !self.jump_list.can_go_forward(count) {
+            return false;
+        }
+
+        for _ in 0..count {
+            let Some(loc) = self.jump_list.go_forward().cloned() else {
+                return false;
+            };
+            if !self.jump_to_list_location(loc) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn jump_to_list_location(&mut self, loc: JumpLocation) -> bool {
+        if loc.path != self.buffer().path {
+            if let Some(path) = loc.path {
+                if self.open_file(path).is_err() {
+                    return false;
                 }
             }
-            self.cursor.line = loc.line;
-            self.cursor.col = loc.col;
-            self.clamp_cursor();
-            self.scroll_to_cursor();
-            true
-        } else {
-            false
         }
+        self.cursor.line = loc.line;
+        self.cursor.col = loc.col;
+        self.clamp_cursor();
+        self.scroll_to_cursor();
+        true
     }
 
     /// Jump to the line of the previous position ('' command).
