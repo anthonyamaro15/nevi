@@ -4,7 +4,7 @@ Nevi aims for full vim/neovim keybind compatibility. Defaults follow Neovim, and
 keybinds are configurable — sensible defaults out of the box, overridable to your
 own taste.
 
-**Status: 383 keybinds implemented, 144 planned Vim/Neovim parity defaults.**
+**Status: 385 keybinds implemented, 142 planned Vim/Neovim parity defaults.**
 
 The Status line above is the hand-maintained source that the parity report
 reads to build [PARITY.md](PARITY.md). When a planned keybind lands, remove it
@@ -180,11 +180,9 @@ this table needs the range parser first.
 
 | Command | Planned behavior |
 |---------|------------------|
-| `:update` / `:up` | Save only if the buffer was modified |
 | `:saveas {path}` | Save under a new name and keep editing that file |
 | `:close` | Close the current window |
 | `:cd {path}` | Change the working directory |
-| `:pwd` | Show the working directory |
 
 #### Other
 

@@ -674,6 +674,11 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         initial_text: "abcd\nabcd\nabcd\n",
         keys: "qaxqqbjqgg0@aQ@@x",
     },
+    OracleCase {
+        name: "empty recording clears the macro register",
+        initial_text: "abcdefgh\n",
+        keys: "qaxqqaq@a",
+    },
     // Registers, observed by pasting back.
     OracleCase {
         name: "named register yank and paste",

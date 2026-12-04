@@ -10205,6 +10205,13 @@ fn execute_command(editor: &mut Editor, cmd: Command) {
         | Command::WriteQuitIfModified
         | Command::WriteQuitAll
         | Command::WriteQuitAllIfModified) => save_commands::execute_write_command(editor, command),
+        // :update is :w when the buffer is modified, otherwise nothing.
+        Command::Update(_) if !editor.has_unsaved_changes() => CommandResult::Ok,
+        Command::Update(path) => save_commands::execute_write_command(editor, Command::Write(path)),
+        Command::Pwd => match std::env::current_dir() {
+            Ok(cwd) => CommandResult::Message(cwd.display().to_string()),
+            Err(e) => CommandResult::Error(format!("Cannot get working directory: {e}")),
+        },
 
         Command::Quit if editor.has_pending_saves() => {
             CommandResult::Error("A requested write is still pending".into())
@@ -15987,6 +15994,17 @@ mod tests {
     }
 
     #[test]
+    fn pwd_shows_the_working_directory() {
+        let mut editor = Editor::default();
+        type_command(&mut editor, ":pwd");
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some(cwd.display().to_string().as_str())
+        );
+    }
+
+    #[test]
     fn ampersand_reports_status_like_substitute() {
         let mut editor = Editor::default();
         editor.replace_buffer_content("a a\nx\n");
@@ -20833,6 +20851,23 @@ mod tests {
         handle_key(&mut editor, key('3'));
         handle_key(&mut editor, shift_key('Q'));
         assert_eq!(editor.buffer().content(), "ef\n");
+    }
+
+    #[test]
+    fn empty_recording_clears_the_macro_register() {
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("abcdefgh\n");
+
+        // qa x q records x; qa q records nothing, which empties a (#491).
+        for k in [key('q'), key('a'), key('x'), key('q'), key('q'), key('a')] {
+            handle_key(&mut editor, k);
+        }
+        handle_key(&mut editor, key('q'));
+        assert_eq!(editor.macros.get_macro('a'), None);
+
+        handle_key(&mut editor, key('@'));
+        handle_key(&mut editor, key('a'));
+        assert_eq!(editor.buffer().content(), "bcdefgh\n");
     }
 
     #[test]
