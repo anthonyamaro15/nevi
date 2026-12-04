@@ -769,6 +769,13 @@ fn initialization_options_for_command(command: &str) -> Option<Value> {
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or(command);
+    // On Windows the command is the resolved path, extension included, and
+    // the server may be a `.cmd` shim (npm) or an `.exe` one (Volta, Scoop).
+    #[cfg(windows)]
+    let command_name = std::path::Path::new(command_name)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or(command_name);
 
     if command_name != "typescript-language-server"
         && command_name != "typescript-language-server.cmd"
@@ -2377,6 +2384,22 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn typescript_server_is_recognised_by_its_resolved_windows_path() {
+        for command in [
+            r"C:\npm\typescript-language-server.cmd",
+            r"C:\volta\bin\typescript-language-server.exe",
+            "typescript-language-server",
+        ] {
+            assert!(
+                initialization_options_for_command(command).is_some(),
+                "{command}"
+            );
+        }
+        assert!(initialization_options_for_command(r"C:\bin\rust-analyzer.exe").is_none());
+    }
+
     #[test]
     fn non_typescript_servers_do_not_get_typescript_initialization_options() {
         assert!(initialization_options_for_command("rust-analyzer").is_none());
@@ -2889,6 +2912,42 @@ mod tests {
                 "params": {"textDocument": {"uri": "file:///tmp/main.rs"}}
             })
         );
+    }
+
+    /// npm installs a server as `name` (a `#!/bin/sh` script Windows cannot
+    /// run), `name.cmd` and `name.ps1` side by side.
+    #[cfg(windows)]
+    #[test]
+    fn server_installed_as_an_npm_cmd_shim_starts_on_windows() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time")
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("nevi-lsp-cmd-shim-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create dir");
+        std::fs::write(dir.join("server"), "#!/bin/sh\n").expect("write sh script");
+        std::fs::write(dir.join("server.ps1"), "").expect("write ps1");
+        std::fs::write(dir.join("server.cmd"), "@echo off\r\necho started %~1\r\n")
+            .expect("write cmd shim");
+
+        let spawned = LspClient::spawn(
+            &dir.join("server").to_string_lossy(),
+            &["--stdio".to_string()],
+        );
+        let output = spawned.map(|(mut client, _, _)| {
+            let mut output = String::new();
+            client
+                .take_stdout()
+                .expect("stdout")
+                .read_to_string(&mut output)
+                .expect("read stdout");
+            output
+        });
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let output = output.expect("the .cmd shim starts");
+        assert_eq!(output.trim(), "started --stdio");
     }
 
     #[test]
