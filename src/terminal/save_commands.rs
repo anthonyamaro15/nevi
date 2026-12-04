@@ -153,6 +153,22 @@ mod tests {
     }
 
     #[test]
+    fn update_with_a_file_name_writes_that_file() {
+        let f = Fixture::new();
+        let mut e = f.editor("a.md");
+        e.settings.editor.format_on_save = false;
+        let other = f.0.join("other.md");
+        // Unmodified: nothing is written, not even the named file.
+        run(&mut e, &format!("update {}", other.display()));
+        assert!(!other.exists());
+        // Modified: the same as :w {file}, so a.md is left alone.
+        e.replace_buffer_content("bar\n");
+        run(&mut e, &format!("up {}", other.display()));
+        assert_eq!(disk(&f, "other.md"), "bar\n");
+        assert_eq!(disk(&f, "a.md"), "foo\n");
+    }
+
+    #[test]
     fn failed_raw_write_all_allows_force_write_retry() {
         let f = Fixture::new();
         let mut e = f.editor("a.md");

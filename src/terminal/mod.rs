@@ -10206,8 +10206,12 @@ fn execute_command(editor: &mut Editor, cmd: Command) {
         | Command::WriteQuitAll
         | Command::WriteQuitAllIfModified) => save_commands::execute_write_command(editor, command),
         // :update is :w when the buffer is modified, otherwise nothing.
-        Command::Update if !editor.has_unsaved_changes() => CommandResult::Ok,
-        Command::Update => save_commands::execute_write_command(editor, Command::Write(None)),
+        Command::Update(_) if !editor.has_unsaved_changes() => CommandResult::Ok,
+        Command::Update(path) => save_commands::execute_write_command(editor, Command::Write(path)),
+        Command::Pwd => match std::env::current_dir() {
+            Ok(cwd) => CommandResult::Message(cwd.display().to_string()),
+            Err(e) => CommandResult::Error(format!("Cannot get working directory: {e}")),
+        },
 
         Command::Quit if editor.has_pending_saves() => {
             CommandResult::Error("A requested write is still pending".into())
@@ -15987,6 +15991,17 @@ mod tests {
             handle_key(editor, key(ch));
         }
         handle_key(editor, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    }
+
+    #[test]
+    fn pwd_shows_the_working_directory() {
+        let mut editor = Editor::default();
+        type_command(&mut editor, ":pwd");
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some(cwd.display().to_string().as_str())
+        );
     }
 
     #[test]
