@@ -906,6 +906,7 @@ While typing an Ex command after `:`.
 | `:xa` | Format externally if enabled, save all modified named buffers, and quit all |
 | `:sus` / `:suspend` / `:st` / `:stop` / `Ctrl+z` | Suspend to the shell; `fg` resumes |
 | `:e {file}` / `:edit {file}` | Edit/open a file |
+| `:pw` / `:pwd` | Show the current working directory |
 | `:e!` / `:edit!` | Reload current file and discard changes |
 | `:new {path}` / `:touch {path}` | Create a file, or open it if it already exists |
 | `:delete` / `:rm` | Delete current file with confirmation |
