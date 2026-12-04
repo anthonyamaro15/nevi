@@ -12890,32 +12890,40 @@ impl Editor {
         let action = picker.items.get(picker.selected)?;
 
         let title = action.title.clone();
-        let mut total_edits = 0;
-        let mut skipped_file_edits = 0;
-        let current_uri = self.current_buffer_uri();
-
-        // Apply edits from the selected action
-        for (uri, edits) in &action.edits {
-            if current_uri.as_ref() == Some(uri) {
-                self.apply_text_edits(edits);
-                total_edits += edits.len();
+        if action.edits.iter().all(|(_, edits)| edits.is_empty()) {
+            return if action.command.is_some() {
+                Some(format!("Action '{}' requires server-side command", title))
             } else {
-                skipped_file_edits += edits.len();
-            }
+                Some(format!("Applied '{}'", title))
+            };
         }
 
-        if total_edits > 0 {
-            Some(format!("Applied '{}' ({} edits)", title, total_edits))
-        } else if skipped_file_edits > 0 {
-            Some(format!(
-                "Action '{}' edits another file ({} edits skipped)",
-                title, skipped_file_edits
-            ))
-        } else if action.command.is_some() {
-            Some(format!("Action '{}' requires server-side command", title))
+        let outcome = self.apply_workspace_edit(&action.edits);
+        let mut message = if outcome.total_edits > 0 {
+            format!(
+                "Applied '{}' ({} edits in {} file(s))",
+                title, outcome.total_edits, outcome.files_changed
+            )
         } else {
-            Some(format!("Applied '{}'", title))
+            format!("Action '{}' applied no edits", title)
+        };
+        if outcome.skipped_edits > 0 {
+            message.push_str(&format!(", {} skipped", outcome.skipped_edits));
         }
+        if !outcome.errors.is_empty() {
+            message.push_str(&format!(
+                ", failed to edit {} file(s): {}",
+                outcome.errors.len(),
+                outcome.errors.join("; ")
+            ));
+        }
+        if outcome.other_buffers_modified > 0 {
+            message.push_str(&format!(
+                ", {} other buffer(s) unsaved (:wa)",
+                outcome.other_buffers_modified
+            ));
+        }
+        Some(message)
     }
 }
 
@@ -12964,6 +12972,16 @@ mod tests {
             .expect("system time")
             .as_nanos();
         std::env::temp_dir().join(format!("{}_{}_{}", prefix, std::process::id(), nanos))
+    }
+
+    fn code_action(title: &str, edits: Vec<(String, Vec<TextEdit>)>) -> CodeActionItem {
+        CodeActionItem {
+            title: title.to_string(),
+            kind: None,
+            is_preferred: false,
+            edits,
+            command: None,
+        }
     }
 
     #[test]
@@ -15497,8 +15515,108 @@ mod tests {
     }
 
     #[test]
-    fn code_action_does_not_apply_other_file_edits_to_current_buffer() {
-        let tmp = unique_temp_dir("nevi_code_action_uri");
+    fn code_action_applies_current_and_unopened_file_edits() {
+        let tmp = unique_temp_dir("nevi_code_action_unopened");
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        let current = tmp.join("current.rs");
+        let other = tmp.join("other.rs");
+        std::fs::write(&current, "abc\n").expect("write current");
+        std::fs::write(&other, "xyz\n").expect("write other");
+
+        let mut editor = Editor::default();
+        editor.open_file(current.clone()).expect("open current");
+
+        editor.show_code_actions_picker(vec![code_action(
+            "Move symbol",
+            vec![
+                (
+                    crate::lsp::path_to_uri(&current),
+                    vec![TextEdit {
+                        start_line: 0,
+                        start_col: 0,
+                        end_line: 0,
+                        end_col: 1,
+                        new_text: "A".to_string(),
+                    }],
+                ),
+                (
+                    crate::lsp::path_to_uri(&other),
+                    vec![TextEdit {
+                        start_line: 0,
+                        start_col: 0,
+                        end_line: 0,
+                        end_col: 1,
+                        new_text: "Q".to_string(),
+                    }],
+                ),
+            ],
+        )]);
+
+        let status = editor.apply_selected_code_action().expect("status");
+
+        assert_eq!(status, "Applied 'Move symbol' (2 edits in 2 file(s))");
+        assert_eq!(editor.buffer().content(), "Abc\n");
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "Qyz\n");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn code_action_applies_current_and_open_buffer_edits() {
+        let tmp = unique_temp_dir("nevi_code_action_open");
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        let current = tmp.join("current.rs");
+        let other = tmp.join("other.rs");
+        std::fs::write(&current, "abc\n").expect("write current");
+        std::fs::write(&other, "xyz\n").expect("write other");
+
+        let mut editor = Editor::default();
+        editor.open_file(other.clone()).expect("open other");
+        let other_idx = editor.buffer_index_for_path(&other).expect("other is open");
+        editor.open_file(current.clone()).expect("open current");
+        editor.show_code_actions_picker(vec![code_action(
+            "Move symbol",
+            vec![
+                (
+                    crate::lsp::path_to_uri(&current),
+                    vec![TextEdit {
+                        start_line: 0,
+                        start_col: 0,
+                        end_line: 0,
+                        end_col: 1,
+                        new_text: "A".to_string(),
+                    }],
+                ),
+                (
+                    crate::lsp::path_to_uri(&other),
+                    vec![TextEdit {
+                        start_line: 0,
+                        start_col: 0,
+                        end_line: 0,
+                        end_col: 1,
+                        new_text: "Q".to_string(),
+                    }],
+                ),
+            ],
+        )]);
+
+        let status = editor.apply_selected_code_action().expect("status");
+
+        assert_eq!(
+            status,
+            "Applied 'Move symbol' (2 edits in 2 file(s)), 1 other buffer(s) unsaved (:wa)"
+        );
+        assert_eq!(editor.buffer().content(), "Abc\n");
+        assert!(editor.switch_to_buffer(other_idx));
+        assert_eq!(editor.buffer().content(), "Qyz\n");
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "xyz\n");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn code_action_applies_edits_only_in_another_file() {
+        let tmp = unique_temp_dir("nevi_code_action_other");
         std::fs::create_dir_all(&tmp).expect("create temp dir");
         let current = tmp.join("current.rs");
         let other = tmp.join("other.rs");
@@ -15507,14 +15625,10 @@ mod tests {
 
         let mut editor = Editor::default();
         editor.open_file(current).expect("open current");
-        let other_uri = crate::lsp::path_to_uri(&other);
-
-        editor.show_code_actions_picker(vec![CodeActionItem {
-            title: "Edit other file".to_string(),
-            kind: None,
-            is_preferred: false,
-            edits: vec![(
-                other_uri,
+        editor.show_code_actions_picker(vec![code_action(
+            "Edit other file",
+            vec![(
+                crate::lsp::path_to_uri(&other),
                 vec![TextEdit {
                     start_line: 0,
                     start_col: 0,
@@ -15523,14 +15637,168 @@ mod tests {
                     new_text: "Q".to_string(),
                 }],
             )],
-            command: None,
-        }]);
+        )]);
 
-        let _ = editor.apply_selected_code_action();
+        let status = editor.apply_selected_code_action().expect("status");
 
+        assert_eq!(status, "Applied 'Edit other file' (1 edits in 1 file(s))");
+        assert_eq!(editor.buffer().content(), "abc\n");
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "Qyz\n");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn code_action_reports_a_file_that_failed_to_apply() {
+        let tmp = unique_temp_dir("nevi_code_action_failure");
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        let current = tmp.join("current.rs");
+        let missing = tmp.join("missing.rs");
+        std::fs::write(&current, "abc\n").expect("write current");
+
+        let mut editor = Editor::default();
+        editor.open_file(current.clone()).expect("open current");
+        editor.show_code_actions_picker(vec![code_action(
+            "Fix both files",
+            vec![
+                (
+                    crate::lsp::path_to_uri(&current),
+                    vec![TextEdit {
+                        start_line: 0,
+                        start_col: 0,
+                        end_line: 0,
+                        end_col: 1,
+                        new_text: "A".to_string(),
+                    }],
+                ),
+                (
+                    crate::lsp::path_to_uri(&missing),
+                    vec![TextEdit {
+                        start_line: 0,
+                        start_col: 0,
+                        end_line: 0,
+                        end_col: 1,
+                        new_text: "Q".to_string(),
+                    }],
+                ),
+            ],
+        )]);
+
+        let status = editor.apply_selected_code_action().expect("status");
+
+        assert!(status.contains("Applied 'Fix both files' (1 edits in 1 file(s))"));
+        assert!(status.contains("failed to edit 1 file(s)"));
+        assert!(status.contains(&missing.display().to_string()));
+        assert_eq!(editor.buffer().content(), "Abc\n");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn code_action_reports_invalid_uri_alongside_valid_edit() {
+        let tmp = unique_temp_dir("nevi_code_action_invalid_uri");
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        let current = tmp.join("current.rs");
+        std::fs::write(&current, "abc\n").expect("write current");
+
+        let mut editor = Editor::default();
+        editor.open_file(current.clone()).expect("open current");
+        editor.show_code_actions_picker(vec![code_action(
+            "Fix with bad URI",
+            vec![
+                (
+                    crate::lsp::path_to_uri(&current),
+                    vec![TextEdit {
+                        start_line: 0,
+                        start_col: 0,
+                        end_line: 0,
+                        end_col: 1,
+                        new_text: "A".to_string(),
+                    }],
+                ),
+                (
+                    "untitled:scratch.rs".to_string(),
+                    vec![TextEdit {
+                        start_line: 0,
+                        start_col: 0,
+                        end_line: 0,
+                        end_col: 1,
+                        new_text: "Q".to_string(),
+                    }],
+                ),
+            ],
+        )]);
+
+        let status = editor.apply_selected_code_action().expect("status");
+
+        assert!(status.contains("Applied 'Fix with bad URI' (1 edits in 1 file(s))"));
+        assert!(status.contains("failed to edit 1 file(s)"));
+        assert!(status.contains("untitled:scratch.rs"));
+        assert_eq!(editor.buffer().content(), "Abc\n");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn code_action_reports_invalid_uri_only_action() {
+        let tmp = unique_temp_dir("nevi_code_action_invalid_uri_only");
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        let current = tmp.join("current.rs");
+        std::fs::write(&current, "abc\n").expect("write current");
+
+        let mut editor = Editor::default();
+        editor.open_file(current).expect("open current");
+        editor.show_code_actions_picker(vec![code_action(
+            "Bad URI only",
+            vec![(
+                "https://example.com/file.rs".to_string(),
+                vec![TextEdit {
+                    start_line: 0,
+                    start_col: 0,
+                    end_line: 0,
+                    end_col: 1,
+                    new_text: "Q".to_string(),
+                }],
+            )],
+        )]);
+
+        let status = editor.apply_selected_code_action().expect("status");
+
+        assert!(status.contains("Action 'Bad URI only' applied no edits"));
+        assert!(status.contains("failed to edit 1 file(s)"));
+        assert!(status.contains("https://example.com/file.rs"));
         assert_eq!(editor.buffer().content(), "abc\n");
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn code_action_with_empty_edit_groups_preserves_command_only_status() {
+        let mut editor = Editor::default();
+        let mut action = code_action(
+            "Organize imports",
+            vec![("file:///tmp/a.rs".to_string(), vec![])],
+        );
+        action.command = Some("organize.imports".to_string());
+        editor.show_code_actions_picker(vec![action]);
+
+        let status = editor.apply_selected_code_action().expect("status");
+        assert_eq!(
+            status,
+            "Action 'Organize imports' requires server-side command"
+        );
+    }
+
+    #[test]
+    fn code_action_with_empty_edit_groups_without_command_keeps_applied_status() {
+        let mut editor = Editor::default();
+        editor.show_code_actions_picker(vec![code_action(
+            "No-op action",
+            vec![("file:///tmp/a.rs".to_string(), vec![])],
+        )]);
+
+        let status = editor.apply_selected_code_action().expect("status");
+        assert_eq!(status, "Applied 'No-op action'");
     }
 
     #[test]

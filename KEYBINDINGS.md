@@ -896,6 +896,7 @@ While typing an Ex command after `:`.
 | `:w` / `:write` | Format if enabled, then save; refuse external disk changes |
 | `:w!` / `:write!` | Format if enabled, then overwrite external disk changes |
 | `:wa` / `:wall` | Format if enabled and save each modified named buffer |
+| `:up` / `:update` | Like `:w`, but only if the buffer is modified |
 | `:q` / `:quit` | Quit |
 | `:q!` / `:quit!` / `ZQ` | Force quit (discard changes) |
 | `:qa` / `:qall` | Quit all |
@@ -906,6 +907,7 @@ While typing an Ex command after `:`.
 | `:xa` | Format externally if enabled, save all modified named buffers, and quit all |
 | `:sus` / `:suspend` / `:st` / `:stop` / `Ctrl+z` | Suspend to the shell; `fg` resumes |
 | `:e {file}` / `:edit {file}` | Edit/open a file |
+| `:pw` / `:pwd` | Show the current working directory |
 | `:e!` / `:edit!` | Reload current file and discard changes |
 | `:new {path}` / `:touch {path}` | Create a file, or open it if it already exists |
 | `:delete` / `:rm` | Delete current file with confirmation |

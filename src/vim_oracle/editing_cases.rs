@@ -674,6 +674,11 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         initial_text: "abcd\nabcd\nabcd\n",
         keys: "qaxqqbjqgg0@aQ@@x",
     },
+    OracleCase {
+        name: "empty recording clears the macro register",
+        initial_text: "abcdefgh\n",
+        keys: "qaxqqaq@a",
+    },
     // Registers, observed by pasting back.
     OracleCase {
         name: "named register yank and paste",
@@ -1404,5 +1409,10 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         name: "counted open line drops its count after an arrow key",
         initial_text: "abc\n",
         keys: "3oX<Left>Y<Esc>",
+    },
+    OracleCase {
+        name: "counted insert keeps its count after a blocked arrow",
+        initial_text: "abc\n",
+        keys: "3i<Left>X<Esc>",
     },
 ];

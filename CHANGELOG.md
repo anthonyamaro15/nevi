@@ -4,11 +4,14 @@
 
 ### Vim Compatibility
 
+- `:update` (`:up`) saves the buffer like `:w` when it has unsaved changes, and does nothing when it has none, so the file on disk is left untouched. `:update {file}` writes to that file like `:w {file}`. (#494)
+- `:pwd` (`:pw`) shows the current working directory in the status line, like Neovim. (#493)
 - `@:` repeats the last Ex command run this session, and `@@` repeats it again. A count runs it that many times, and one `u` undoes all of them. A command saved in the history from an earlier session is not repeated: with none run yet, `@:` shows "No previous command line". `.` after `@:` repeats the last change, not the command. (#467) Verified against real Neovim.
 - `Q` replays the macro you recorded last, like Neovim. It is not always the one `@@` repeats: `@@` follows the macro you played last. A count replays it that many times, and after `Q`, `@@` repeats the same macro. (#468) Verified against real Neovim.
 - Visual mode now implements the uppercase operators `Y`, `D`, `X`, `C`, `R`, and `P` across characterwise (`v`), linewise (`V`), and blockwise (`Ctrl+v`) selections: `R` operates linewise across all three visual modes; `Y` and `X` operate linewise in `v`/`V` and blockwise in `Ctrl+v`; `D` and `C` operate linewise in `v`/`V` and from the block's left edge to the end of each line in `Ctrl+v` (with `C` repeating typed insert text across all selected block lines); and `P` pastes over the selection without overwriting the unnamed register (`""`). `S` remains surround. (#473)
 - `_` moves to the first nonblank character of the current line. With a count it moves down one fewer line than the count, and operators such as `d_` act on whole lines. It also extends a Visual selection. (#466)
 - Moving the cursor with an arrow key during a counted insert (`3i`, `3a`, `3o`) drops the count, so text typed after the arrow is inserted once instead of being repeated on Esc. `3iX<Right>Y<Esc>` on `abc` gives `XaYbc`. (#492) Verified against real Neovim.
+- Recording an empty macro, as in `qaq`, now empties the register like Neovim, so a later `@a` does nothing. Before, the old macro stayed in the register and `@a` replayed it. (#491) Verified against real Neovim.
 
 ### Interface
 
@@ -16,6 +19,7 @@
 
 ### Fixed
 
+- A code action that edits more than one file, such as a fix that also updates an import elsewhere, only changed the current file and skipped the rest. Code actions now apply their edits the same way as LSP rename: open buffers are changed and left for you to save with `:wa`, files that are not open are written the same safe way as `:w`, and the message reports how many files changed and any edits that were skipped or failed. (#459)
 - After a macro or a counted `@:` that switched buffers, such as one holding `:bn`, the buffer it left kept an undo group open, so the next edits there were undone together. Leaving a buffer now closes its open undo group. (#467)
 - Dot repeat after an arrow-key move in Insert mode repeats the text typed after the move. Verified against real Neovim. (#371)
 
