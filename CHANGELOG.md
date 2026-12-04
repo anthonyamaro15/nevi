@@ -4,6 +4,7 @@
 
 ### Vim Compatibility
 
+- `:update` (`:up`) saves the buffer like `:w` when it has unsaved changes, and does nothing when it has none, so the file on disk is left untouched. `:update {file}` writes to that file like `:w {file}`. (#494)
 - `:pwd` (`:pw`) shows the current working directory in the status line, like Neovim. (#493)
 - `@:` repeats the last Ex command run this session, and `@@` repeats it again. A count runs it that many times, and one `u` undoes all of them. A command saved in the history from an earlier session is not repeated: with none run yet, `@:` shows "No previous command line". `.` after `@:` repeats the last change, not the command. (#467) Verified against real Neovim.
 - `Q` replays the macro you recorded last, like Neovim. It is not always the one `@@` repeats: `@@` follows the macro you played last. A count replays it that many times, and after `Q`, `@@` repeats the same macro. (#468) Verified against real Neovim.
