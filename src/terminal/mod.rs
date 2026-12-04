@@ -7452,9 +7452,17 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
             }
         }
 
+        KeyAction::WindowCloseKeepLast => {
+            if !editor.close_pane() {
+                editor.set_error("E444: Cannot close last window");
+            }
+        }
+
         KeyAction::WindowCloseOthers => {
             editor.close_other_panes();
         }
+
+        KeyAction::WindowNew => editor.new_window(),
 
         KeyAction::WindowNext => {
             editor.next_pane();
@@ -7463,6 +7471,12 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
         KeyAction::WindowPrev => {
             editor.prev_pane();
         }
+
+        KeyAction::WindowLastAccessed => editor.last_accessed_pane(),
+
+        KeyAction::WindowTopLeft => editor.switch_to_pane(0),
+
+        KeyAction::WindowBottomRight => editor.switch_to_pane(editor.pane_count() - 1),
 
         KeyAction::WindowLeft => {
             editor.move_to_pane_direction(PaneDirection::Left);
@@ -18884,6 +18898,118 @@ mod tests {
         handle_key(&mut editor, key('x'));
 
         assert_eq!(editor.status_message.as_deref(), Some("Windows exchanged"));
+    }
+
+    #[test]
+    fn normal_ctrl_w_c_closes_window_but_not_the_last_one() {
+        let mut editor = Editor::default();
+        editor.set_size(100, 20);
+        editor.vsplit(None).expect("split");
+
+        handle_key(&mut editor, ctrl_key('w'));
+        handle_key(&mut editor, key('c'));
+        assert_eq!(editor.panes().len(), 1);
+        assert!(!editor.should_quit);
+
+        // Unlike `Ctrl-w q`, `:close` never quits (`:h E444`).
+        handle_key(&mut editor, ctrl_key('w'));
+        handle_key(&mut editor, key('c'));
+        assert_eq!(editor.panes().len(), 1);
+        assert!(!editor.should_quit);
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("E444: Cannot close last window")
+        );
+    }
+
+    #[test]
+    fn normal_ctrl_w_p_goes_to_the_previously_used_window() {
+        let mut editor = Editor::default();
+        editor.set_size(120, 20);
+
+        // A single window has no previous window.
+        handle_key(&mut editor, ctrl_key('w'));
+        handle_key(&mut editor, key('p'));
+        assert_eq!(editor.active_pane_idx(), 0);
+
+        editor.vsplit(None).expect("first split");
+        editor.vsplit(None).expect("second split");
+        assert_eq!(editor.active_pane_idx(), 2);
+
+        // The split left window 1, so `p` returns there, then back again.
+        handle_key(&mut editor, ctrl_key('w'));
+        handle_key(&mut editor, key('p'));
+        assert_eq!(editor.active_pane_idx(), 1);
+        handle_key(&mut editor, ctrl_key('w'));
+        handle_key(&mut editor, key('p'));
+        assert_eq!(editor.active_pane_idx(), 2);
+
+        // The previous window follows the window, not its position.
+        handle_key(&mut editor, ctrl_key('w'));
+        handle_key(&mut editor, shift_key('H'));
+        assert_eq!(editor.active_pane_idx(), 0);
+        handle_key(&mut editor, ctrl_key('w'));
+        handle_key(&mut editor, key('p'));
+        assert_eq!(editor.active_pane_idx(), 2);
+
+        // Closing the current window keeps the previous one, like Vim.
+        handle_key(&mut editor, ctrl_key('w'));
+        handle_key(&mut editor, key('t'));
+        handle_key(&mut editor, ctrl_key('w'));
+        handle_key(&mut editor, key('l'));
+        assert_eq!(editor.active_pane_idx(), 1);
+        handle_key(&mut editor, ctrl_key('w'));
+        handle_key(&mut editor, key('c'));
+        assert_eq!(editor.active_pane_idx(), 1);
+        handle_key(&mut editor, ctrl_key('w'));
+        handle_key(&mut editor, key('p'));
+        assert_eq!(editor.active_pane_idx(), 0);
+
+        // A closed previous window cannot be returned to.
+        handle_key(&mut editor, ctrl_key('w'));
+        handle_key(&mut editor, key('o'));
+        handle_key(&mut editor, ctrl_key('w'));
+        handle_key(&mut editor, key('p'));
+        assert_eq!(editor.panes().len(), 1);
+        assert_eq!(editor.active_pane_idx(), 0);
+    }
+
+    #[test]
+    fn normal_ctrl_w_n_opens_an_empty_buffer_in_a_new_window() {
+        let mut editor = Editor::default();
+        editor.set_size(100, 22);
+        editor.replace_buffer_content("alpha\n");
+
+        handle_key(&mut editor, ctrl_key('w'));
+        handle_key(&mut editor, key('n'));
+
+        assert_eq!(editor.panes().len(), 2);
+        assert_eq!(editor.buffer_count(), 2);
+        assert_ne!(editor.current_buffer_index(), 0);
+        assert!(editor.buffer().is_empty());
+        assert!(editor.buffer().path.is_none());
+        // The other window still shows the first buffer.
+        assert_eq!(editor.panes()[0].buffer_idx, 0);
+        assert!(editor.panes()[1].rect.y > editor.panes()[0].rect.y);
+    }
+
+    #[test]
+    fn normal_ctrl_w_t_and_b_go_to_the_first_and_last_window() {
+        let mut editor = Editor::default();
+        editor.set_size(120, 20);
+        editor.vsplit(None).expect("first split");
+        editor.vsplit(None).expect("second split");
+
+        handle_key(&mut editor, ctrl_key('w'));
+        handle_key(&mut editor, key('t'));
+        assert_eq!(editor.active_pane_idx(), 0);
+        handle_key(&mut editor, ctrl_key('w'));
+        handle_key(&mut editor, key('b'));
+        assert_eq!(editor.active_pane_idx(), 2);
+        // `t` counts as a window change for `Ctrl-w p`.
+        handle_key(&mut editor, ctrl_key('w'));
+        handle_key(&mut editor, key('p'));
+        assert_eq!(editor.active_pane_idx(), 0);
     }
 
     #[test]

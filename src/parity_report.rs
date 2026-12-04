@@ -110,17 +110,22 @@ pub(crate) fn documented_rows() -> Vec<DocumentedRow> {
 }
 
 /// The notations KEYBINDINGS.md may use for an inventory key: the inventory
-/// writes `<C-f>` and `<CR>` where the docs write `Ctrl+f` and `Enter`.
+/// writes `<C-f>`, `<C-w>c` and `<CR>` where the docs write `Ctrl+f`,
+/// `Ctrl+w c` and `Enter`.
 fn documented_forms(inventory_key: &str) -> Vec<String> {
     let mut forms = vec![inventory_key.to_string()];
     if inventory_key == "<CR>" {
         forms.push("Enter".to_string());
     }
-    if let Some(key) = inventory_key
+    if let Some((key, rest)) = inventory_key
         .strip_prefix("<C-")
-        .and_then(|rest| rest.strip_suffix('>'))
+        .and_then(|rest| rest.split_once('>'))
     {
-        forms.push(format!("Ctrl+{key}"));
+        forms.push(if rest.is_empty() {
+            format!("Ctrl+{key}")
+        } else {
+            format!("Ctrl+{key} {rest}")
+        });
     }
     forms
 }
@@ -348,6 +353,7 @@ mod tests {
         // Notation translation bridges inventory keys to doc rows.
         assert!(super::documented_forms("<C-f>").contains(&"Ctrl+f".to_string()));
         assert!(super::documented_forms("<CR>").contains(&"Enter".to_string()));
+        assert!(super::documented_forms("<C-w>c").contains(&"Ctrl+w c".to_string()));
     }
 
     /// Expect-test style: `NEVI_UPDATE_PARITY=1 cargo test parity_report`
