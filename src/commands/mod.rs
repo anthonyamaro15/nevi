@@ -30,6 +30,8 @@ pub enum Command {
     WriteQuitIfModified,
     /// :xa - Write all if modified and quit all
     WriteQuitAllIfModified,
+    /// :pw[d] - Show the current working directory
+    Pwd,
     /// :sus[pend][!] / :st[op][!] - Suspend with job control
     Suspend,
     /// :e [filename] - Edit a file
@@ -301,6 +303,12 @@ const COMMAND_SPECS: &[CommandSpec] = &[
         command: "xa",
         aliases: &[],
         description: "Write all if modified and quit all",
+        takes_args: false,
+    },
+    CommandSpec {
+        command: "pwd",
+        aliases: &["pw"],
+        description: "Show the current working directory",
         takes_args: false,
     },
     CommandSpec {
@@ -1134,6 +1142,7 @@ pub fn parse_command(input: &str) -> Command {
         "wqa" | "wqall" | "xall" => Command::WriteQuitAll,
         "x" | "exit" => Command::WriteQuitIfModified,
         "xa" => Command::WriteQuitAllIfModified,
+        "pw" | "pwd" => Command::Pwd,
 
         name if is_suspend_command(name) => Command::Suspend,
 
@@ -2094,6 +2103,12 @@ mod tests {
             Command::WriteQuitAllIfModified
         ));
         assert!(matches!(parse_command("wq"), Command::WriteQuit));
+        for text in ["pw", "pwd"] {
+            assert!(matches!(parse_command(text), Command::Pwd), ":{text}");
+        }
+        for text in ["p", "pwds"] {
+            assert!(!matches!(parse_command(text), Command::Pwd), ":{text}");
+        }
         assert!(matches!(parse_command("q!"), Command::ForceQuit));
         assert!(matches!(parse_command("qa!"), Command::ForceQuitAll));
     }

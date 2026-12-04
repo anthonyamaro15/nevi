@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **388 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **139 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **389 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **138 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
 - **248 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
   - 219 verified against real Neovim (v0.11.3) by the Vim oracle
   - 28 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
 - **777 oracle cases**: motions (169), editing (257), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (51), text-objects (30), undo-redo (2), viewport (16), visual (64)
 - **0 tracked coverage gaps**
-- **276 of 493 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **276 of 494 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -311,7 +311,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>217 untracked rows</summary>
+<summary>218 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -458,6 +458,7 @@ rows may already be covered compositionally.)
 | `:wqa` / `:wqall` / `:xall` | Format externally if enabled, save all modified named buffers, and quit |
 | `:xa` | Format externally if enabled, save all modified named buffers, and quit all |
 | `:e {file}` / `:edit {file}` | Edit/open a file |
+| `:pw` / `:pwd` | Show the current working directory |
 | `:e!` / `:edit!` | Reload current file and discard changes |
 | `:new {path}` / `:touch {path}` | Create a file, or open it if it already exists |
 | `:delete` / `:rm` | Delete current file with confirmation |

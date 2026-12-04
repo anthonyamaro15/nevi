@@ -5,6 +5,7 @@
 ### Vim Compatibility
 
 - `Ctrl+w c`, `p`, `n`, `t` and `b` now work. `Ctrl+w c` closes the current window like `:close`, and on the last window it shows "E444: Cannot close last window" instead of quitting. `Ctrl+w p` goes back to the window you used before, also after windows are moved or the current one is closed, and does nothing when that window is gone. `Ctrl+w n` opens an empty buffer in a new window, placed below like `Ctrl+w s`. `Ctrl+w t` and `Ctrl+w b` go to the top-left and bottom-right windows. (#470)
+- `:pwd` (`:pw`) shows the current working directory in the status line, like Neovim. (#493)
 - `@:` repeats the last Ex command run this session, and `@@` repeats it again. A count runs it that many times, and one `u` undoes all of them. A command saved in the history from an earlier session is not repeated: with none run yet, `@:` shows "No previous command line". `.` after `@:` repeats the last change, not the command. (#467) Verified against real Neovim.
 - `Q` replays the macro you recorded last, like Neovim. It is not always the one `@@` repeats: `@@` follows the macro you played last. A count replays it that many times, and after `Q`, `@@` repeats the same macro. (#468) Verified against real Neovim.
 - Visual mode now implements the uppercase operators `Y`, `D`, `X`, `C`, `R`, and `P` across characterwise (`v`), linewise (`V`), and blockwise (`Ctrl+v`) selections: `R` operates linewise across all three visual modes; `Y` and `X` operate linewise in `v`/`V` and blockwise in `Ctrl+v`; `D` and `C` operate linewise in `v`/`V` and from the block's left edge to the end of each line in `Ctrl+v` (with `C` repeating typed insert text across all selected block lines); and `P` pastes over the selection without overwriting the unnamed register (`""`). `S` remains surround. (#473)
@@ -16,6 +17,7 @@
 
 ### Fixed
 
+- A code action that edits more than one file, such as a fix that also updates an import elsewhere, only changed the current file and skipped the rest. Code actions now apply their edits the same way as LSP rename: open buffers are changed and left for you to save with `:wa`, files that are not open are written the same safe way as `:w`, and the message reports how many files changed and any edits that were skipped or failed. (#459)
 - After a macro or a counted `@:` that switched buffers, such as one holding `:bn`, the buffer it left kept an undo group open, so the next edits there were undone together. Leaving a buffer now closes its open undo group. (#467)
 - Dot repeat after an arrow-key move in Insert mode repeats the text typed after the move. Verified against real Neovim. (#371)
 
