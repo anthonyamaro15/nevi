@@ -36,7 +36,7 @@ impl RecentFiles {
 
     /// Record a file open. In-memory only — call `save` on editor exit.
     pub fn record(&mut self, file: &Path) {
-        let absolute = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+        let absolute = crate::paths::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
         self.db.record_use(&absolute.to_string_lossy());
     }
 
@@ -99,7 +99,7 @@ mod tests {
         let top = store.top(5);
         assert_eq!(
             top,
-            vec![std::fs::canonicalize(&kept).unwrap()],
+            vec![crate::paths::canonicalize(&kept).unwrap()],
             "deleted files never reach the start screen"
         );
     }
@@ -113,7 +113,10 @@ mod tests {
         store.save();
 
         let reloaded = RecentFiles::load_from(store.db_path.clone());
-        assert_eq!(reloaded.top(5), vec![std::fs::canonicalize(&file).unwrap()]);
+        assert_eq!(
+            reloaded.top(5),
+            vec![crate::paths::canonicalize(&file).unwrap()]
+        );
     }
 
     #[test]
@@ -138,8 +141,8 @@ mod tests {
         assert_eq!(
             top,
             vec![
-                std::fs::canonicalize(&b).unwrap(),
-                std::fs::canonicalize(&a).unwrap()
+                crate::paths::canonicalize(&b).unwrap(),
+                crate::paths::canonicalize(&a).unwrap()
             ]
         );
     }

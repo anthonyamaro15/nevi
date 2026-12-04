@@ -13587,7 +13587,7 @@ mod tests {
 
         assert_eq!(
             editor.buffer().path.as_deref(),
-            Some(std::fs::canonicalize(&second).unwrap().as_path()),
+            Some(crate::paths::canonicalize(&second).unwrap().as_path()),
             "pressing 2 opens the second numbered entry"
         );
         assert!(!editor.dashboard_active());
