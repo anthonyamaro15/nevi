@@ -132,6 +132,8 @@ nothing.
 | `{n}G` | Move to line n (e.g., `50G` goes to line 50) |
 | `{n}go` | Go to byte n of the file |
 | `%` | Jump to matching bracket `()`, `{}`, `[]` |
+| `Ctrl+g` | Show the file name, modified state, line count and how far down the cursor is |
+| `g Ctrl+g` | Show the cursor position in columns, lines, words and bytes |
 
 ### Screen Movement
 

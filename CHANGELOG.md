@@ -4,6 +4,7 @@
 
 ### Vim Compatibility
 
+- `Ctrl+g` shows the file name, whether it is modified, the line count and how far down the cursor is, like Neovim: `"src/main.rs" [Modified] 120 lines --25%--`. `g Ctrl+g` shows the cursor position in columns, lines, words and bytes: `Col 5 of 20; Line 3 of 120; Word 14 of 610; Byte 82 of 3400`, with `Char` added when the file has multibyte text. A count to `Ctrl+g` is ignored, and `g Ctrl+g` in Visual mode does not report the selection yet. (#469)
 - `Ctrl+w c`, `p`, `n`, `t` and `b` now work. `Ctrl+w c` closes the current window like `:close`, and on the last window it shows "E444: Cannot close last window" instead of quitting. `Ctrl+w p` goes back to the window you used before, also after windows are moved or the current one is closed, and does nothing when that window is gone. `Ctrl+w n` opens an empty buffer in a new window, placed below like `Ctrl+w s`. `Ctrl+w t` and `Ctrl+w b` go to the top-left and bottom-right windows. (#470)
 - `:update` (`:up`) saves the buffer like `:w` when it has unsaved changes, and does nothing when it has none, so the file on disk is left untouched. `:update {file}` writes to that file like `:w {file}`. (#494)
 - `:pwd` (`:pw`) shows the current working directory in the status line, like Neovim. (#493)

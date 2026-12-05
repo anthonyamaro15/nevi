@@ -86,6 +86,20 @@ status = "implemented"
 vim_default = true
 
 [[normal.file]]
+key = "<C-g>"
+action = "file_info"
+desc = "Show the file name, modified state and line count"
+status = "implemented"
+vim_default = true
+
+[[normal.file]]
+key = "g<C-g>"
+action = "cursor_position_info"
+desc = "Show the cursor position in columns, lines, words and bytes"
+status = "implemented"
+vim_default = true
+
+[[normal.file]]
 key = "[b"
 action = "buffer_prev"
 desc = "Go to the previous buffer, count moves several"
