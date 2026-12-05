@@ -7495,18 +7495,22 @@ impl Editor {
         self.repeat_search(direction, count);
     }
 
-    /// Shared n/N body: one recorded jump, then `count` search hops.
+    /// Shared n/N body: `count` search hops, recorded as at most one jump.
     fn repeat_search(&mut self, direction: SearchDirection, count: usize) {
         self.render_damage.mark_full();
         if let Some(pattern) = self.search.last_pattern.clone() {
-            // Record jump before searching (search is a jump motion)
-            self.record_jump();
+            let origin = (self.cursor.line, self.cursor.col);
             let mut found = true;
             for _ in 0..count.max(1) {
                 if !self.do_search(&pattern, direction, true) {
                     found = false;
                     break;
                 }
+            }
+            // `n` and `N` are jump motions only when they move the cursor:
+            // a failed search must leave the jump list alone.
+            if (self.cursor.line, self.cursor.col) != origin {
+                self.record_jump_at(origin.0, origin.1);
             }
             if found {
                 self.refresh_visible_search_matches(&pattern);
@@ -13393,6 +13397,36 @@ mod tests {
         editor.cursor.col = 0;
         editor.search_word_forward();
         assert_eq!((editor.cursor.line, editor.cursor.col), (2, 4));
+        assert!(editor.jump_back());
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
+    }
+
+    #[test]
+    fn failed_repeat_search_records_no_jump() {
+        // #507: `n` and `N` are jumps only when they move the cursor.
+        let mut editor = Editor::default();
+        editor.set_size(80, 8);
+        editor.replace_buffer_content("a\nfoo\nc\nfoo\ne\n");
+        editor.record_jump();
+        editor.cursor.line = 3;
+        editor.search.last_pattern = Some("zzz".to_string());
+
+        editor.search_next(1);
+        editor.search_prev(1);
+        assert!(editor.jump_back());
+        assert_eq!((editor.cursor.line, editor.cursor.col), (0, 0));
+
+        // A count that wraps back to the start does not move either.
+        editor.cursor.line = 1;
+        editor.search.last_pattern = Some("foo".to_string());
+        editor.previous_jump_position = None;
+        editor.search_next(2);
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
+        assert!(editor.previous_jump_position.is_none());
+
+        // A counted `n` that moves records one jump, from before the move.
+        editor.search_next(3);
+        assert_eq!((editor.cursor.line, editor.cursor.col), (3, 0));
         assert!(editor.jump_back());
         assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
     }

@@ -341,6 +341,26 @@ six
 ",
         keys: "/foo<CR>/zzz<CR><C-o>",
     },
+    OracleCase {
+        name: "ctrl-o after failed n skips it",
+        initial_text: "a\nb\nc\nd\ne\n",
+        keys: "/zzz<CR>Gkn<C-o>",
+    },
+    OracleCase {
+        name: "ctrl-o after failed N skips it",
+        initial_text: "a\nb\nc\nd\ne\n",
+        keys: "/zzz<CR>GkN<C-o>",
+    },
+    OracleCase {
+        name: "ctrl-o after successful n goes back one match",
+        initial_text: "a\nfoo\nc\nfoo\ne\n",
+        keys: "/foo<CR>n<C-o>",
+    },
+    OracleCase {
+        name: "ctrl-o after n that wraps back to its start adds no jump",
+        initial_text: "a\nfoo\nc\nfoo\ne\n",
+        keys: "/foo<CR>G?foo<CR>2n<C-o>",
+    },
 ];
 
 // Known divergence, deliberately not an active case (it would fail CI):
