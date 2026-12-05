@@ -57,13 +57,25 @@ fix can un-ignore its group. They still run on macOS and Linux.
   one, so `{file}` is safe, and a configured argument that does fails to
   spawn with an error. Off Windows the formatter still spawns its command as
   written.
+- **`:!cmd` and `:LazyGit` needed an `sh` on `PATH`.** They ran through
+  `sh -c`, which only Git for Windows or similar provides. On Windows
+  `nevi::shell::command_for` (`src/shell.rs`) now picks the shell: `SHELL`
+  when it names a program the command lookup above can find (Git Bash
+  hands it to Windows programs as a Windows path, such as
+  `C:\Program Files\Git\usr\bin\bash.exe`), otherwise
+  PowerShell, `pwsh` when it is on `PATH` and Windows PowerShell
+  (`powershell.exe`) when it is not. A `SHELL` that cannot be found, such as
+  an unconverted `/bin/bash`, falls back the same way as an unset one. The
+  shell's file name decides how the line is passed: PowerShell gets
+  `-NoLogo -NoProfile -Command <line>`, so no profile is loaded and the
+  execution policy is left as the user set it; `cmd` gets
+  `/D /S /C "<line>"` passed raw, so a line that starts and ends with its own
+  quotes runs as typed; any other shell gets `-c <line>`. Off Windows it is
+  still `sh -c <line>`, and `SHELL` is not consulted.
 
 ## Still open
 
 - Job control (`Ctrl-Z` suspend, `:stop`) is a no-op on Windows (no SIGTSTP).
-- `:!cmd` and `:LazyGit` run through `sh -c` (`run_external_process` in
-  `src/terminal/mod.rs`), so they only work when an `sh` is on `PATH`, for
-  example from Git for Windows.
 - The floating terminal starts `$SHELL`, falling back to `/bin/sh`. Without
   `SHELL` set (PowerShell, cmd) it fails to start. With it set (Git Bash) it
   starts, but closing a session can hang (see below).
@@ -93,8 +105,6 @@ Product bugs, to fix and then un-ignore:
   `terminal::tests::terminal_only_render_writes_one_complete_frame`.
   From Git Bash, where `SHELL` is set, the session starts and these are then
   exposed to the close hang above: the first and third hung in some runs.
-- **External commands need `sh`:**
-  `terminal::tests::suspend::external_commands_use_the_same_hand_off_as_suspend`.
 - **Path separators.** Project-relative paths are shown as `src\a.rs`, and
   picker rows only shorten paths at `/`:
   `dashboard::tests::recent_entries_show_project_relative_path_and_label`,

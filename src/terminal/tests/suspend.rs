@@ -243,14 +243,16 @@ fn suspend_takes_the_screen_back_even_if_the_stop_fails() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "external commands run through sh -c; see WINDOWS.md"
-)]
 fn external_commands_use_the_same_hand_off_as_suspend() {
     let output = SharedOutput::default();
     let mut terminal = Terminal::new_for_test(Box::new(output.clone()));
-    terminal.run_external_process("true").unwrap();
+    // Windows may pick PowerShell, cmd or a POSIX shell; `exit 0` works in
+    // all three, `true` only in the last.
+    #[cfg(not(windows))]
+    let command = "true";
+    #[cfg(windows)]
+    let command = "exit 0";
+    terminal.run_external_process(command).unwrap();
     let written = output.into_string();
     let leave_at = written
         .find(&ansi(terminal::LeaveAlternateScreen))
