@@ -957,6 +957,7 @@ While typing an Ex command after `:`.
 | `:vs` / `:vsplit` | Vertical split |
 | `:sp` / `:split` | Horizontal split |
 | `:only` / `:on` | Close all other panes |
+| `:close` / `:clo` | Close the current window; fails with E444 on the last window |
 
 ### Search
 

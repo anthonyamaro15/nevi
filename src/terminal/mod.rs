@@ -7453,9 +7453,7 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
         }
 
         KeyAction::WindowCloseKeepLast => {
-            if !editor.close_pane() {
-                editor.set_error("E444: Cannot close last window");
-            }
+            close_pane_keep_last(editor);
         }
 
         KeyAction::WindowCloseOthers => {
@@ -10181,6 +10179,14 @@ fn close_pane_or_quit(editor: &mut Editor) -> CommandResult {
     }
 }
 
+/// Close the current window, but never the last one (`:h E444`). Shared by
+/// `:close` and `Ctrl+w c`. The buffer stays open, even with unsaved changes.
+fn close_pane_keep_last(editor: &mut Editor) {
+    if !editor.close_pane() {
+        editor.set_error("E444: Cannot close last window");
+    }
+}
+
 /// `@:` runs the last Ex command again. `@@` does the same after that,
 /// because the last `@` is recorded as register `:`. A count runs it that
 /// many times, as one undo step.
@@ -10386,6 +10392,11 @@ fn execute_command(editor: &mut Editor, cmd: Command) {
 
         Command::Only => {
             editor.close_other_panes();
+            CommandResult::Ok
+        }
+
+        Command::Close => {
+            close_pane_keep_last(editor);
             CommandResult::Ok
         }
 
@@ -18870,6 +18881,38 @@ mod tests {
         // Unlike `Ctrl-w q`, `:close` never quits (`:h E444`).
         handle_key(&mut editor, ctrl_key('w'));
         handle_key(&mut editor, key('c'));
+        assert_eq!(editor.panes().len(), 1);
+        assert!(!editor.should_quit);
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("E444: Cannot close last window")
+        );
+    }
+
+    #[test]
+    fn close_command_closes_one_of_two_windows_and_keeps_the_buffer() {
+        let mut editor = Editor::default();
+        editor.set_size(100, 20);
+        editor.vsplit(None).expect("split");
+        assert_eq!(editor.panes().len(), 2);
+
+        execute_command(&mut editor, crate::commands::parse_command("close"));
+        assert_eq!(editor.panes().len(), 1);
+        // The buffer stays open, also with unsaved changes.
+        editor.buffer_mut().mark_modified();
+        execute_command(&mut editor, crate::commands::parse_command("close"));
+        assert_eq!(editor.panes().len(), 1);
+        assert!(editor.has_unsaved_changes());
+        assert!(!editor.should_quit);
+    }
+
+    #[test]
+    fn close_command_refuses_to_close_the_last_window() {
+        let mut editor = Editor::default();
+        editor.set_size(100, 20);
+        assert_eq!(editor.panes().len(), 1);
+
+        execute_command(&mut editor, crate::commands::parse_command("close"));
         assert_eq!(editor.panes().len(), 1);
         assert!(!editor.should_quit);
         assert_eq!(
