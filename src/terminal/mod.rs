@@ -89,7 +89,7 @@ use crate::commands::{Command, CommandPopupMode, CommandResult, PendingDigraph, 
 use crate::config::{CommandModeAction, LeaderAction};
 use crate::editor::{
     CompletionState, Editor, ExpressionRegisterTarget, LspAction, MessageLevel, Mode, Pane,
-    PaneDirection, SplitLayout,
+    PaneDirection, SearchDirection, SplitLayout,
 };
 use crate::input::{
     InsertPosition, KeyAction, Operator, TextObject, TextObjectModifier, TextObjectType,
@@ -8771,9 +8771,24 @@ fn handle_search_mode(editor: &mut Editor, key: KeyEvent) {
         (KeyModifiers::CONTROL, KeyCode::Char('r')) => {
             editor.search.pending_register = true;
         }
+        // Vim steps through matches without leaving the prompt.
+        (KeyModifiers::CONTROL, KeyCode::Char('g')) => {
+            editor.search_prompt_step(SearchDirection::Forward);
+        }
+        (KeyModifiers::CONTROL, KeyCode::Char('t')) => {
+            editor.search_prompt_step(SearchDirection::Backward);
+        }
 
-        // Regular character - accept any modifier for printable chars
-        (_, KeyCode::Char(c)) if !c.is_control() => {
+        // Regular character. A chord the prompt does not handle (Ctrl held)
+        // must not type its letter into the pattern. Ctrl+Alt is how some
+        // terminals deliver AltGr, and those characters (`@`, `{`, ...) typed
+        // in the prompt before, so they keep typing — the same rule insert
+        // mode uses.
+        (modifiers, KeyCode::Char(c))
+            if !c.is_control()
+                && (!modifiers.contains(KeyModifiers::CONTROL)
+                    || modifiers.contains(KeyModifiers::ALT)) =>
+        {
             editor.search.insert_char(c);
             // Update incremental search highlights
             editor.update_incremental_search();
@@ -13969,6 +13984,217 @@ mod tests {
             rendered.contains(&background_sequence(editor.theme().ui.search_match_bg)),
             "search prompt render should include incremental search highlights; output={rendered:?}"
         );
+    }
+
+    #[test]
+    fn search_prompt_ctrl_chords_do_not_type_their_letter() {
+        // Issue #474: unhandled Ctrl chords fell through to the printable arm.
+        let mut editor = Editor::default();
+        editor.set_size(80, 12);
+        editor.replace_buffer_content("al\nbob\n");
+
+        handle_key(&mut editor, key('/'));
+        for ch in "al".chars() {
+            handle_key(&mut editor, key(ch));
+        }
+        handle_key(&mut editor, ctrl_key('g'));
+        handle_key(&mut editor, ctrl_key('t'));
+        handle_key(&mut editor, ctrl_key('y'));
+
+        assert_eq!(editor.mode, Mode::Search);
+        assert_eq!(editor.search.input, "al");
+    }
+
+    #[test]
+    fn search_prompt_ctrl_g_and_ctrl_t_step_through_matches() {
+        let mut editor = Editor::default();
+        editor.set_size(80, 12);
+        editor.replace_buffer_content("foo\nbar foo\nfoo baz\n");
+
+        handle_key(&mut editor, key('/'));
+        for ch in "foo".chars() {
+            handle_key(&mut editor, key(ch));
+        }
+        // The prompt previews the first match after the origin (0,0).
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 4));
+
+        handle_key(&mut editor, ctrl_key('g'));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
+        assert_eq!(editor.mode, Mode::Search);
+        assert_eq!(editor.search.input, "foo");
+
+        handle_key(&mut editor, ctrl_key('t'));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 4));
+        assert_eq!(editor.mode, Mode::Search);
+    }
+
+    #[test]
+    fn search_prompt_enter_after_a_step_keeps_the_stepped_match() {
+        // Review of #474: Enter re-ran the pattern from the origin, so a
+        // Ctrl+g step was thrown away and the cursor jumped back to the first
+        // match. The stepped match is the match the user is looking at.
+        let mut editor = Editor::default();
+        editor.set_size(80, 12);
+        editor.replace_buffer_content("foo\nbar foo\nfoo baz\n");
+
+        handle_key(&mut editor, key('/'));
+        for ch in "foo".chars() {
+            handle_key(&mut editor, key(ch));
+        }
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 4));
+
+        handle_key(&mut editor, ctrl_key('g'));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
+
+        handle_key(&mut editor, enter_key());
+
+        assert_eq!(editor.mode, Mode::Normal);
+        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
+    }
+
+    #[test]
+    fn search_prompt_typing_after_a_step_searches_from_the_step() {
+        // Same review: typing another letter restored the origin too, so the
+        // step was lost on the next keystroke.
+        let mut editor = Editor::default();
+        editor.set_size(80, 12);
+        editor.replace_buffer_content("foo\nbar foo\nfoo baz\n");
+
+        handle_key(&mut editor, key('/'));
+        for ch in "foo".chars() {
+            handle_key(&mut editor, key(ch));
+        }
+        handle_key(&mut editor, ctrl_key('g'));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
+
+        // "foob" matches nothing, so an origin restore would snap the cursor
+        // back to (0, 0). Keeping the step leaves it where Ctrl+g landed.
+        handle_key(&mut editor, key('b'));
+
+        assert_eq!(editor.mode, Mode::Search);
+        assert_eq!(editor.search.input, "foob");
+        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
+    }
+
+    #[test]
+    fn search_prompt_typing_a_letter_that_still_matches_keeps_the_step() {
+        // Review of #474, third round: a step moved the cursor but the pattern
+        // was still evaluated from the origin, so each further keystroke found
+        // the *next* match and the step walked forward. Vim evaluates from the
+        // stepped match, so a letter that still matches stays on it.
+        let mut editor = Editor::default();
+        editor.set_size(80, 12);
+        editor.replace_buffer_content("foo1\nfoo2\nfoo3\nfoo4\n");
+
+        handle_key(&mut editor, key('/'));
+        for ch in "fo".chars() {
+            handle_key(&mut editor, key(ch));
+        }
+        handle_key(&mut editor, ctrl_key('g'));
+        let stepped = (editor.cursor.line, editor.cursor.col);
+        assert_eq!(stepped, (2, 0));
+
+        // "foo" still matches the line the step landed on, so the cursor must
+        // stay there instead of moving on to "foo4".
+        handle_key(&mut editor, key('o'));
+
+        assert_eq!(editor.mode, Mode::Search);
+        assert_eq!(editor.search.input, "foo");
+        assert_eq!((editor.cursor.line, editor.cursor.col), stepped);
+    }
+
+    #[test]
+    fn search_prompt_enter_after_a_non_matching_keystroke_reports_no_error() {
+        // `/foo`, Ctrl+g, x, Enter: the pattern no longer matches, and Vim
+        // keeps the stepped match without a "Pattern not found" message.
+        let mut editor = Editor::default();
+        editor.set_size(80, 12);
+        editor.replace_buffer_content("foo\nbar foo\nfoo baz\n");
+
+        handle_key(&mut editor, key('/'));
+        for ch in "foo".chars() {
+            handle_key(&mut editor, key(ch));
+        }
+        handle_key(&mut editor, ctrl_key('g'));
+        handle_key(&mut editor, key('x'));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
+
+        handle_key(&mut editor, enter_key());
+
+        assert_eq!(editor.mode, Mode::Normal);
+        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
+        let status = editor.status_message.clone().unwrap_or_default();
+        assert!(
+            !status.contains("Pattern not found"),
+            "unexpected status message: {status}"
+        );
+    }
+
+    #[test]
+    fn search_prompt_emptied_pattern_after_a_step_searches_from_the_origin() {
+        // Vim keeps the prompt-open position separately from the one it
+        // searches from, and drops the step when the pattern becomes empty:
+        // Enter then repeats the previous pattern from where `/` opened, not
+        // from the stepped match.
+        let mut editor = Editor::default();
+        editor.set_size(80, 12);
+        editor.replace_buffer_content("foo\nbar foo\nfoo baz\n");
+
+        // A previous search, so the prompt has a last pattern to repeat.
+        handle_key(&mut editor, key('/'));
+        for ch in "foo".chars() {
+            handle_key(&mut editor, key(ch));
+        }
+        handle_key(&mut editor, enter_key());
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 4));
+
+        // Second prompt: type, step away, then empty the pattern.
+        handle_key(&mut editor, key('/'));
+        for ch in "foo".chars() {
+            handle_key(&mut editor, key(ch));
+        }
+        handle_key(&mut editor, ctrl_key('g'));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (0, 0));
+
+        for _ in 0..3 {
+            handle_key(
+                &mut editor,
+                KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
+            );
+        }
+
+        assert_eq!(editor.search.input, "");
+        // Emptying the pattern drops the step and returns to the origin.
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 4));
+
+        handle_key(&mut editor, enter_key());
+
+        assert_eq!(editor.mode, Mode::Normal);
+        // The last pattern is repeated from the origin, past the match the
+        // cursor is on, which is where Vim's second position would be.
+        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
+    }
+
+    #[test]
+    fn search_prompt_altgr_control_alt_chord_still_types_its_char() {
+        // Some terminals send AltGr as CONTROL|ALT. The guard that stops bare
+        // Ctrl chords typing into the pattern must not swallow those, the same
+        // way insert mode keeps them typing.
+        let mut editor = Editor::default();
+        editor.set_size(80, 12);
+        editor.replace_buffer_content("a@b\n");
+
+        handle_key(&mut editor, key('/'));
+        handle_key(
+            &mut editor,
+            KeyEvent::new(
+                KeyCode::Char('@'),
+                KeyModifiers::CONTROL | KeyModifiers::ALT,
+            ),
+        );
+
+        assert_eq!(editor.mode, Mode::Search);
+        assert_eq!(editor.search.input, "@");
     }
 
     #[test]

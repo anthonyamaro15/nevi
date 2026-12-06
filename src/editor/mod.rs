@@ -404,6 +404,12 @@ pub struct SearchState {
     /// wherever the previous keystroke moved the cursor), and cancelling or
     /// failing the search restores this position.
     pub origin: Option<SearchOrigin>,
+    /// A `Ctrl+g` / `Ctrl+t` step moved the cursor deliberately away from
+    /// `origin`. While this is set, accepting the prompt keeps the stepped
+    /// match instead of re-running the pattern from the origin, and further
+    /// typing evaluates the new pattern from where the step landed. Cancelling
+    /// still restores the origin.
+    pub stepped: bool,
 }
 
 /// Position saved when a `/` or `?` prompt opens, restored on cancel/failure.
@@ -435,6 +441,7 @@ impl SearchState {
         self.pending_register = false;
         self.match_stats = None;
         self.origin = None;
+        self.stepped = false;
     }
 
     /// Start a new search
@@ -447,6 +454,7 @@ impl SearchState {
         self.pending_register = false;
         self.match_stats = None;
         self.origin = None;
+        self.stepped = false;
     }
 
     /// Insert a character at cursor (cursor is character index, not byte index)
@@ -7430,16 +7438,31 @@ impl Editor {
     /// is limited to visible rows so rendering stays bounded.
     pub fn update_incremental_search(&mut self) {
         let pattern = self.search.input.clone();
-        // Evaluate the whole pattern from the origin every keystroke; when
-        // it stops matching (or is emptied), the view snaps back there.
-        self.restore_search_origin();
+        // Vim keeps two positions while the prompt is open: where it opened
+        // (`origin`, what Esc returns to) and where the pattern is evaluated
+        // from. Emptying the pattern drops a step, so the next search starts
+        // from the origin again.
         if pattern.is_empty() {
+            self.search.stepped = false;
+            self.restore_search_origin();
             self.search_matches.clear();
             self.render_damage.mark_full();
             return;
         }
+        // Evaluate the whole pattern from the origin every keystroke; when
+        // it stops matching, the view snaps back there.
+        // After a `Ctrl+g` / `Ctrl+t` step the cursor sits on the match the
+        // user chose, so the new pattern is evaluated from there instead and
+        // the step survives the keystroke. That evaluation includes the match
+        // under the cursor, so a letter that still matches keeps the cursor
+        // on it rather than walking to the next match. The origin is left
+        // intact, so Esc still returns to where the prompt opened.
+        if !self.search.stepped {
+            self.restore_search_origin();
+        }
 
-        if let Some((line, col, _)) = self.find_search_target(&pattern, self.search.direction, true)
+        if let Some((line, col, _)) =
+            self.find_search_target(&pattern, self.search.direction, true, self.search.stepped)
         {
             self.cursor.line = line;
             self.cursor.col = col;
@@ -7450,34 +7473,67 @@ impl Editor {
         self.render_damage.mark_full();
     }
 
+    /// Step to the next or previous match of the prompt's pattern without
+    /// closing the prompt (`Ctrl+g` / `Ctrl+t` there, as in Vim). The step is
+    /// taken from the cursor, so repeated presses walk the matches; the
+    /// prompt's origin stays put, so editing the pattern previews from there
+    /// again.
+    pub fn search_prompt_step(&mut self, direction: SearchDirection) {
+        let pattern = self.search.input.clone();
+        if pattern.is_empty() {
+            return;
+        }
+        if self.do_search(&pattern, direction, true) {
+            // The step is now the match the user is looking at, so accepting
+            // the prompt keeps it and further typing continues from here. The
+            // origin is untouched, so Esc still returns to where `/` opened.
+            self.search.stepped = true;
+        }
+        self.refresh_visible_search_matches(&pattern);
+    }
+
     /// Execute the current search
     pub fn execute_search(&mut self) {
         self.render_damage.mark_full();
         let direction = self.search.direction;
         if let Some(pattern) = self.search.execute() {
             self.mode = Mode::Normal;
-            // The final search runs from the origin, like the incremental
-            // preview: the match the user saw is the match they get, and a
-            // failed pattern leaves the cursor where the prompt opened.
-            self.restore_search_origin();
-            let (origin_line, origin_col) = (self.cursor.line, self.cursor.col);
-            if self.do_search(&pattern, direction, true) {
-                // Search is a jump motion (:h jump-motions): record the origin
-                // so Ctrl+o returns to where the search started. A search
-                // that finds nothing does not move, so it records no jump.
-                self.record_jump_at(origin_line, origin_col);
+            if self.search.stepped {
+                // `Ctrl+g` / `Ctrl+t` already put the cursor on the match the
+                // user chose. Re-running the pattern from the origin would
+                // jump back to the first match and throw the step away, so the
+                // stepped match is the one accepted. The prompt's origin is
+                // still a jump position, so Ctrl+o returns to where `/` opened.
+                if let Some(origin) = self.search.origin {
+                    self.record_jump_at(origin.line, origin.col);
+                }
                 self.refresh_visible_search_matches(&pattern);
                 self.update_search_match_stats(&pattern);
             } else {
-                self.search_matches.clear();
-                self.search.match_stats = None;
-                self.set_status(format!("Pattern not found: {}", pattern));
+                // The final search runs from the origin, like the incremental
+                // preview: the match the user saw is the match they get, and a
+                // failed pattern leaves the cursor where the prompt opened.
+                self.restore_search_origin();
+                let (origin_line, origin_col) = (self.cursor.line, self.cursor.col);
+                if self.do_search(&pattern, direction, true) {
+                    // Search is a jump motion (:h jump-motions): record the origin
+                    // so Ctrl+o returns to where the search started. A search
+                    // that finds nothing does not move, so it records no jump.
+                    self.record_jump_at(origin_line, origin_col);
+                    self.refresh_visible_search_matches(&pattern);
+                    self.update_search_match_stats(&pattern);
+                } else {
+                    self.search_matches.clear();
+                    self.search.match_stats = None;
+                    self.set_status(format!("Pattern not found: {}", pattern));
+                }
             }
         } else {
             self.mode = Mode::Normal;
             self.set_status("No previous search pattern");
         }
         self.search.origin = None;
+        self.search.stepped = false;
     }
 
     /// Search for next occurrence (n)
@@ -8221,7 +8277,8 @@ impl Editor {
     /// Perform the actual search
     /// Returns true if found, false otherwise
     fn do_search(&mut self, pattern: &str, direction: SearchDirection, wrap: bool) -> bool {
-        let Some((line, col, wrapped)) = self.find_search_target(pattern, direction, wrap) else {
+        let Some((line, col, wrapped)) = self.find_search_target(pattern, direction, wrap, false)
+        else {
             return false;
         };
 
@@ -8248,6 +8305,7 @@ impl Editor {
         pattern: &str,
         direction: SearchDirection,
         wrap: bool,
+        inclusive: bool,
     ) -> Option<(usize, usize, bool)> {
         let total_lines = self.buffers[self.current_buffer_idx].len_lines();
         let pattern = SearchPattern::parse(pattern);
@@ -8262,7 +8320,15 @@ impl Editor {
                 // First check rest of current line after cursor
                 if let Some(line) = self.buffers[self.current_buffer_idx].line(self.cursor.line) {
                     let line_str: String = line.chars().collect();
-                    let search_start = self.cursor.col + 1;
+                    // `inclusive` (set only when a `Ctrl+g` / `Ctrl+t` step
+                    // put the cursor on a match) lets the pattern match
+                    // starting at the cursor instead of only after it, so the
+                    // stepped match can be found again.
+                    let search_start = if inclusive {
+                        self.cursor.col
+                    } else {
+                        self.cursor.col + 1
+                    };
                     let search_start_byte = Self::char_to_byte_idx(&line_str, search_start);
                     if search_start_byte < line_str.len() {
                         if let Some(byte_pos) = pattern.find(&line_str, search_start_byte) {
@@ -8318,8 +8384,16 @@ impl Editor {
                 // First check current line before cursor
                 if let Some(line) = self.buffers[self.current_buffer_idx].line(self.cursor.line) {
                     let line_str: String = line.chars().collect();
-                    if self.cursor.col > 0 {
-                        let end_byte = Self::char_to_byte_idx(&line_str, self.cursor.col);
+                    if self.cursor.col > 0 || inclusive {
+                        // `inclusive` also accepts a match that starts at the
+                        // cursor and runs past it, which is where a `Ctrl+t`
+                        // step left it.
+                        let end_col = if inclusive {
+                            self.cursor.col + pattern_len
+                        } else {
+                            self.cursor.col
+                        };
+                        let end_byte = Self::char_to_byte_idx(&line_str, end_col);
                         if let Some(pos) = pattern.rfind(&line_str, end_byte) {
                             return Some((
                                 self.cursor.line,
