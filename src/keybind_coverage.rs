@@ -422,6 +422,11 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "Record macro into register",
         "record and play macro",
     ),
+    vim_oracle(
+        "q{A-Z}",
+        "Append to macro in register",
+        "uppercase register appends to the macro",
+    ),
     vim_oracle("q", "Stop recording", "record and play macro"),
     vim_oracle(
         "@{a-z}",

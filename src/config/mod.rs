@@ -1380,6 +1380,7 @@ fn default_config_template() -> &'static str {
 # NORMAL MODE - Macros
 # ----------------------------------------------------------------------------
 # q{a-z}           - Start recording macro into register
+# q{A-Z}           - Record and append to the macro in the lowercase register
 # q                - Stop recording (when recording)
 # @{a-z}           - Play macro from register
 # @@               - Replay last executed macro
