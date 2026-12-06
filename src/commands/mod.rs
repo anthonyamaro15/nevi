@@ -60,6 +60,8 @@ pub enum Command {
     HSplit(Option<PathBuf>),
     /// :only - Close all other panes
     Only,
+    /// :close - Close the current window (never the last one)
+    Close,
     /// :FindFiles - Open fuzzy finder for files
     FindFiles,
     /// :FindBuffers - Open fuzzy finder for buffers
@@ -389,6 +391,12 @@ const COMMAND_SPECS: &[CommandSpec] = &[
         command: "only",
         aliases: &["on"],
         description: "Close all other panes",
+        takes_args: false,
+    },
+    CommandSpec {
+        command: "close",
+        aliases: &["clo"],
+        description: "Close the current window",
         takes_args: false,
     },
     CommandSpec {
@@ -1187,6 +1195,7 @@ pub fn parse_command(input: &str) -> Command {
         "vs" | "vsplit" => Command::VSplit(args.filter(|s| !s.is_empty()).map(PathBuf::from)),
         "sp" | "split" => Command::HSplit(args.filter(|s| !s.is_empty()).map(PathBuf::from)),
         "only" | "on" => Command::Only,
+        "close" | "clo" => Command::Close,
 
         // Fuzzy finder commands
         "FindFiles" | "findfiles" | "ff" | "files" => Command::FindFiles,
@@ -2139,6 +2148,16 @@ mod tests {
         }
         assert!(matches!(parse_command("q!"), Command::ForceQuit));
         assert!(matches!(parse_command("qa!"), Command::ForceQuitAll));
+    }
+
+    #[test]
+    fn close_command_parsing_and_aliases() {
+        use super::{Command, parse_command};
+        for text in ["close", "clo"] {
+            assert!(matches!(parse_command(text), Command::Close), ":{text}");
+        }
+        // A count or argument is not part of :close; it stays a plain command.
+        assert!(matches!(parse_command("close!"), Command::Unknown(_)));
     }
     use super::*;
 

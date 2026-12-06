@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **394 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **133 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **395 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **132 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
 - **252 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
   - 221 verified against real Neovim (v0.11.3) by the Vim oracle
   - 30 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
 - **807 oracle cases**: motions (169), editing (262), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (62), text-objects (30), undo-redo (2), viewport (16), visual (78)
 - **0 tracked coverage gaps**
-- **279 of 498 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **279 of 499 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -315,7 +315,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>219 untracked rows</summary>
+<summary>220 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -489,6 +489,7 @@ rows may already be covered compositionally.)
 | `:vs` / `:vsplit` | Vertical split |
 | `:sp` / `:split` | Horizontal split |
 | `:only` / `:on` | Close all other panes |
+| `:close` / `:clo` | Close the current window; fails with E444 on the last window |
 | `:noh` / `:nohlsearch` | Clear search highlights |
 | `:s/{pattern}/{replacement}/` | Substitute on current line |
 | `:%s/{pattern}/{replacement}/` | Substitute in entire file |
