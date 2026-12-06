@@ -8752,6 +8752,20 @@ fn handle_search_mode(editor: &mut Editor, key: KeyEvent) {
         (KeyModifiers::CONTROL, KeyCode::Char('e')) => {
             editor.search.move_to_end();
         }
+        // The named keys do what Ctrl+b and Ctrl+e do, and <Del> removes the
+        // character under the prompt cursor (`:h c_<Del>`). The `:` command
+        // line has always honoured them; the `/` prompt did not.
+        (KeyModifiers::NONE, KeyCode::Home) => {
+            editor.search.move_to_start();
+        }
+        (KeyModifiers::NONE, KeyCode::End) => {
+            editor.search.move_to_end();
+        }
+        (KeyModifiers::NONE, KeyCode::Delete) => {
+            if editor.search.delete_char_at() {
+                editor.update_incremental_search();
+            }
+        }
         (KeyModifiers::NONE, KeyCode::Up) => {
             editor.search.history_prev();
             editor.update_incremental_search();

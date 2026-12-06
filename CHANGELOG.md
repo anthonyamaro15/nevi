@@ -4,6 +4,7 @@
 
 ### Vim Compatibility
 
+- `Home`, `End` and `Del` now work in the `/` and `?` search prompt. `Home` and `End` move to the start and the end of the pattern, where `Ctrl+b` and `Ctrl+e` already went, and `Del` deletes the character under the prompt cursor, so `/abc<Home>x` searches for `xabc` the way Neovim does instead of `abcx`. The `:` command line already honoured the three keys. (#513) Verified against real Neovim.
 - `*` and `#` in Visual mode search forward and backward for the selected text, like Neovim's defaults. The text is matched as plain text, also inside longer words, Visual mode ends with the cursor on the match, and `n` and `N` continue with the same text. A count skips that many matches, and the unnamed register is left alone. A selection that spans lines is not searched yet. (#495) Verified against real Neovim.
 - A failed `n` or `N` no longer adds a jump, so the next `Ctrl+o` goes back as it does in Neovim. A counted `n` or `N` that wraps back to where it started adds no jump either. (#507) Verified against real Neovim.
 - `Ctrl+g` shows the file name, whether it is modified, the line count and how far down the cursor is, like Neovim: `"src/main.rs" [Modified] 120 lines --25%--`. `g Ctrl+g` shows the cursor position in columns, lines, words and bytes: `Col 5 of 20; Line 3 of 120; Word 14 of 610; Byte 82 of 3400`, with `Char` added when the file has multibyte text. A count to `Ctrl+g` is ignored, and `g Ctrl+g` in Visual mode does not report the selection yet. (#469)

@@ -187,6 +187,29 @@ pub(super) const SEARCH_CASES: &[OracleCase] = &[
         initial_text: "alpha\nbeta\nalpha end\n",
         keys: "yiwj/<C-r>0<CR>",
     },
+    // The named keys edit the pattern: <Home> and <End> move to its start and
+    // end, <Del> removes the character under the prompt cursor. Whatever the
+    // pattern ends up as is what the search runs.
+    OracleCase {
+        name: "prompt home moves to the start of the pattern",
+        initial_text: "abc\nxabc\nabcx\n",
+        keys: "/abc<Home>x<CR>",
+    },
+    OracleCase {
+        name: "prompt del deletes the character under the cursor",
+        initial_text: "abxc\nabc\n",
+        keys: "/abxc<Left><Left><Del><CR>",
+    },
+    OracleCase {
+        name: "prompt home and end edit both ends of the pattern",
+        initial_text: "abc\nabcd\n",
+        keys: "/bc<Home>a<End>d<CR>",
+    },
+    OracleCase {
+        name: "prompt home edits a backward search pattern",
+        initial_text: "abc\nxabc\nabcx\n",
+        keys: "G?abc<Home>x<CR>",
+    },
     // Cancelling restores the position the search started from.
     OracleCase {
         name: "escape cancels and restores cursor",

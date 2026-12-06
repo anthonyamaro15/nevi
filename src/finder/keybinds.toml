@@ -2759,6 +2759,27 @@ status = "implemented"
 vim_default = true
 
 [[search.editing]]
+key = "<Home>"
+action = "search_prompt_begin"
+desc = "Move to beginning of search input"
+status = "implemented"
+vim_default = true
+
+[[search.editing]]
+key = "<End>"
+action = "search_prompt_end"
+desc = "Move to end of search input"
+status = "implemented"
+vim_default = true
+
+[[search.editing]]
+key = "<Del>"
+action = "search_prompt_delete_char"
+desc = "Delete the character under the cursor"
+status = "implemented"
+vim_default = true
+
+[[search.editing]]
 key = "<Up>"
 action = "search_prompt_history_prev"
 desc = "Navigate to previous search history entry"
