@@ -565,6 +565,19 @@ impl SearchState {
         }
     }
 
+    /// Delete the character under the prompt cursor, Vim's `<Del>` in a `/`
+    /// prompt (`:h c_<Del>`). Returns whether anything was removed, so the
+    /// caller only re-runs the incremental search when the pattern changed.
+    pub fn delete_char_at(&mut self) -> bool {
+        if self.cursor >= self.input.chars().count() {
+            return false;
+        }
+        let byte_idx = self.char_to_byte_index(self.cursor);
+        self.input.remove(byte_idx);
+        self.on_input_edited();
+        true
+    }
+
     /// Move cursor to beginning of search input
     pub fn move_to_start(&mut self) {
         self.cursor = 0;

@@ -349,8 +349,11 @@ While typing a `/` or `?` search prompt.
 |-----|--------|
 | `Ctrl+b` | Move to beginning of search input |
 | `Ctrl+e` | Move to end of search input |
+| `Home` | Move to beginning of search input |
+| `End` | Move to end of search input |
 | `Ctrl+w` | Delete word before cursor |
 | `Ctrl+u` | Delete from cursor to beginning of search input |
+| `Del` | Delete the character under the cursor |
 | `Ctrl+r {reg}` | Insert register contents |
 | `Ctrl+g` | Step to the next match, without leaving the prompt |
 | `Ctrl+t` | Step to the previous match, without leaving the prompt |
