@@ -3629,12 +3629,12 @@ impl Editor {
         }
     }
 
-    /// Switch to the first buffer (`:bfirst`, `:brewind`, `[B`).
+    /// Switch to the first buffer (`:bfirst`, `:brewind`, or `[B` without a count).
     pub fn first_buffer(&mut self) {
         self.switch_to_buffer(0);
     }
 
-    /// Switch to the last buffer (`:blast`, `]B`).
+    /// Switch to the last buffer (`:blast` or `]B` without a count).
     pub fn last_buffer(&mut self) {
         if let Some(last) = self.buffers.len().checked_sub(1) {
             self.switch_to_buffer(last);

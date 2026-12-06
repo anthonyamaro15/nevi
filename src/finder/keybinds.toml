@@ -116,14 +116,14 @@ vim_default = true
 [[normal.file]]
 key = "[B"
 action = "buffer_first"
-desc = "Go to the first buffer"
+desc = "Go to the first buffer or the buffer at the counted position"
 status = "implemented"
 vim_default = true
 
 [[normal.file]]
 key = "]B"
 action = "buffer_last"
-desc = "Go to the last buffer"
+desc = "Go to the last buffer or the buffer at the counted position"
 status = "implemented"
 vim_default = true
 

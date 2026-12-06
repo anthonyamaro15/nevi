@@ -952,7 +952,7 @@ While typing an Ex command after `:`.
 | `:blast` | Last buffer |
 | `Ctrl+^` | Switch to the alternate buffer, the one this window showed last (reopens it if closed) |
 | `[b` / `]b` | Previous / next buffer, a count moves several |
-| `[B` / `]B` | First / last buffer, a count is ignored |
+| `[B` / `]B` | First / last buffer. With a count, go to that 1-based position in the buffer list. An out-of-range count reports `E86: Buffer {count} does not exist` and stays put. |
 | `:bd` / `:bdelete` | Close current buffer (fails if unsaved) |
 | `:bd!` / `:bdelete!` | Force close current buffer |
 

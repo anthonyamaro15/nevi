@@ -232,10 +232,10 @@ pub enum KeyAction {
     BufferPrev(usize),
     /// ]b: go forward count buffers
     BufferNext(usize),
-    /// `[B`: first buffer. A count is ignored, as in Neovim.
-    BufferFirst,
-    /// `]B`: last buffer. A count is ignored, as in Neovim.
-    BufferLast,
+    /// `[B`: first buffer or the buffer at the given 1-based position.
+    BufferFirst(Option<usize>),
+    /// `]B`: last buffer or the buffer at the given 1-based position.
+    BufferLast(Option<usize>),
     /// ]p: paste after, matching the indent of the current line
     PasteAfterAdjustIndent(usize),
     /// [p, [P, ]P: paste before, matching the indent of the current line
@@ -1726,12 +1726,14 @@ impl InputState {
                 KeyAction::BufferNext(count)
             }
             ('[', KeyModifiers::SHIFT, KeyCode::Char('B')) => {
+                let explicit_count = self.count;
                 self.reset();
-                KeyAction::BufferFirst
+                KeyAction::BufferFirst(explicit_count)
             }
             (']', KeyModifiers::SHIFT, KeyCode::Char('B')) => {
+                let explicit_count = self.count;
                 self.reset();
-                KeyAction::BufferLast
+                KeyAction::BufferLast(explicit_count)
             }
             // Paste with the indent adjusted to the current line. Only "]p"
             // pastes below; [p, [P and ]P all paste above (nvim nv_put_opt).
@@ -2632,12 +2634,20 @@ mod tests {
             other => panic!("expected BufferNext(3), got {other:?}"),
         }
         match run(&[key('['), shift('B')]) {
-            KeyAction::BufferFirst => {}
-            other => panic!("expected BufferFirst, got {other:?}"),
+            KeyAction::BufferFirst(None) => {}
+            other => panic!("expected BufferFirst(None), got {other:?}"),
+        }
+        match run(&[key('2'), key('['), shift('B')]) {
+            KeyAction::BufferFirst(Some(2)) => {}
+            other => panic!("expected BufferFirst(Some(2)), got {other:?}"),
+        }
+        match run(&[key(']'), shift('B')]) {
+            KeyAction::BufferLast(None) => {}
+            other => panic!("expected BufferLast(None), got {other:?}"),
         }
         match run(&[key('3'), key(']'), shift('B')]) {
-            KeyAction::BufferLast => {}
-            other => panic!("expected BufferLast, got {other:?}"),
+            KeyAction::BufferLast(Some(3)) => {}
+            other => panic!("expected BufferLast(Some(3)), got {other:?}"),
         }
     }
 

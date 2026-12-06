@@ -7393,9 +7393,18 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
             }
         }
 
-        KeyAction::BufferFirst => editor.first_buffer(),
+        KeyAction::BufferFirst(Some(count)) | KeyAction::BufferLast(Some(count)) => {
+            if !count
+                .checked_sub(1)
+                .is_some_and(|idx| editor.switch_to_buffer(idx))
+            {
+                editor.set_error(format!("E86: Buffer {count} does not exist"));
+            }
+        }
 
-        KeyAction::BufferLast => editor.last_buffer(),
+        KeyAction::BufferFirst(None) => editor.first_buffer(),
+
+        KeyAction::BufferLast(None) => editor.last_buffer(),
 
         KeyAction::SearchSelectNext(count) => {
             editor.search_select_next(count);
@@ -18685,11 +18694,46 @@ mod tests {
         handle_key(&mut editor, shift_key('B'));
         assert_eq!(editor.buffer().path.as_ref(), Some(&files[2]), "]B");
 
-        // A count is ignored, as in Neovim.
+        handle_key(&mut editor, key('2'));
+        handle_key(&mut editor, key(']'));
+        handle_key(&mut editor, shift_key('B'));
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[1]), "2]B");
+        handle_key(&mut editor, ctrl_key('^'));
+        assert_eq!(
+            editor.buffer().path.as_ref(),
+            Some(&files[2]),
+            "alternate after 2]B"
+        );
+
         handle_key(&mut editor, key('2'));
         handle_key(&mut editor, key('['));
         handle_key(&mut editor, shift_key('B'));
-        assert_eq!(editor.buffer().path.as_ref(), Some(&files[0]), "2[B");
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[1]), "2[B");
+
+        handle_key(&mut editor, key('5'));
+        handle_key(&mut editor, key(']'));
+        handle_key(&mut editor, shift_key('B'));
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("E86: Buffer 5 does not exist")
+        );
+        assert_eq!(
+            editor.buffer().path.as_ref(),
+            Some(&files[1]),
+            "5]B stays put"
+        );
+        handle_key(&mut editor, ctrl_key('^'));
+        assert_eq!(
+            editor.buffer().path.as_ref(),
+            Some(&files[2]),
+            "alternate after 5]B"
+        );
+
+        editor.switch_to_buffer(1);
+        handle_key(&mut editor, key('3'));
+        handle_key(&mut editor, key('['));
+        handle_key(&mut editor, shift_key('B'));
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[2]), "3[B");
 
         // The Ex forms, from the middle buffer with unsaved changes in it.
         editor.switch_to_buffer(1);

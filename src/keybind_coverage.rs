@@ -134,12 +134,12 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
     ),
     nevi_regression(
         "[B",
-        "Go to the first buffer",
+        "Go to the first buffer or the buffer at the counted position",
         "bracket_capital_b_and_ex_commands_jump_to_first_and_last_buffer",
     ),
     nevi_regression(
         "]B",
-        "Go to the last buffer",
+        "Go to the last buffer or the buffer at the counted position",
         "bracket_capital_b_and_ex_commands_jump_to_first_and_last_buffer",
     ),
     vim_oracle(
