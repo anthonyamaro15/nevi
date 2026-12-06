@@ -948,8 +948,11 @@ While typing an Ex command after `:`.
 |---------|--------|
 | `:bn` / `:bnext` / `:n` / `:next` | Next buffer |
 | `:bp` / `:bprev` / `:N` / `:prev` | Previous buffer |
+| `:bfirst` / `:bf` / `:brewind` / `:br` | First buffer |
+| `:blast` | Last buffer |
 | `Ctrl+^` | Switch to the alternate buffer, the one this window showed last (reopens it if closed) |
 | `[b` / `]b` | Previous / next buffer, a count moves several |
+| `[B` / `]B` | First / last buffer, a count is ignored |
 | `:bd` / `:bdelete` | Close current buffer (fails if unsaved) |
 | `:bd!` / `:bdelete!` | Force close current buffer |
 
