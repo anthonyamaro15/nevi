@@ -49,6 +49,13 @@ fn execute(editor: &mut Editor, command: Command) -> anyhow::Result<CommandResul
             }
             editor.begin_save_current(options)?
         }
+        Command::SaveAs {
+            path: Some(path),
+            force,
+        } => {
+            editor.save_as_alternate(path, force)?;
+            return Ok(CommandResult::Ok);
+        }
         Command::WriteAll => editor.begin_save_all(options)?,
         Command::WriteQuit => {
             editor.begin_save_current(options)?;
@@ -166,6 +173,62 @@ mod tests {
         run(&mut e, &format!("up {}", other.display()));
         assert_eq!(disk(&f, "other.md"), "bar\n");
         assert_eq!(disk(&f, "a.md"), "foo\n");
+    }
+
+    fn status(e: &Editor) -> &str {
+        e.status_message.as_deref().unwrap_or_default()
+    }
+
+    #[test]
+    fn saveas_writes_the_new_file_and_keeps_editing_it() {
+        let f = Fixture::new();
+        let mut e = f.editor("a.md");
+        e.settings.editor.format_on_save = false;
+        e.replace_buffer_content("bar\n");
+        let b = f.0.join("b.md");
+        run(&mut e, &format!("saveas {}", b.display()));
+        assert_eq!(disk(&f, "b.md"), "bar\n");
+        assert_eq!(disk(&f, "a.md"), "foo\n", "the old file is left as it was");
+        assert_eq!(e.buffer().path.as_deref(), Some(b.as_path()));
+        assert!(!e.buffer().dirty);
+        // The old file is the alternate, so Ctrl-^ goes back to it.
+        e.switch_to_alternate_buffer();
+        assert_eq!(e.buffer().path.as_deref(), Some(f.0.join("a.md").as_path()));
+        assert_eq!(e.buffer().content(), "foo\n");
+    }
+
+    #[test]
+    fn saveas_refuses_an_existing_file() {
+        let f = Fixture::new();
+        let mut e = f.editor("a.md");
+        e.settings.editor.format_on_save = false;
+        let b = f.file("b.md", "old\n");
+        run(&mut e, &format!("sav {}", b.display()));
+        assert_eq!(status(&e), "E13: File exists (add ! to override)");
+        assert_eq!(disk(&f, "b.md"), "old\n");
+        assert_eq!(e.buffer().path.as_deref(), Some(f.0.join("a.md").as_path()));
+    }
+
+    #[test]
+    fn saveas_bang_overwrites_an_existing_file() {
+        let f = Fixture::new();
+        let mut e = f.editor("a.md");
+        e.settings.editor.format_on_save = false;
+        let b = f.file("b.md", "old\n");
+        run(&mut e, &format!("saveas! {}", b.display()));
+        assert_eq!(disk(&f, "b.md"), "foo\n");
+        assert_eq!(e.buffer().path.as_deref(), Some(b.as_path()));
+    }
+
+    #[test]
+    fn saveas_without_a_file_name_is_an_error() {
+        let f = Fixture::new();
+        let mut e = f.editor("a.md");
+        e.replace_buffer_content("bar\n");
+        run(&mut e, "saveas");
+        assert_eq!(status(&e), "E471: Argument required");
+        assert_eq!(disk(&f, "a.md"), "foo\n");
+        assert!(e.buffer().dirty);
     }
 
     #[test]

@@ -10239,6 +10239,20 @@ fn execute_command(editor: &mut Editor, cmd: Command) {
         // :update is :w when the buffer is modified, otherwise nothing.
         Command::Update(_) if !editor.has_unsaved_changes() => CommandResult::Ok,
         Command::Update(path) => save_commands::execute_write_command(editor, Command::Write(path)),
+        // :saveas needs a file name, and overwrites an existing file only with !.
+        // Set directly so the message keeps Neovim's code, as E444 does.
+        Command::SaveAs { path: None, .. } => {
+            editor.set_error("E471: Argument required");
+            CommandResult::Ok
+        }
+        Command::SaveAs {
+            path: Some(ref path),
+            force: false,
+        } if path.exists() => {
+            editor.set_error("E13: File exists (add ! to override)");
+            CommandResult::Ok
+        }
+        command @ Command::SaveAs { .. } => save_commands::execute_write_command(editor, command),
         Command::Pwd => match std::env::current_dir() {
             Ok(cwd) => CommandResult::Message(cwd.display().to_string()),
             Err(e) => CommandResult::Error(format!("Cannot get working directory: {e}")),

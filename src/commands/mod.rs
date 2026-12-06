@@ -32,6 +32,8 @@ pub enum Command {
     WriteQuitAllIfModified,
     /// :up[date] [filename] - Write buffer only if modified
     Update(Option<PathBuf>),
+    /// :sav[eas][!] {file} - Write to a new file and keep editing it
+    SaveAs { path: Option<PathBuf>, force: bool },
     /// :pw[d] - Show the current working directory
     Pwd,
     /// :sus[pend][!] / :st[op][!] - Suspend with job control
@@ -311,6 +313,12 @@ const COMMAND_SPECS: &[CommandSpec] = &[
         command: "update",
         aliases: &["up"],
         description: "Write current buffer only if modified",
+        takes_args: true,
+    },
+    CommandSpec {
+        command: "saveas",
+        aliases: &["sav"],
+        description: "Save under a new name and keep editing that file",
         takes_args: true,
     },
     CommandSpec {
@@ -1062,6 +1070,12 @@ pub fn command_cheatsheet_rows() -> Vec<(String, String)> {
     rows
 }
 
+/// `:sav[eas]`, with or without `!`.
+fn is_saveas_command(name: &str) -> bool {
+    let name = name.strip_suffix('!').unwrap_or(name);
+    name.len() >= 3 && "saveas".starts_with(name)
+}
+
 /// `:sus[pend][!]` and `:st[op][!]` with every abbreviation Vim accepts. The
 /// `!` only skips 'autowrite', which Nevi doesn't have, so both forms match.
 fn is_suspend_command(name: &str) -> bool {
@@ -1154,6 +1168,10 @@ pub fn parse_command(input: &str) -> Command {
         name if name.len() >= 2 && "update".starts_with(name) => {
             Command::Update(args.filter(|s| !s.is_empty()).map(PathBuf::from))
         }
+        name if is_saveas_command(name) => Command::SaveAs {
+            path: args.filter(|s| !s.is_empty()).map(PathBuf::from),
+            force: name.ends_with('!'),
+        },
         "pw" | "pwd" => Command::Pwd,
 
         name if is_suspend_command(name) => Command::Suspend,
@@ -2136,6 +2154,35 @@ mod tests {
         }
         for text in ["p", "pwds"] {
             assert!(!matches!(parse_command(text), Command::Pwd), ":{text}");
+        }
+        for text in ["sav", "save", "savea", "saveas"] {
+            assert!(
+                matches!(
+                    parse_command(&format!("{text} b.txt")),
+                    Command::SaveAs { path: Some(path), force: false } if path == PathBuf::from("b.txt")
+                ),
+                ":{text}"
+            );
+            assert!(
+                matches!(
+                    parse_command(&format!("{text}! b.txt")),
+                    Command::SaveAs { path: Some(path), force: true } if path == PathBuf::from("b.txt")
+                ),
+                ":{text}!"
+            );
+        }
+        assert!(matches!(
+            parse_command("saveas"),
+            Command::SaveAs {
+                path: None,
+                force: false
+            }
+        ));
+        for text in ["sa b.txt", "saveass b.txt"] {
+            assert!(
+                !matches!(parse_command(text), Command::SaveAs { .. }),
+                ":{text}"
+            );
         }
         assert!(matches!(parse_command("q!"), Command::ForceQuit));
         assert!(matches!(parse_command("qa!"), Command::ForceQuitAll));
