@@ -49,6 +49,31 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "normal_ctrl_c_stays_open_and_shows_exit_guidance",
     ),
     vim_oracle("h", "Move cursor left", "move left"),
+    nevi_regression(
+        "<Home>",
+        "Move to start of line, same as 0",
+        "home_moves_to_line_start_like_zero",
+    ),
+    nevi_regression(
+        "<End>",
+        "Move to end of line, same as $",
+        "end_moves_to_line_end_like_dollar",
+    ),
+    nevi_regression(
+        "<PageDown>",
+        "Scroll page down, same as Ctrl+f",
+        "page_down_scrolls_like_ctrl_f",
+    ),
+    nevi_regression(
+        "<PageUp>",
+        "Scroll page up, same as Ctrl+b",
+        "page_up_scrolls_like_ctrl_b",
+    ),
+    nevi_regression(
+        "<Del>",
+        "Delete character under cursor, same as x",
+        "delete_removes_the_character_under_the_cursor_like_x",
+    ),
     vim_oracle("j", "Move cursor down", "move down"),
     vim_oracle("k", "Move cursor up", "move up"),
     vim_oracle("l", "Move cursor right", "move right"),
