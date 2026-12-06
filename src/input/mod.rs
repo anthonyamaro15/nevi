@@ -855,6 +855,11 @@ impl InputState {
                 self.accumulate_count('0');
                 KeyAction::Pending
             }
+            // Del while typing a count removes its last digit, like Vim
+            (KeyModifiers::NONE, KeyCode::Delete) if self.count.is_some() => {
+                self.count = self.count.map(|n| n / 10).filter(|&n| n > 0);
+                KeyAction::Pending
+            }
 
             // Register selection with "
             (KeyModifiers::SHIFT, KeyCode::Char('"'))

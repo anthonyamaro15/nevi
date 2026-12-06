@@ -253,7 +253,7 @@ Operators are commands that wait for a motion. For example, `d` (delete) + `w` (
 | `C` | Change from cursor to end of line |
 | `yy` | Yank entire line |
 | `Y` | Yank from cursor to end of line |
-| `x` / `{n}x` / `Del` | Delete character(s) under cursor |
+| `x` / `{n}x` / `Del` | Delete character(s) under cursor. `Del` takes no count: typed after a count, it removes the count's last digit |
 | `X` / `{n}X` | Delete character(s) before cursor |
 | `s` / `{n}s` | Substitute character(s) under cursor |
 | `S` / `{n}S` | Substitute entire line(s) |

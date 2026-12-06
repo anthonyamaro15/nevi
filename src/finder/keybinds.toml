@@ -752,7 +752,7 @@ vim_default = true
 [[normal.editing]]
 key = "<Del>"
 action = "delete_char"
-desc = "Delete character under cursor (same as x)"
+desc = "Delete character under cursor or remove the last digit of a pending count"
 status = "implemented"
 vim_default = true
 

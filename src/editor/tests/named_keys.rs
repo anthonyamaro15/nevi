@@ -134,13 +134,35 @@ fn delete_removes_the_character_under_the_cursor_like_x() {
 }
 
 #[test]
-fn counted_delete_matches_counted_x() {
-    assert_same(
-        "abcdef\n",
-        "",
-        &[(KeyCode::Char('3'), NONE), (KeyCode::Delete, NONE)],
-        "3x",
-    );
+fn delete_clears_a_single_digit_count_without_editing() {
+    let mut editor = editor_with("abcdef\n");
+    type_chars(&mut editor, "3");
+    press(&mut editor, KeyCode::Delete, NONE);
+    assert_eq!(editor.buffer().content(), "abcdef\n");
+    assert!(!editor.input_state.has_pending_sequence());
+}
+
+#[test]
+fn delete_drops_the_last_digit_before_x() {
+    for (count, remaining) in [("3", "bcdef\n"), ("12", "bcdef\n"), ("23", "cdef\n")] {
+        let mut editor = editor_with("abcdef\n");
+        type_chars(&mut editor, count);
+        press(&mut editor, KeyCode::Delete, NONE);
+        type_chars(&mut editor, "x");
+        assert_eq!(editor.buffer().content(), remaining, "count {count}");
+    }
+}
+
+#[test]
+fn delete_edits_the_motion_count_and_preserves_the_operator() {
+    for (prefix, remaining) in [("d3", "bcdef\n"), ("2d23", "ef\n")] {
+        let mut editor = editor_with("abcdef\n");
+        type_chars(&mut editor, prefix);
+        press(&mut editor, KeyCode::Delete, NONE);
+        assert_eq!(editor.buffer().content(), "abcdef\n", "prefix {prefix}");
+        type_chars(&mut editor, "l");
+        assert_eq!(editor.buffer().content(), remaining, "prefix {prefix}");
+    }
 }
 
 #[test]

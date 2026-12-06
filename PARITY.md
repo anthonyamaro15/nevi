@@ -14,7 +14,7 @@ the test suite enforces, so it cannot drift from what is actually verified.
   - 221 verified against real Neovim (v0.11.3) by the Vim oracle
   - 35 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **807 oracle cases**: motions (169), editing (262), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (62), text-objects (30), undo-redo (2), viewport (16), visual (78)
+- **809 oracle cases**: motions (169), editing (264), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (62), text-objects (30), undo-redo (2), viewport (16), visual (78)
 - **0 tracked coverage gaps**
 - **280 of 500 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
@@ -269,7 +269,7 @@ Nevi-owned behavior with no Vim equivalent to compare against.
 | `<End>` | Move to end of line, same as $ | `end_moves_to_line_end_like_dollar` |
 | `<PageDown>` | Scroll page down, same as Ctrl+f | `page_down_scrolls_like_ctrl_f` |
 | `<PageUp>` | Scroll page up, same as Ctrl+b | `page_up_scrolls_like_ctrl_b` |
-| `<Del>` | Delete character under cursor, same as x | `delete_removes_the_character_under_the_cursor_like_x` |
+| `<Del>` | Delete character under cursor, or drop the last digit of a pending count | `delete_removes_the_character_under_the_cursor_like_x` |
 | `ZZ` | Save if modified and quit | `normal_zz_writes_modified_file_and_quits` |
 | `ZQ` | Quit without saving | `normal_zq_quits_without_saving` |
 | `<C-^>` | Switch to the alternate buffer | `normal_ctrl_caret_toggles_between_the_last_two_buffers` |

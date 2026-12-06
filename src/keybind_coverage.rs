@@ -71,7 +71,7 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
     ),
     nevi_regression(
         "<Del>",
-        "Delete character under cursor, same as x",
+        "Delete character under cursor, or drop the last digit of a pending count",
         "delete_removes_the_character_under_the_cursor_like_x",
     ),
     vim_oracle("j", "Move cursor down", "move down"),
