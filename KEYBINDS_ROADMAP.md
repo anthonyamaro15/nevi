@@ -4,7 +4,7 @@ Nevi aims for full vim/neovim keybind compatibility. Defaults follow Neovim, and
 keybinds are configurable — sensible defaults out of the box, overridable to your
 own taste.
 
-**Status: 394 keybinds implemented, 133 planned Vim/Neovim parity defaults.**
+**Status: 396 keybinds implemented, 131 planned Vim/Neovim parity defaults.**
 
 The Status line above is the hand-maintained source that the parity report
 reads to build [PARITY.md](PARITY.md). When a planned keybind lands, remove it
@@ -97,8 +97,6 @@ These apply while typing a pattern after `/` or `?`.
 
 | Keybind | Planned behavior |
 |---------|------------------|
-| `Ctrl+g` | Move to the next match without leaving the prompt |
-| `Ctrl+t` | Move to the previous match without leaving the prompt |
 | `Home` / `End` | Move to the start / end of the pattern |
 | `Del` | Delete the character under the cursor |
 
