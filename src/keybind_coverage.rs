@@ -132,6 +132,16 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "Go to the next buffer",
         "bracket_b_cycles_buffers_with_a_count",
     ),
+    nevi_regression(
+        "[B",
+        "Go to the first buffer",
+        "bracket_capital_b_and_ex_commands_jump_to_first_and_last_buffer",
+    ),
+    nevi_regression(
+        "]B",
+        "Go to the last buffer",
+        "bracket_capital_b_and_ex_commands_jump_to_first_and_last_buffer",
+    ),
     vim_oracle(
         "[<Space>",
         "Add empty lines above the cursor line",
