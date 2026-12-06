@@ -195,6 +195,13 @@ status = "implemented"
 vim_default = true
 
 [[normal.movement]]
+key = "<Home>"
+action = "line_start"
+desc = "Move to start of line (same as 0)"
+status = "implemented"
+vim_default = true
+
+[[normal.movement]]
 key = "^"
 action = "first_non_blank"
 desc = "Move to first non-blank character"
@@ -212,6 +219,13 @@ vim_default = true
 key = "$"
 action = "line_end"
 desc = "Move to end of line"
+status = "implemented"
+vim_default = true
+
+[[normal.movement]]
+key = "<End>"
+action = "line_end"
+desc = "Move to end of line (same as $)"
 status = "implemented"
 vim_default = true
 
@@ -406,9 +420,23 @@ status = "implemented"
 vim_default = true
 
 [[normal.scroll]]
+key = "<PageDown>"
+action = "page_down"
+desc = "Scroll page down (same as Ctrl+f)"
+status = "implemented"
+vim_default = true
+
+[[normal.scroll]]
 key = "<C-b>"
 action = "page_up"
 desc = "Scroll page up"
+status = "implemented"
+vim_default = true
+
+[[normal.scroll]]
+key = "<PageUp>"
+action = "page_up"
+desc = "Scroll page up (same as Ctrl+b)"
 status = "implemented"
 vim_default = true
 
@@ -718,6 +746,13 @@ vim_default = true
 key = "x"
 action = "delete_char"
 desc = "Delete character under cursor"
+status = "implemented"
+vim_default = true
+
+[[normal.editing]]
+key = "<Del>"
+action = "delete_char"
+desc = "Delete character under cursor (same as x)"
 status = "implemented"
 vim_default = true
 

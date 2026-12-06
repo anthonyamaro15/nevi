@@ -1044,14 +1044,16 @@ impl InputState {
             }
 
             // Line motions
-            (KeyModifiers::NONE, KeyCode::Char('0')) => {
+            (KeyModifiers::NONE, KeyCode::Char('0')) | (KeyModifiers::NONE, KeyCode::Home) => {
                 self.motion_or_operator(Motion::LineStart, count)
             }
             (_, KeyCode::Char('^')) => self.motion_or_operator(Motion::FirstNonBlank, count),
             (_, KeyCode::Char('_')) => {
                 self.motion_or_operator(Motion::LinewiseFirstNonBlank, count)
             }
-            (_, KeyCode::Char('$')) => self.motion_or_operator(Motion::LineEnd, count),
+            (_, KeyCode::Char('$')) | (KeyModifiers::NONE, KeyCode::End) => {
+                self.motion_or_operator(Motion::LineEnd, count)
+            }
             (_, KeyCode::Char('|')) => self.motion_or_operator(Motion::ToColumn, count),
             (_, KeyCode::Char('+')) | (KeyModifiers::NONE, KeyCode::Enter) => {
                 self.motion_or_operator(Motion::NextLineFirstNonBlank, count)
@@ -1144,10 +1146,11 @@ impl InputState {
             (KeyModifiers::CONTROL, KeyCode::Char('u')) => {
                 self.page_motion_or_operator(Motion::HalfPageUp)
             }
-            (KeyModifiers::CONTROL, KeyCode::Char('f')) => {
+            (KeyModifiers::CONTROL, KeyCode::Char('f'))
+            | (KeyModifiers::NONE, KeyCode::PageDown) => {
                 self.page_motion_or_operator(Motion::PageDown)
             }
-            (KeyModifiers::CONTROL, KeyCode::Char('b')) => {
+            (KeyModifiers::CONTROL, KeyCode::Char('b')) | (KeyModifiers::NONE, KeyCode::PageUp) => {
                 self.page_motion_or_operator(Motion::PageUp)
             }
 
@@ -1224,7 +1227,7 @@ impl InputState {
             }
 
             // Simple operations
-            (KeyModifiers::NONE, KeyCode::Char('x')) => {
+            (KeyModifiers::NONE, KeyCode::Char('x')) | (KeyModifiers::NONE, KeyCode::Delete) => {
                 self.reset();
                 KeyAction::DeleteChar(count)
             }
