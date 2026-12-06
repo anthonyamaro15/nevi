@@ -8224,9 +8224,16 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
                 _ => {}
             }
 
-            // A real move ends the insertion for dot repeat. A blocked arrow
-            // does not split it, and neither arrow should be replayed.
+            // A real move ends the insertion for dot repeat and starts a new
+            // undo step, as in Neovim. A blocked arrow does not split either,
+            // and neither arrow should be replayed.
             if editor.cursor != previous {
+                editor
+                    .undo_stack
+                    .end_undo_group(previous.line, previous.col);
+                editor
+                    .undo_stack
+                    .begin_undo_group(editor.cursor.line, editor.cursor.col);
                 editor.drop_insert_repeat_count();
                 editor
                     .dot_repeat
