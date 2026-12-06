@@ -1868,6 +1868,20 @@ status = "implemented"
 vim_default = true
 
 [[visual.editing]]
+key = "*"
+action = "search_selection_forward"
+desc = "Search forward for the selected text"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "#"
+action = "search_selection_backward"
+desc = "Search backward for the selected text"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
 key = "o"
 action = "swap_selection_end"
 desc = "Go to other end of selection"

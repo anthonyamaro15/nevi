@@ -9130,6 +9130,14 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
             editor.auto_indent_visual();
         }
 
+        // Neovim's default `xmap *` / `xmap #`: search for the selection.
+        (_, KeyCode::Char('*')) => {
+            editor.search_visual_selection(crate::editor::SearchDirection::Forward, count);
+        }
+        (_, KeyCode::Char('#')) => {
+            editor.search_visual_selection(crate::editor::SearchDirection::Backward, count);
+        }
+
         _ => {}
     }
 }
@@ -17921,6 +17929,42 @@ mod tests {
             .map(|line| line.chars().take_while(|ch| *ch == ' ').count())
             .unwrap_or(0);
         assert_eq!(editor.cursor.col, indent_width);
+    }
+
+    #[test]
+    fn visual_star_and_hash_search_for_the_selected_text() {
+        // Issue #495: Neovim's default `xmap *` / `xmap #` search for the
+        // selection as plain text, leave visual mode, and set the last
+        // search pattern without touching the unnamed register.
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("a.b\naxb\na.b\nx a.b\n");
+        for c in ['v', 'l', 'l', '*'] {
+            handle_key(&mut editor, key(c));
+        }
+        assert_eq!(editor.mode, Mode::Normal);
+        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
+        assert_eq!(editor.search.last_pattern.as_deref(), Some("\\Va.b"));
+        assert!(editor.registers.get(None).is_none());
+
+        // `n` continues with the same text.
+        handle_key(&mut editor, key('n'));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (3, 2));
+
+        // `#` skips the selection itself even with the cursor on its end,
+        // and `n` keeps searching backward.
+        for c in ['v', 'l', 'l', '#'] {
+            handle_key(&mut editor, key(c));
+        }
+        assert_eq!(editor.mode, Mode::Normal);
+        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
+        handle_key(&mut editor, key('n'));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (0, 0));
+
+        // A count skips that many matches, like `<Esc>{count}n`.
+        for c in ['v', 'l', 'l', '2', '*'] {
+            handle_key(&mut editor, key(c));
+        }
+        assert_eq!((editor.cursor.line, editor.cursor.col), (3, 2));
     }
 
     #[test]

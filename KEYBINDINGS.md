@@ -499,6 +499,7 @@ Moving the cursor cancels that restoration and counted replay history.
 | `r{char}` | Replace every selected character with {char} |
 | `J` / `gJ` | Join the selected lines with / without spaces, at least two |
 | `=` | Re-indent the selected lines |
+| `*` / `#` | Search forward / backward for the selected text |
 | `o` | Swap to other end of selection |
 | `O` | Swap to other corner in visual block mode |
 | `I` | Insert before the visual block on each selected line |
