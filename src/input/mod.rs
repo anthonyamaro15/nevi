@@ -189,6 +189,10 @@ pub enum KeyAction {
     AlternateBuffer,
     /// Suspend with job control, like `:stop` (<C-z>)
     Suspend,
+    /// Show the file name, modified state and line count (<C-g>)
+    ShowFileInfo,
+    /// Show the cursor position in columns, lines, words and bytes (g<C-g>)
+    ShowCursorPositionInfo,
     /// Repeat last change (.). Carries the typed count, if any: Vim treats
     /// an explicit count (even `1.`) as replacing the change's own count.
     RepeatLastChange(Option<usize>),
@@ -1175,6 +1179,12 @@ impl InputState {
                 KeyAction::Suspend
             }
 
+            // <C-g> - show file info; the count is ignored
+            (KeyModifiers::CONTROL, KeyCode::Char('g')) => {
+                self.reset();
+                KeyAction::ShowFileInfo
+            }
+
             // Insert mode entry (or text object modifier if operator pending)
             (KeyModifiers::NONE, KeyCode::Char('i')) => {
                 if self.pending_operator.is_some() {
@@ -1533,6 +1543,11 @@ impl InputState {
             ('g', KeyModifiers::NONE, KeyCode::Char('r')) => {
                 self.reset();
                 KeyAction::FindReferences
+            }
+            // g<C-g> - show the cursor position in words and bytes
+            ('g', KeyModifiers::CONTROL, KeyCode::Char('g')) => {
+                self.reset();
+                KeyAction::ShowCursorPositionInfo
             }
             // gl - show line diagnostic floating popup
             ('g', KeyModifiers::NONE, KeyCode::Char('l')) => {

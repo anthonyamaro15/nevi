@@ -93,7 +93,7 @@ impl ExternalFormatter {
             .collect();
 
         // Spawn the formatter process
-        let mut child = Command::new(&self.command)
+        let mut child = Command::new(program(&self.command))
             .args(&args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -149,6 +149,20 @@ impl ExternalFormatter {
             })
         }
     }
+}
+
+/// The configured command, spawned as written.
+#[cfg(not(windows))]
+fn program(command: &str) -> &str {
+    command
+}
+
+/// The configured command as found on `PATH` with `PATHEXT`: `Command::new`
+/// only tries `.exe` for a bare name, and npm installs formatters as `.cmd`
+/// shims.
+#[cfg(windows)]
+fn program(command: &str) -> String {
+    crate::command_resolver::resolve_command(command)
 }
 
 /// Format a buffer using an external formatter if configured
@@ -239,5 +253,42 @@ mod tests {
             }
             other => panic!("expected the command's own failure, got {other:?}"),
         }
+    }
+
+    /// npm installs a formatter as three files side by side: `name` (a
+    /// `#!/bin/sh` script Windows cannot run), `name.cmd` and `name.ps1`.
+    #[cfg(windows)]
+    #[test]
+    fn formatter_installed_as_an_npm_cmd_shim_runs_on_windows() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "nevi-formatter-cmd-shim-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create dir");
+        std::fs::write(dir.join("fmt"), "#!/bin/sh\n").expect("write sh script");
+        std::fs::write(dir.join("fmt.ps1"), "").expect("write ps1");
+        std::fs::write(
+            dir.join("fmt.cmd"),
+            "@echo off\r\necho file=%~1\r\nfindstr \"^\"\r\n",
+        )
+        .expect("write cmd shim");
+
+        let formatter = ExternalFormatter::new(
+            dir.join("fmt").to_string_lossy().into_owned(),
+            vec!["{file}".to_string()],
+        );
+        let result = formatter.format("input\n", r"C:\some dir\a.ts");
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let output = result.expect("the .cmd shim formats");
+        assert!(
+            output.contains(r"file=C:\some dir\a.ts"),
+            "output was {output:?}"
+        );
+        assert!(output.contains("input"), "output was {output:?}");
     }
 }

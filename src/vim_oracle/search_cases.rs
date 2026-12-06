@@ -284,6 +284,83 @@ pub(super) const SEARCH_CASES: &[OracleCase] = &[
         initial_text: "abc abcdef\n",
         keys: "g*gnd",
     },
+    // A search is a jump motion (:h jump-motions): Ctrl+o returns to the
+    // position the search started from (#489).
+    OracleCase {
+        name: "ctrl-o after forward search returns to search start",
+        initial_text: "x yz\nfoo\nbar\n",
+        keys: "l/foo<CR><C-o>",
+    },
+    OracleCase {
+        name: "ctrl-o after backward search returns to search start",
+        initial_text: "foo\nx\nbar baz\n",
+        keys: "jj4l?foo<CR><C-o>",
+    },
+    OracleCase {
+        name: "ctrl-o after star returns to word under cursor",
+        initial_text: "foo\nx\nfoo\n",
+        keys: "*<C-o>",
+    },
+    OracleCase {
+        name: "ctrl-o after hash returns to word under cursor",
+        initial_text: "foo\nx\nfoo\n",
+        keys: "G#<C-o>",
+    },
+    // A search that finds nothing does not move, so it records no jump:
+    // the next Ctrl+o goes to the jump before it.
+    OracleCase {
+        name: "ctrl-o after failed forward search skips it",
+        initial_text: "one
+two
+three
+four
+five
+six
+",
+        keys: "G/zzz<CR><C-o>",
+    },
+    OracleCase {
+        name: "ctrl-o after failed backward search skips it",
+        initial_text: "one
+two
+three
+four
+five
+six
+",
+        keys: "G?zzz<CR><C-o>",
+    },
+    OracleCase {
+        name: "ctrl-o after found then failed search returns to first start",
+        initial_text: "one
+two
+foo
+four
+five
+six
+",
+        keys: "/foo<CR>/zzz<CR><C-o>",
+    },
+    OracleCase {
+        name: "ctrl-o after failed n skips it",
+        initial_text: "a\nb\nc\nd\ne\n",
+        keys: "/zzz<CR>Gkn<C-o>",
+    },
+    OracleCase {
+        name: "ctrl-o after failed N skips it",
+        initial_text: "a\nb\nc\nd\ne\n",
+        keys: "/zzz<CR>GkN<C-o>",
+    },
+    OracleCase {
+        name: "ctrl-o after successful n goes back one match",
+        initial_text: "a\nfoo\nc\nfoo\ne\n",
+        keys: "/foo<CR>n<C-o>",
+    },
+    OracleCase {
+        name: "ctrl-o after n that wraps back to its start adds no jump",
+        initial_text: "a\nfoo\nc\nfoo\ne\n",
+        keys: "/foo<CR>G?foo<CR>2n<C-o>",
+    },
 ];
 
 // Known divergence, deliberately not an active case (it would fail CI):

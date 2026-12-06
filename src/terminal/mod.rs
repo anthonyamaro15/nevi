@@ -7304,6 +7304,14 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
             editor.pending_suspend = true;
         }
 
+        KeyAction::ShowFileInfo => {
+            editor.show_file_info();
+        }
+
+        KeyAction::ShowCursorPositionInfo => {
+            editor.show_cursor_position_info();
+        }
+
         KeyAction::ScrollLineUp(count) => {
             let delta = -(count.min(isize::MAX as usize) as isize);
             editor.scroll_pane_viewport(editor.active_pane_idx(), delta);
@@ -17957,6 +17965,147 @@ mod tests {
             handle_key(&mut editor, key(c));
         }
         assert_eq!((editor.cursor.line, editor.cursor.col), (3, 2));
+    }
+
+    #[test]
+    fn ctrl_g_shows_file_name_modified_state_and_line_count() {
+        // Issue #469: Neovim's `Ctrl+g` with its default 'ruler' on.
+        let mut editor = Editor::default();
+        handle_key(&mut editor, ctrl_key('g'));
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("\"[No Name]\" --No lines in buffer--")
+        );
+
+        editor.replace_buffer_content("foo bar\nbaz qux quux\n\nend\n");
+        editor.buffer_mut().path = Some(std::path::PathBuf::from("a.txt"));
+        editor.buffer_mut().dirty = false;
+        handle_key(&mut editor, key('j'));
+        handle_key(&mut editor, ctrl_key('g'));
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("\"a.txt\" 4 lines --50%--")
+        );
+
+        handle_key(&mut editor, key('x'));
+        handle_key(&mut editor, ctrl_key('g'));
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("\"a.txt\" [Modified] 4 lines --50%--")
+        );
+    }
+
+    #[test]
+    fn g_ctrl_g_shows_cursor_position_in_words_and_bytes() {
+        // Issue #469: Neovim's `g Ctrl+g`, messages copied from nvim 0.11.
+        let mut editor = Editor::default();
+        handle_key(&mut editor, key('g'));
+        handle_key(&mut editor, ctrl_key('g'));
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("--No lines in buffer--")
+        );
+
+        editor.replace_buffer_content("foo bar\nbaz qux quux\n\nend\n");
+        for k in [key('j'), key('w'), key('g'), ctrl_key('g')] {
+            handle_key(&mut editor, k);
+        }
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("Col 5 of 12; Line 2 of 4; Word 4 of 6; Byte 13 of 26")
+        );
+
+        // An empty line.
+        for k in [key('j'), key('g'), ctrl_key('g')] {
+            handle_key(&mut editor, k);
+        }
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("Col 1 of 0; Line 3 of 4; Word 5 of 6; Byte 22 of 26")
+        );
+
+        // Multibyte text: byte and screen columns differ and `Char` shows.
+        editor.replace_buffer_content("h\u{e9}llo w\u{f6}rld\nx\n");
+        editor.cursor.line = 0;
+        editor.cursor.col = 7;
+        for k in [key('g'), ctrl_key('g')] {
+            handle_key(&mut editor, k);
+        }
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("Col 9-8 of 13-11; Line 1 of 2; Word 2 of 3; Char 8 of 14; Byte 10 of 16")
+        );
+    }
+
+    #[test]
+    fn ctrl_g_names_the_file_relative_to_the_working_directory() {
+        // Neovim names the file relative to the directory `:pwd` shows, not
+        // the project root, and gives the full path for a file outside it.
+        let cwd = std::env::current_dir().expect("cwd");
+        let mut editor = Editor::default();
+        editor.project_root = Some(cwd.join("sub"));
+        editor.replace_buffer_content("hi\n");
+        editor.buffer_mut().dirty = false;
+
+        editor.buffer_mut().path = Some(cwd.join("sub").join("a.txt"));
+        handle_key(&mut editor, ctrl_key('g'));
+        let relative = std::path::Path::new("sub").join("a.txt");
+        assert_eq!(
+            editor.status_message,
+            Some(format!("\"{}\" 1 line --100%--", relative.display()))
+        );
+
+        let outside = cwd
+            .parent()
+            .expect("cwd has a parent")
+            .join("nevi_ctrl_g_outside.txt");
+        editor.buffer_mut().path = Some(outside.clone());
+        handle_key(&mut editor, ctrl_key('g'));
+        assert_eq!(
+            editor.status_message,
+            Some(format!("\"{}\" 1 line --100%--", outside.display()))
+        );
+    }
+
+    /// `g Ctrl+g` on `content` with the cursor at `col` of the first line
+    /// and a tab width of 4 (`:set ts=4`).
+    fn g_ctrl_g_message(content: &str, col: usize) -> Option<String> {
+        let mut editor = Editor::default();
+        editor.settings.editor.tab_width = 4;
+        editor.replace_buffer_content(content);
+        editor.cursor.line = 0;
+        editor.cursor.col = col;
+        for k in [key('g'), ctrl_key('g')] {
+            handle_key(&mut editor, k);
+        }
+        editor.status_message
+    }
+
+    #[test]
+    fn g_ctrl_g_puts_the_screen_column_on_the_last_cell_of_a_tab() {
+        // Message copied from nvim 0.11.3.
+        assert_eq!(
+            g_ctrl_g_message("\tabcdefg\nx\n", 0).as_deref(),
+            Some("Col 1-4 of 8-11; Line 1 of 2; Word 0 of 2; Byte 1 of 11")
+        );
+    }
+
+    #[test]
+    fn g_ctrl_g_splits_words_only_on_ascii_blanks() {
+        // A non-breaking space does not separate words. From nvim 0.11.3.
+        assert_eq!(
+            g_ctrl_g_message("a\u{a0}b c\n", 0).as_deref(),
+            Some("Col 1 of 6-5; Line 1 of 1; Word 1 of 2; Char 1 of 6; Byte 1 of 7")
+        );
+    }
+
+    #[test]
+    fn g_ctrl_g_does_not_count_the_cr_of_a_crlf_line_as_a_column() {
+        // From nvim 0.11.3 on a file with CRLF line endings.
+        assert_eq!(
+            g_ctrl_g_message("ab\r\ncd\r\n", 1).as_deref(),
+            Some("Col 2 of 2; Line 1 of 2; Word 1 of 2; Byte 2 of 8")
+        );
     }
 
     #[test]
