@@ -1051,7 +1051,7 @@ impl InputState {
             (_, KeyCode::Char('_')) => {
                 self.motion_or_operator(Motion::LinewiseFirstNonBlank, count)
             }
-            (_, KeyCode::Char('$')) | (_, KeyCode::End) => {
+            (_, KeyCode::Char('$')) | (KeyModifiers::NONE, KeyCode::End) => {
                 self.motion_or_operator(Motion::LineEnd, count)
             }
             (_, KeyCode::Char('|')) => self.motion_or_operator(Motion::ToColumn, count),
