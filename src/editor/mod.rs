@@ -1,5 +1,6 @@
 mod buffer;
 mod cursor;
+mod file_info;
 mod formatting;
 mod save;
 pub use formatting::{BufferFormatOutcome, FormatPolicy};
@@ -6934,11 +6935,16 @@ impl Editor {
 
     /// Record current position in jump list (call before jumping)
     pub fn record_jump(&mut self) {
+        self.record_jump_at(self.cursor.line, self.cursor.col);
+    }
+
+    /// Record a jump from `line`/`col` in the current buffer, for motions
+    /// that only count as a jump once they have moved the cursor.
+    fn record_jump_at(&mut self, line: usize, col: usize) {
         let path = self.buffer().path.clone();
-        // Save current position as "previous jump position" for '' command
-        self.previous_jump_position = Some((path.clone(), self.cursor.line, self.cursor.col));
-        self.jump_list
-            .record(path, self.cursor.line, self.cursor.col);
+        // Save the position as "previous jump position" for '' command
+        self.previous_jump_position = Some((path.clone(), line, col));
+        self.jump_list.record(path, line, col);
     }
 
     /// Go back in jump list (Ctrl+o)
@@ -7454,7 +7460,12 @@ impl Editor {
             // preview: the match the user saw is the match they get, and a
             // failed pattern leaves the cursor where the prompt opened.
             self.restore_search_origin();
+            let (origin_line, origin_col) = (self.cursor.line, self.cursor.col);
             if self.do_search(&pattern, direction, true) {
+                // Search is a jump motion (:h jump-motions): record the origin
+                // so Ctrl+o returns to where the search started. A search
+                // that finds nothing does not move, so it records no jump.
+                self.record_jump_at(origin_line, origin_col);
                 self.refresh_visible_search_matches(&pattern);
                 self.update_search_match_stats(&pattern);
             } else {
@@ -7484,18 +7495,22 @@ impl Editor {
         self.repeat_search(direction, count);
     }
 
-    /// Shared n/N body: one recorded jump, then `count` search hops.
+    /// Shared n/N body: `count` search hops, recorded as at most one jump.
     fn repeat_search(&mut self, direction: SearchDirection, count: usize) {
         self.render_damage.mark_full();
         if let Some(pattern) = self.search.last_pattern.clone() {
-            // Record jump before searching (search is a jump motion)
-            self.record_jump();
+            let origin = (self.cursor.line, self.cursor.col);
             let mut found = true;
             for _ in 0..count.max(1) {
                 if !self.do_search(&pattern, direction, true) {
                     found = false;
                     break;
                 }
+            }
+            // `n` and `N` are jump motions only when they move the cursor:
+            // a failed search must leave the jump list alone.
+            if (self.cursor.line, self.cursor.col) != origin {
+                self.record_jump_at(origin.0, origin.1);
             }
             if found {
                 self.refresh_visible_search_matches(&pattern);
@@ -7685,7 +7700,10 @@ impl Editor {
         self.search.record_history(pattern.clone());
         self.search.last_pattern = Some(pattern.clone());
         self.search.last_direction = direction;
+        let (origin_line, origin_col) = (self.cursor.line, self.cursor.col);
         if self.do_search(&pattern, direction, true) {
+            // `*` and `#` are jump motions too, like `n` and `/`.
+            self.record_jump_at(origin_line, origin_col);
             self.refresh_visible_search_matches(&pattern);
             self.update_search_match_stats(&pattern);
         } else {
@@ -7693,6 +7711,59 @@ impl Editor {
             self.search.match_stats = None;
             self.set_status(format!("Pattern not found: {}", pattern));
         }
+    }
+
+    /// `{Visual}*` / `{Visual}#` (`:h v_star-default`). Neovim's default
+    /// mapping stores the selection as a `\V` (literal) pattern in the
+    /// search register and history without touching any other register,
+    /// then types `<Esc>{count}n`. So the text matches literally, also
+    /// inside longer words, and `n` / `N` keep using it. The text is stored
+    /// behind `\V` so a selection such as `\<foo\>` is not read as the
+    /// whole-word `foo`.
+    ///
+    /// Forward, `n` starts from the cursor end of the selection. Backward,
+    /// Neovim adds one to the count when the cursor is not at the start of
+    /// the selection so the selection itself is skipped; starting from the
+    /// selection start gives the same match.
+    pub fn search_visual_selection(&mut self, direction: SearchDirection, count: usize) {
+        let (start_line, start_col, end_line, end_col) = self.get_visual_range();
+        let text: Option<String> = if start_line != end_line {
+            None
+        } else if self.mode == Mode::VisualLine {
+            self.buffer().line(start_line).map(|line| {
+                line.chars()
+                    .filter(|ch| !matches!(ch, '\n' | '\r'))
+                    .collect()
+            })
+        } else {
+            Some(self.get_range_text(start_line, start_col, end_line, end_col))
+        };
+        self.exit_visual_mode();
+        self.render_damage.mark_full();
+        let text = match text {
+            // Search matches within one line, so a selection spanning lines
+            // (Neovim joins them with `\n`) cannot be searched yet.
+            None => {
+                self.set_status("Searching for a multi-line selection is not supported");
+                return;
+            }
+            // On an empty line the selection is just the line break, which
+            // Neovim treats as no text at all.
+            Some(text) if text.trim_end_matches(['\n', '\r']).is_empty() => {
+                self.set_status("E348: No string under cursor");
+                return;
+            }
+            Some(text) => text,
+        };
+        let pattern = SearchPattern::literal(&text);
+        self.search.record_history(pattern.clone());
+        self.search.last_pattern = Some(pattern);
+        self.search.last_direction = direction;
+        if direction == SearchDirection::Backward {
+            self.cursor.line = start_line;
+            self.cursor.col = start_col;
+        }
+        self.search_next(count);
     }
 
     /// Search forward for the last pattern and select the match (gn).
@@ -13348,6 +13419,97 @@ mod tests {
             editor.status_message.as_deref(),
             Some("Pattern not found: old_render_target_24000")
         );
+    }
+
+    #[test]
+    fn ctrl_o_after_search_returns_to_search_start() {
+        // #489: `/`, `?` and `*` are jump motions, so Ctrl+o goes back to
+        // the position the search started from.
+        let mut editor = Editor::default();
+        editor.set_size(80, 8);
+        editor.replace_buffer_content("x yz\nfoo\nbar foo\n");
+
+        editor.cursor.col = 1;
+        editor.enter_search_forward();
+        editor.search.input = "foo".to_string();
+        editor.execute_search();
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
+        assert!(editor.jump_back());
+        assert_eq!((editor.cursor.line, editor.cursor.col), (0, 1));
+
+        editor.cursor.line = 2;
+        editor.cursor.col = 0;
+        editor.enter_search_backward();
+        editor.search.input = "foo".to_string();
+        editor.execute_search();
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
+        assert!(editor.jump_back());
+        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
+
+        editor.cursor.line = 1;
+        editor.cursor.col = 0;
+        editor.search_word_forward();
+        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 4));
+        assert!(editor.jump_back());
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
+    }
+
+    #[test]
+    fn failed_repeat_search_records_no_jump() {
+        // #507: `n` and `N` are jumps only when they move the cursor.
+        let mut editor = Editor::default();
+        editor.set_size(80, 8);
+        editor.replace_buffer_content("a\nfoo\nc\nfoo\ne\n");
+        editor.record_jump();
+        editor.cursor.line = 3;
+        editor.search.last_pattern = Some("zzz".to_string());
+
+        editor.search_next(1);
+        editor.search_prev(1);
+        assert!(editor.jump_back());
+        assert_eq!((editor.cursor.line, editor.cursor.col), (0, 0));
+
+        // A count that wraps back to the start does not move either.
+        editor.cursor.line = 1;
+        editor.search.last_pattern = Some("foo".to_string());
+        editor.previous_jump_position = None;
+        editor.search_next(2);
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
+        assert!(editor.previous_jump_position.is_none());
+
+        // A counted `n` that moves records one jump, from before the move.
+        editor.search_next(3);
+        assert_eq!((editor.cursor.line, editor.cursor.col), (3, 0));
+        assert!(editor.jump_back());
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
+    }
+
+    #[test]
+    fn failed_search_records_no_jump() {
+        // #489 review: a search that finds nothing does not move, so the next
+        // Ctrl+o must go to the jump before it, not to where the cursor is.
+        let mut editor = Editor::default();
+        editor.set_size(80, 8);
+        editor.replace_buffer_content(
+            "one
+two
+foo
+four
+five
+six
+",
+        );
+
+        editor.enter_search_forward();
+        editor.search.input = "foo".to_string();
+        editor.execute_search();
+        assert_eq!(editor.cursor.line, 2);
+        editor.enter_search_forward();
+        editor.search.input = "zzz".to_string();
+        editor.execute_search();
+        assert_eq!(editor.cursor.line, 2);
+        assert!(editor.jump_back());
+        assert_eq!((editor.cursor.line, editor.cursor.col), (0, 0));
     }
 
     #[test]

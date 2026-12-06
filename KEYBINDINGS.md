@@ -132,6 +132,8 @@ nothing.
 | `{n}G` | Move to line n (e.g., `50G` goes to line 50) |
 | `{n}go` | Go to byte n of the file |
 | `%` | Jump to matching bracket `()`, `{}`, `[]` |
+| `Ctrl+g` | Show the file name, modified state, line count and how far down the cursor is |
+| `g Ctrl+g` | Show the cursor position in columns, lines, words and bytes |
 
 ### Screen Movement
 
@@ -497,6 +499,7 @@ Moving the cursor cancels that restoration and counted replay history.
 | `r{char}` | Replace every selected character with {char} |
 | `J` / `gJ` | Join the selected lines with / without spaces, at least two |
 | `=` | Re-indent the selected lines |
+| `*` / `#` | Search forward / backward for the selected text |
 | `o` | Swap to other end of selection |
 | `O` | Swap to other corner in visual block mode |
 | `I` | Insert before the visual block on each selected line |

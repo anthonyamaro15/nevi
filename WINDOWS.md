@@ -38,6 +38,25 @@ fix can un-ignore its group. They still run on macOS and Linux.
   need the prefix keep it (longer than `MAX_PATH`, or a reserved name such as
   `nul.txt`), so code that canonicalizes two paths only to compare them
   (`relative_to_workdir` in `src/git/mod.rs`) stays on `std::fs::canonicalize`.
+- **Language servers and formatters installed by npm never started.** The
+  command lookup (`src/command_resolver.rs`) joined the bare name to each
+  `PATH` directory and took any file as executable, so it found npm's
+  extensionless `#!/bin/sh` script beside `prettier.cmd`, and `:checkhealth`
+  missed `rust-analyzer.exe`. `Command::new` with a bare name only tries
+  `.exe`, so `.cmd` shims could not start either. On Windows the lookup now
+  follows `PATHEXT` (`.COM;.EXE;.BAT;.CMD` when unset): each `PATH` directory
+  in order, and within one directory each extension in `PATHEXT` order. Only
+  `.com`, `.exe`, `.bat` and `.cmd` count; the other stock `PATHEXT` entries
+  (`.JS`, `.VBS`, ...) run only through a shell's file association. A
+  name that already ends in one of those extensions is used as written, and
+  path-like commands get the same treatment. The TypeScript server is
+  recognised for its init options by its resolved name, `.cmd` or `.exe`. The LSP and formatter spawns
+  run the resolved path, extension included, which std starts through
+  `cmd.exe` for a `.cmd` or `.bat`. std refuses to pass a batch file an
+  argument with a newline or carriage return in it; no file path contains
+  one, so `{file}` is safe, and a configured argument that does fails to
+  spawn with an error. Off Windows the formatter still spawns its command as
+  written.
 
 ## Still open
 
@@ -48,6 +67,10 @@ fix can un-ignore its group. They still run on macOS and Linux.
 - The floating terminal starts `$SHELL`, falling back to `/bin/sh`. Without
   `SHELL` set (PowerShell, cmd) it fails to start. With it set (Git Bash) it
   starts, but closing a session can hang (see below).
+- Stopping a server or a timed-out formatter that runs through a `.cmd`
+  shim kills the `cmd.exe` std started, not the process it runs (`node`,
+  for an npm shim), which keeps running until it exits by itself. A
+  language server also gets the LSP `exit` notification first.
 - Anything outside manual testing of normal/insert mode and the terminal
   hand-off above is unverified on Windows.
 
@@ -88,9 +111,6 @@ Product bugs, to fix and then un-ignore:
   plain `:w` overwrites it. About 1 in 6 isolated runs failed:
   `save_runtime::tests::force_intent_survives_lsp_success_failure_and_timeout`
   (binary).
-- **ruby-lsp lookup.** The stand-in `ruby` is a `#!/bin/sh` script, and the
-  resolver has no `PATHEXT` lookup, so it would not find `ruby.exe` either:
-  `command_resolver::tests::ruby_lsp_resolves_from_ruby_gem_bindir_when_not_on_path`.
 
 Test fixtures that assume Unix:
 
@@ -113,3 +133,9 @@ Test fixtures that assume Unix:
 Compiled out on Windows with `#[cfg(unix)]`, because Windows forbids control
 characters in file names:
 `terminal::tests::control_chars::{file_names_in_the_statusline_and_bufferline_draw_control_characters_as_blanks, file_names_in_the_explorer_draw_control_characters_as_blanks, dashboard_recent_files_draw_control_characters_as_blanks}`.
+
+Compiled out on Windows with `#[cfg(not(windows))]`, because Windows spawns
+the resolved path rather than the configured name:
+`command_resolver::tests::command_on_path_uses_configured_name_for_spawn`.
+`command_resolver::tests::windows_tests::found_command_is_spawned_by_its_resolved_path`
+covers Windows.

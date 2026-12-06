@@ -110,6 +110,18 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "Suspend to the shell, like :stop",
         "ctrl_z_in_normal_mode_asks_to_suspend",
     ),
+    // The oracle compares buffer, cursor and mode, not messages, so the
+    // status text is pinned natively against strings copied from nvim.
+    nevi_regression(
+        "<C-g>",
+        "Show the file name, modified state and line count",
+        "ctrl_g_shows_file_name_modified_state_and_line_count",
+    ),
+    nevi_regression(
+        "g Ctrl+g",
+        "Show the cursor position in columns, lines, words and bytes",
+        "g_ctrl_g_shows_cursor_position_in_words_and_bytes",
+    ),
     nevi_regression(
         "[b",
         "Go to the previous buffer",
@@ -576,6 +588,16 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "P",
         "Paste over selection without changing the register",
         "visual uppercase P charwise keeps unnamed register",
+    ),
+    visual_oracle(
+        "*",
+        "Search forward for the selected text",
+        "visual star searches forward for the selection",
+    ),
+    visual_oracle(
+        "#",
+        "Search backward for the selected text",
+        "visual hash searches backward for the selection",
     ),
     // `=` follows Nevi's own indenter rather than Vim's C-indenting, so it
     // is pinned natively instead of against the oracle.
