@@ -997,6 +997,13 @@ status = "implemented"
 vim_default = true
 
 [[normal.macros]]
+key = "q{A-Z}"
+action = "append_macro"
+desc = "Record and append to the macro in the lowercase register"
+status = "implemented"
+vim_default = true
+
+[[normal.macros]]
 key = "q"
 action = "stop_recording"
 desc = "Stop recording macro (when recording)"

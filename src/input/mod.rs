@@ -816,7 +816,8 @@ impl InputState {
         // Handle pending record macro (q waiting for register)
         if self.pending_record_macro {
             if let KeyCode::Char(c) = key.code {
-                if c.is_ascii_lowercase() {
+                // qA appends to macro a (`:h q`).
+                if c.is_ascii_alphabetic() {
                     self.reset();
                     return KeyAction::StartRecordMacro(c);
                 }
