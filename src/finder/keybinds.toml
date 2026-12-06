@@ -113,6 +113,20 @@ desc = "Go to the next buffer, count moves several"
 status = "implemented"
 vim_default = true
 
+[[normal.file]]
+key = "[B"
+action = "buffer_first"
+desc = "Go to the first buffer"
+status = "implemented"
+vim_default = true
+
+[[normal.file]]
+key = "]B"
+action = "buffer_last"
+desc = "Go to the last buffer"
+status = "implemented"
+vim_default = true
+
 # ----------------------------------------------------------------------------
 # Movement - Basic cursor movement
 # ----------------------------------------------------------------------------

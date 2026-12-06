@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **394 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **133 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **252 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+- **396 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **129 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **254 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
   - 221 verified against real Neovim (v0.11.3) by the Vim oracle
-  - 30 protected by focused Nevi regression tests
+  - 32 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
 - **807 oracle cases**: motions (169), editing (262), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (62), text-objects (30), undo-redo (2), viewport (16), visual (78)
 - **0 tracked coverage gaps**
-- **279 of 498 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **280 of 501 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -273,6 +273,8 @@ Nevi-owned behavior with no Vim equivalent to compare against.
 | `g Ctrl+g` | Show the cursor position in columns, lines, words and bytes | `g_ctrl_g_shows_cursor_position_in_words_and_bytes` |
 | `[b` | Go to the previous buffer | `bracket_b_cycles_buffers_with_a_count` |
 | `]b` | Go to the next buffer | `bracket_b_cycles_buffers_with_a_count` |
+| `[B` | Go to the first buffer | `bracket_capital_b_and_ex_commands_jump_to_first_and_last_buffer` |
+| `]B` | Go to the last buffer | `bracket_capital_b_and_ex_commands_jump_to_first_and_last_buffer` |
 | `]m` | Move to next method/function start (tree-sitter) | `method_motion_jumps_between_function_starts` |
 | `[m` | Move to previous method/function start (tree-sitter) | `method_motion_jumps_between_function_starts` |
 | `]M` | Move to next method/function end (tree-sitter) | `method_motion_ends_land_on_closing_brace` |
@@ -315,7 +317,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>219 untracked rows</summary>
+<summary>221 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -484,6 +486,8 @@ rows may already be covered compositionally.)
 | `:Explore` / `:Ex` | Open file explorer |
 | `:bn` / `:bnext` / `:n` / `:next` | Next buffer |
 | `:bp` / `:bprev` / `:N` / `:prev` | Previous buffer |
+| `:bfirst` / `:bf` / `:brewind` / `:br` | First buffer |
+| `:blast` | Last buffer |
 | `:bd` / `:bdelete` | Close current buffer (fails if unsaved) |
 | `:bd!` / `:bdelete!` | Force close current buffer |
 | `:vs` / `:vsplit` | Vertical split |

@@ -232,6 +232,10 @@ pub enum KeyAction {
     BufferPrev(usize),
     /// ]b: go forward count buffers
     BufferNext(usize),
+    /// `[B`: first buffer. A count is ignored, as in Neovim.
+    BufferFirst,
+    /// `]B`: last buffer. A count is ignored, as in Neovim.
+    BufferLast,
     /// ]p: paste after, matching the indent of the current line
     PasteAfterAdjustIndent(usize),
     /// [p, [P, ]P: paste before, matching the indent of the current line
@@ -1721,6 +1725,14 @@ impl InputState {
                 self.reset();
                 KeyAction::BufferNext(count)
             }
+            ('[', KeyModifiers::SHIFT, KeyCode::Char('B')) => {
+                self.reset();
+                KeyAction::BufferFirst
+            }
+            (']', KeyModifiers::SHIFT, KeyCode::Char('B')) => {
+                self.reset();
+                KeyAction::BufferLast
+            }
             // Paste with the indent adjusted to the current line. Only "]p"
             // pastes below; [p, [P and ]P all paste above (nvim nv_put_opt).
             (']', KeyModifiers::NONE, KeyCode::Char('p')) => {
@@ -2618,6 +2630,14 @@ mod tests {
         match run(&[key('3'), key(']'), key('b')]) {
             KeyAction::BufferNext(3) => {}
             other => panic!("expected BufferNext(3), got {other:?}"),
+        }
+        match run(&[key('['), shift('B')]) {
+            KeyAction::BufferFirst => {}
+            other => panic!("expected BufferFirst, got {other:?}"),
+        }
+        match run(&[key('3'), key(']'), shift('B')]) {
+            KeyAction::BufferLast => {}
+            other => panic!("expected BufferLast, got {other:?}"),
         }
     }
 
