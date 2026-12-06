@@ -40,6 +40,26 @@ impl Editor {
         self.save_force()
     }
 
+    /// `:saveas`: write the buffer under a new name and keep editing it there.
+    /// The file it had before becomes the alternate file, as in Vim, so
+    /// `Ctrl-^` goes back to it. Like `:w {file}`, it skips formatting.
+    pub fn save_as_alternate(
+        &mut self,
+        path: std::path::PathBuf,
+        force: bool,
+    ) -> anyhow::Result<()> {
+        let previous = self.buffers[self.current_buffer_idx].path.clone();
+        let result = if force {
+            self.save_as_force(path)
+        } else {
+            self.save_as(path)
+        };
+        if previous.is_some() && self.buffers[self.current_buffer_idx].path != previous {
+            self.alternate_file_path = previous;
+        }
+        result
+    }
+
     /// Save the current buffer
     pub fn save(&mut self) -> anyhow::Result<()> {
         self.save_buffer(self.current_buffer_idx, false)

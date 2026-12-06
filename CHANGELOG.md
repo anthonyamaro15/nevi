@@ -4,6 +4,7 @@
 
 ### Vim Compatibility
 
+- `:saveas {file}` (`:sav`) writes the buffer to a new file and keeps editing that file, like Neovim. The file it had before is left on disk as it was and becomes the alternate file, so `Ctrl+^` goes back to it. If the new file already exists, it shows "E13: File exists (add ! to override)" and writes nothing; `:saveas!` overwrites it. Without a file name it shows "E471: Argument required". Like `:w {file}`, it skips formatting. (#509)
 - `*` and `#` in Visual mode search forward and backward for the selected text, like Neovim's defaults. The text is matched as plain text, also inside longer words, Visual mode ends with the cursor on the match, and `n` and `N` continue with the same text. A count skips that many matches, and the unnamed register is left alone. A selection that spans lines is not searched yet. (#495) Verified against real Neovim.
 - A failed `n` or `N` no longer adds a jump, so the next `Ctrl+o` goes back as it does in Neovim. A counted `n` or `N` that wraps back to where it started adds no jump either. (#507) Verified against real Neovim.
 - `Ctrl+g` shows the file name, whether it is modified, the line count and how far down the cursor is, like Neovim: `"src/main.rs" [Modified] 120 lines --25%--`. `g Ctrl+g` shows the cursor position in columns, lines, words and bytes: `Col 5 of 20; Line 3 of 120; Word 14 of 610; Byte 82 of 3400`, with `Char` added when the file has multibyte text. A count to `Ctrl+g` is ignored, and `g Ctrl+g` in Visual mode does not report the selection yet. (#469)

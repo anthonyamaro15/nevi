@@ -905,6 +905,7 @@ While typing an Ex command after `:`.
 | `:w!` / `:write!` | Format if enabled, then overwrite external disk changes |
 | `:wa` / `:wall` | Format if enabled and save each modified named buffer |
 | `:up` / `:update` | Like `:w`, but only if the buffer is modified |
+| `:sav {file}` / `:saveas {file}` | Save under a new name and keep editing that file; the old file becomes the alternate. Refuses an existing file unless `:saveas!` |
 | `:q` / `:quit` | Quit |
 | `:q!` / `:quit!` / `ZQ` | Force quit (discard changes) |
 | `:qa` / `:qall` | Quit all |
