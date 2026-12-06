@@ -150,3 +150,10 @@ fn delete_fills_the_unnamed_register_like_x() {
     type_chars(&mut editor, "p");
     assert_eq!(editor.buffer().content(), "bacdef\n");
 }
+
+#[test]
+fn ctrl_end_does_not_move_to_line_end() {
+    let mut editor = editor_with("alpha beta\n");
+    press(&mut editor, KeyCode::End, KeyModifiers::CONTROL);
+    assert_eq!((editor.cursor.line, editor.cursor.col), (0, 0));
+}
