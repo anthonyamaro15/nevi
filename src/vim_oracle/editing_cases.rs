@@ -63,6 +63,16 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         keys: "4x",
     },
     OracleCase {
+        name: "del removes a digit from the normal count",
+        initial_text: "abcdef\n",
+        keys: "23<Del>x",
+    },
+    OracleCase {
+        name: "del removes a digit from the motion count",
+        initial_text: "abcdef\n",
+        keys: "2d23<Del>l",
+    },
+    OracleCase {
         name: "counted line delete",
         initial_text: "alpha\nbeta\ngamma\n",
         keys: "2dd",
