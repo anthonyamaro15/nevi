@@ -7676,25 +7676,17 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
             }
         }
 
-        KeyAction::NextDiagnostic => {
-            if editor.goto_next_diagnostic() {
-                // Show the diagnostic message in status
-                if let Some(diag) = editor.diagnostic_at_cursor() {
-                    let prefix = match diag.severity {
-                        DiagnosticSeverity::Error => "Error",
-                        DiagnosticSeverity::Warning => "Warning",
-                        DiagnosticSeverity::Information => "Info",
-                        DiagnosticSeverity::Hint => "Hint",
-                    };
-                    editor.set_status(format!("{}: {}", prefix, diag.message));
-                }
-            } else {
-                editor.set_status("No diagnostics");
-            }
-        }
-
-        KeyAction::PrevDiagnostic => {
-            if editor.goto_prev_diagnostic() {
+        KeyAction::NextDiagnostic
+        | KeyAction::PrevDiagnostic
+        | KeyAction::FirstDiagnostic
+        | KeyAction::LastDiagnostic => {
+            let moved = match action {
+                KeyAction::NextDiagnostic => editor.goto_next_diagnostic(),
+                KeyAction::PrevDiagnostic => editor.goto_prev_diagnostic(),
+                KeyAction::FirstDiagnostic => editor.goto_first_diagnostic(),
+                _ => editor.goto_last_diagnostic(),
+            };
+            if moved {
                 // Show the diagnostic message in status
                 if let Some(diag) = editor.diagnostic_at_cursor() {
                     let prefix = match diag.severity {
@@ -19656,6 +19648,113 @@ mod tests {
         handle_key(&mut editor, key('p'));
         assert_eq!(editor.panes().len(), 1);
         assert_eq!(editor.active_pane_idx(), 0);
+    }
+
+    fn editor_with_three_diagnostics(name: &str) -> (Editor, std::path::PathBuf) {
+        let root = unique_temp_dir(name);
+        std::fs::create_dir_all(&root).expect("create temp dir");
+        let path = root.join("diagnostics.rs");
+        std::fs::write(&path, "one two\nthree four\nfive six\nseven\n").expect("write fixture");
+
+        let mut editor = Editor::default();
+        editor.set_size(120, 30);
+        editor.open_file(path.clone()).expect("open fixture");
+        // Out of position order on purpose: first and last go by position.
+        editor.set_diagnostics(
+            crate::lsp::path_to_uri(&path),
+            vec![
+                diagnostic(1, 6, 10, DiagnosticSeverity::Warning),
+                diagnostic(2, 5, 8, DiagnosticSeverity::Hint),
+                diagnostic(0, 4, 7, DiagnosticSeverity::Error),
+            ],
+        );
+        (editor, root)
+    }
+
+    #[test]
+    fn bracket_capital_d_jumps_to_first_and_last_diagnostic() {
+        let (mut editor, root) = editor_with_three_diagnostics("nevi_bracket_capital_d");
+        editor.cursor.line = 1;
+        editor.cursor.col = 2;
+
+        handle_key(&mut editor, key(']'));
+        handle_key(&mut editor, shift_key('D'));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 5), "]D");
+        assert_eq!(editor.status_message.as_deref(), Some("Hint: diagnostic"));
+
+        // Already on the last diagnostic: `]D` does not wrap.
+        handle_key(&mut editor, key(']'));
+        handle_key(&mut editor, shift_key('D'));
+        assert_eq!(
+            (editor.cursor.line, editor.cursor.col),
+            (2, 5),
+            "]D on last"
+        );
+
+        handle_key(&mut editor, key('['));
+        handle_key(&mut editor, shift_key('D'));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (0, 4), "[D");
+        assert_eq!(editor.status_message.as_deref(), Some("Error: diagnostic"));
+
+        handle_key(&mut editor, key('['));
+        handle_key(&mut editor, shift_key('D'));
+        assert_eq!(
+            (editor.cursor.line, editor.cursor.col),
+            (0, 4),
+            "[D on first"
+        );
+
+        // A count is ignored, as in Neovim.
+        handle_key(&mut editor, key('2'));
+        handle_key(&mut editor, key(']'));
+        handle_key(&mut editor, shift_key('D'));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 5), "2]D");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bracket_capital_d_without_diagnostics_reports_like_bracket_d() {
+        let mut editor = Editor::default();
+        editor.set_size(120, 30);
+        editor.replace_buffer_content("alpha\nbeta\n");
+        editor.cursor.line = 1;
+
+        for bracket in ['[', ']'] {
+            editor.clear_status();
+            handle_key(&mut editor, key(bracket));
+            handle_key(&mut editor, shift_key('D'));
+            assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
+            assert_eq!(editor.status_message.as_deref(), Some("No diagnostics"));
+        }
+    }
+
+    #[test]
+    fn normal_ctrl_w_d_opens_the_diagnostic_float() {
+        let (mut editor, root) = editor_with_three_diagnostics("nevi_ctrl_w_d");
+
+        handle_key(&mut editor, ctrl_key('w'));
+        handle_key(&mut editor, key('d'));
+        assert!(editor.show_diagnostic_float, "Ctrl+w d");
+        assert!(render_diagnostic_float_to_string(&editor).contains("diagnostic"));
+
+        editor.show_diagnostic_float = false;
+        handle_key(&mut editor, ctrl_key('w'));
+        handle_key(&mut editor, ctrl_key('d'));
+        assert!(editor.show_diagnostic_float, "Ctrl+w Ctrl+d");
+
+        // A line without diagnostics keeps the float closed, like `gl`.
+        editor.show_diagnostic_float = false;
+        editor.cursor.line = 3;
+        handle_key(&mut editor, ctrl_key('w'));
+        handle_key(&mut editor, key('d'));
+        assert!(!editor.show_diagnostic_float);
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("No diagnostics on this line")
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

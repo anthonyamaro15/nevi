@@ -335,6 +335,10 @@ pub enum KeyAction {
     NextDiagnostic,
     /// Go to previous diagnostic ([d)
     PrevDiagnostic,
+    /// Go to the first diagnostic in the buffer ([D)
+    FirstDiagnostic,
+    /// Go to the last diagnostic in the buffer (]D)
+    LastDiagnostic,
     /// Show diagnostic floating popup (<leader>d)
     ShowDiagnosticFloat,
     /// Find references (gr)
@@ -1759,6 +1763,15 @@ impl InputState {
                 self.reset();
                 KeyAction::PrevDiagnostic
             }
+            // Neovim defaults: [D / ]D go to the first / last diagnostic
+            ('[', KeyModifiers::SHIFT, KeyCode::Char('D')) => {
+                self.reset();
+                KeyAction::FirstDiagnostic
+            }
+            (']', KeyModifiers::SHIFT, KeyCode::Char('D')) => {
+                self.reset();
+                KeyAction::LastDiagnostic
+            }
             // ]] - go to next section start
             (']', KeyModifiers::NONE, KeyCode::Char(']')) => {
                 let action = self.motion_or_operator(Motion::SectionForward, count);
@@ -2071,6 +2084,11 @@ impl InputState {
             (KeyModifiers::NONE, KeyCode::Char('q')) => KeyAction::WindowClose,
             (KeyModifiers::NONE, KeyCode::Char('c')) => KeyAction::WindowCloseKeepLast,
             (KeyModifiers::NONE, KeyCode::Char('o')) => KeyAction::WindowCloseOthers,
+            // Neovim default: CTRL-W d and CTRL-W CTRL-D show the diagnostics
+            // under the cursor in a float, the same as `gl`
+            (KeyModifiers::NONE | KeyModifiers::CONTROL, KeyCode::Char('d')) => {
+                KeyAction::ShowDiagnosticFloat
+            }
             // Equalize
             (KeyModifiers::NONE, KeyCode::Char('=')) => KeyAction::WindowEqualize,
             // Resize/maximize
@@ -3105,6 +3123,14 @@ mod tests {
         match run(&[key('['), key('d')]) {
             KeyAction::PrevDiagnostic => {}
             other => panic!("expected PrevDiagnostic, got {:?}", other),
+        }
+        match run(&[key('['), shift('D')]) {
+            KeyAction::FirstDiagnostic => {}
+            other => panic!("expected FirstDiagnostic, got {:?}", other),
+        }
+        match run(&[key(']'), shift('D')]) {
+            KeyAction::LastDiagnostic => {}
+            other => panic!("expected LastDiagnostic, got {:?}", other),
         }
     }
 

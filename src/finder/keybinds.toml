@@ -1246,6 +1246,20 @@ desc = "Go to previous diagnostic"
 status = "implemented"
 vim_default = false
 
+[[normal.lsp]]
+key = "[D"
+action = "first_diagnostic"
+desc = "Go to the first diagnostic in the buffer"
+status = "implemented"
+vim_default = true
+
+[[normal.lsp]]
+key = "]D"
+action = "last_diagnostic"
+desc = "Go to the last diagnostic in the buffer"
+status = "implemented"
+vim_default = true
+
 # ----------------------------------------------------------------------------
 # Surround (vim-surround style) - ALL IMPLEMENTED
 # ----------------------------------------------------------------------------
@@ -1486,6 +1500,13 @@ vim_default = true
 key = "<C-w>w"
 action = "next_window"
 desc = "Move to next window"
+status = "implemented"
+vim_default = true
+
+[[normal.window]]
+key = "<C-w>d"
+action = "diagnostic_float"
+desc = "Show the diagnostics for the cursor line in a floating window"
 status = "implemented"
 vim_default = true
 

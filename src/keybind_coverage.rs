@@ -996,6 +996,23 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "Move to the bottom-right window",
         "normal_ctrl_w_t_and_b_go_to_the_first_and_last_window",
     ),
+    // The headless Neovim the oracle runs has no language server, so the
+    // diagnostic keys are pinned natively.
+    nevi_regression(
+        "<C-w>d",
+        "Show the diagnostics for the cursor line in a floating window",
+        "normal_ctrl_w_d_opens_the_diagnostic_float",
+    ),
+    nevi_regression(
+        "[D",
+        "Go to the first diagnostic in the buffer",
+        "bracket_capital_d_jumps_to_first_and_last_diagnostic",
+    ),
+    nevi_regression(
+        "]D",
+        "Go to the last diagnostic in the buffer",
+        "bracket_capital_d_jumps_to_first_and_last_diagnostic",
+    ),
     KeybindCoverage {
         mode: KeybindMode::Normal,
         key: "1-9 (start screen)",

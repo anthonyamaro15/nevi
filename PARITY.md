@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **405 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **122 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **259 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+- **408 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **119 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **262 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
   - 221 verified against real Neovim (v0.11.3) by the Vim oracle
-  - 37 protected by focused Nevi regression tests
+  - 40 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
 - **809 oracle cases**: motions (169), editing (264), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (62), text-objects (30), undo-redo (2), viewport (16), visual (78)
 - **0 tracked coverage gaps**
-- **281 of 503 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **283 of 505 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -299,6 +299,9 @@ Nevi-owned behavior with no Vim equivalent to compare against.
 | `<C-w>n` | Open a new window with an empty buffer | `normal_ctrl_w_n_opens_an_empty_buffer_in_a_new_window` |
 | `<C-w>t` | Move to the top-left window | `normal_ctrl_w_t_and_b_go_to_the_first_and_last_window` |
 | `<C-w>b` | Move to the bottom-right window | `normal_ctrl_w_t_and_b_go_to_the_first_and_last_window` |
+| `<C-w>d` | Show the diagnostics for the cursor line in a floating window | `normal_ctrl_w_d_opens_the_diagnostic_float` |
+| `[D` | Go to the first diagnostic in the buffer | `bracket_capital_d_jumps_to_first_and_last_diagnostic` |
+| `]D` | Go to the last diagnostic in the buffer | `bracket_capital_d_jumps_to_first_and_last_diagnostic` |
 | `1-9 (start screen)` | Open the numbered start screen entry | `dashboard_digit_opens_numbered_entry_via_key` |
 | `h1-h9 (start screen)` | Jump to the numbered harpoon slot from the start screen | `dashboard_h_digit_opens_harpoon_slot` |
 

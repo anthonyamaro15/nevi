@@ -3183,6 +3183,38 @@ impl Editor {
         }
     }
 
+    /// Go to the first diagnostic in the buffer
+    /// Returns false if the buffer has no diagnostics
+    pub fn goto_first_diagnostic(&mut self) -> bool {
+        let target = self
+            .current_diagnostics()
+            .iter()
+            .map(|d| (d.line, d.col_start))
+            .min();
+        self.goto_diagnostic_position(target)
+    }
+
+    /// Go to the last diagnostic in the buffer
+    /// Returns false if the buffer has no diagnostics
+    pub fn goto_last_diagnostic(&mut self) -> bool {
+        let target = self
+            .current_diagnostics()
+            .iter()
+            .map(|d| (d.line, d.col_start))
+            .max();
+        self.goto_diagnostic_position(target)
+    }
+
+    fn goto_diagnostic_position(&mut self, target: Option<(usize, usize)>) -> bool {
+        let Some((line, col)) = target else {
+            return false;
+        };
+        self.cursor.line = line;
+        self.cursor.col = col;
+        self.scroll_to_cursor();
+        true
+    }
+
     // ============================================
     // Git Integration
     // ============================================
