@@ -125,3 +125,91 @@ fn the_option_list_narrows_as_you_type_and_shows_new_values() {
     assert_eq!(editor.mode, Mode::Normal);
     assert!(!editor.settings.editor.relative_numbers);
 }
+
+/// Each pane's top row and height.
+fn pane_rows(editor: &Editor) -> Vec<(u16, u16)> {
+    editor
+        .panes()
+        .iter()
+        .map(|pane| (pane.rect.y, pane.rect.height))
+        .collect()
+}
+
+fn editor_with_file(name: &str) -> Editor {
+    let dir = std::env::temp_dir().join(format!("nevi_set_bufferline_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
+    std::fs::write(&path, "").unwrap();
+    let mut editor = Editor::default();
+    editor.set_size(80, 24);
+    editor.update_pane_rects();
+    editor.open_file(path).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    editor.replace_buffer_content("one\ntwo\n");
+    editor
+}
+
+#[test]
+fn set_bufferline_shows_and_hides_the_bar_with_one_pane() {
+    let mut editor = editor_with_file("single.txt");
+    assert_eq!(pane_rows(&editor), [(0, 22)]);
+    assert!(screen(&editor)[0].contains("one"));
+
+    feed(&mut editor, ":set bufferline<CR>");
+    assert!(editor.settings.editor.bufferline);
+    assert!(editor.render_damage.requires_full_render());
+    assert_eq!(editor.text_rows(), 21);
+    assert_eq!(pane_rows(&editor), [(1, 21)]);
+    let rows = screen(&editor);
+    assert!(rows[0].contains("single.txt"), "{rows:#?}");
+    assert!(rows[1].contains("one"), "{rows:#?}");
+
+    feed(&mut editor, ":set bufferline?<CR>");
+    assert_eq!(editor.status_message.as_deref(), Some("  bufferline"));
+
+    editor.render_damage.clear_after_full_render();
+    feed(&mut editor, ":set nobufferline<CR>");
+    assert!(!editor.settings.editor.bufferline);
+    assert!(editor.render_damage.requires_full_render());
+    assert_eq!(pane_rows(&editor), [(0, 22)]);
+    let rows = screen(&editor);
+    assert!(!rows[0].contains("single.txt"), "{rows:#?}");
+    assert!(rows[0].contains("one"), "{rows:#?}");
+
+    feed(&mut editor, ":set bufferline!<CR>");
+    assert_eq!(pane_rows(&editor), [(1, 21)]);
+    feed(&mut editor, ":set invbufferline<CR>");
+    assert_eq!(pane_rows(&editor), [(0, 22)]);
+}
+
+#[test]
+fn set_bufferline_moves_every_pane_of_a_split() {
+    let mut side_by_side = editor_with_file("split.txt");
+    side_by_side.vsplit(None).unwrap();
+    assert_eq!(pane_rows(&side_by_side), [(0, 22), (0, 22)]);
+
+    feed(&mut side_by_side, ":set bufferline<CR>");
+    assert_eq!(pane_rows(&side_by_side), [(1, 21), (1, 21)]);
+    let rows = screen(&side_by_side);
+    assert!(rows[0].contains("split.txt"), "{rows:#?}");
+    assert_eq!(rows[1].matches("one").count(), 2, "{rows:#?}");
+
+    feed(&mut side_by_side, ":set nobufferline<CR>");
+    assert_eq!(pane_rows(&side_by_side), [(0, 22), (0, 22)]);
+    let rows = screen(&side_by_side);
+    assert_eq!(rows[0].matches("one").count(), 2, "{rows:#?}");
+
+    let mut stacked = editor_with_file("split.txt");
+    stacked.hsplit(None).unwrap();
+    assert_eq!(pane_rows(&stacked), [(0, 11), (11, 11)]);
+
+    feed(&mut stacked, ":set bufferline<CR>");
+    assert_eq!(pane_rows(&stacked), [(1, 10), (11, 11)]);
+    let rows = screen(&stacked);
+    assert!(rows[0].contains("split.txt"), "{rows:#?}");
+    assert!(rows[1].contains("one"), "{rows:#?}");
+
+    feed(&mut stacked, ":set nobufferline<CR>");
+    assert_eq!(pane_rows(&stacked), [(0, 11), (11, 11)]);
+    assert!(screen(&stacked)[0].contains("one"));
+}
