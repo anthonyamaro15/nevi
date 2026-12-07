@@ -85,10 +85,10 @@ keys, add leader shortcuts, or remap explorer and command-line keys, see
 
 | Key | Action |
 |-----|--------|
-| `0` | Move to start of line (column 0) |
+| `0` / `Home` | Move to start of line (column 0) |
 | `^` | Move to first non-blank character |
 | `_` | Move to first non-blank, [count] - 1 lines down. Acts on whole lines with operators |
-| `$` | Move to end of line |
+| `$` / `End` | Move to end of line |
 | `g_` | Move to last non-blank character (count moves lines down) |
 | `\|` | Move to column [count] |
 | `gM` | Move to middle of the line's text (count is a percentage) |
@@ -160,8 +160,8 @@ nothing.
 
 | Key | Action |
 |-----|--------|
-| `Ctrl+f` | Scroll page down |
-| `Ctrl+b` | Scroll page up |
+| `Ctrl+f` / `PageDown` | Scroll page down |
+| `Ctrl+b` / `PageUp` | Scroll page up |
 | `Ctrl+d` | Scroll half page down |
 | `Ctrl+u` | Scroll half page up |
 | `Ctrl+e` | Scroll view down one line (cursor stays put) |
@@ -253,7 +253,7 @@ Operators are commands that wait for a motion. For example, `d` (delete) + `w` (
 | `C` | Change from cursor to end of line |
 | `yy` | Yank entire line |
 | `Y` | Yank from cursor to end of line |
-| `x` / `{n}x` | Delete character(s) under cursor |
+| `x` / `{n}x` / `Del` | Delete character(s) under cursor. `Del` takes no count: typed after a count, it removes the count's last digit |
 | `X` / `{n}X` | Delete character(s) before cursor |
 | `s` / `{n}s` | Substitute character(s) under cursor |
 | `S` / `{n}S` | Substitute entire line(s) |

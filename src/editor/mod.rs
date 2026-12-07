@@ -13208,6 +13208,7 @@ mod tests {
     mod linewise_operators;
     mod lsp_rename;
     mod macro_lens;
+    mod named_keys;
     mod open_line;
     mod parse_time_limit;
     mod paste_text;
