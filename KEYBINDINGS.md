@@ -352,6 +352,8 @@ While typing a `/` or `?` search prompt.
 | `Ctrl+w` | Delete word before cursor |
 | `Ctrl+u` | Delete from cursor to beginning of search input |
 | `Ctrl+r {reg}` | Insert register contents |
+| `Ctrl+g` | Step to the next match, without leaving the prompt |
+| `Ctrl+t` | Step to the previous match, without leaving the prompt |
 | `Up` | Navigate to previous search history entry |
 | `Down` | Navigate to next search history entry |
 
