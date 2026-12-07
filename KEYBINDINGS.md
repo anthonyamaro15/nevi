@@ -353,7 +353,7 @@ While typing a `/` or `?` search prompt.
 | `End` | Move to end of search input |
 | `Ctrl+w` | Delete word before cursor |
 | `Ctrl+u` | Delete from cursor to beginning of search input |
-| `Del` | Delete the character under the cursor |
+| `Del` | Delete the character under the cursor, or the one before it at the end of the pattern, where it acts like `Backspace` |
 | `Ctrl+r {reg}` | Insert register contents |
 | `Ctrl+g` | Step to the next match, without leaving the prompt |
 | `Ctrl+t` | Step to the previous match, without leaving the prompt |

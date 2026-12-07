@@ -8774,8 +8774,13 @@ fn handle_search_mode(editor: &mut Editor, key: KeyEvent) {
         (KeyModifiers::NONE, KeyCode::End) => {
             editor.search.move_to_end();
         }
+        // `:h c_<Del>`: the key deletes the character under the prompt cursor,
+        // or the one before it at the end of the pattern, where it is the same
+        // edit <BS> makes. On an empty prompt it closes the search like <BS>.
         (KeyModifiers::NONE, KeyCode::Delete) => {
-            if editor.search.delete_char_at() {
+            if editor.search.input.is_empty() {
+                editor.exit_search_mode();
+            } else if editor.search.delete_char_at() {
                 editor.update_incremental_search();
             }
         }

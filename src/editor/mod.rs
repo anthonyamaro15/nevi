@@ -565,12 +565,18 @@ impl SearchState {
         }
     }
 
-    /// Delete the character under the prompt cursor, Vim's `<Del>` in a `/`
-    /// prompt (`:h c_<Del>`). Returns whether anything was removed, so the
+    /// Delete the character at the prompt cursor, Vim's `<Del>` in a `/`
+    /// prompt (`:h c_<Del>`). With the cursor at the end of the pattern there
+    /// is no character under it, and Vim deletes the one before it — the same
+    /// edit <BS> makes there. Returns whether anything was removed, so the
     /// caller only re-runs the incremental search when the pattern changed.
     pub fn delete_char_at(&mut self) -> bool {
         if self.cursor >= self.input.chars().count() {
-            return false;
+            if self.cursor == 0 {
+                return false;
+            }
+            self.delete_char_before();
+            return true;
         }
         let byte_idx = self.char_to_byte_index(self.cursor);
         self.input.remove(byte_idx);

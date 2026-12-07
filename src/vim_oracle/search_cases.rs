@@ -210,6 +210,24 @@ pub(super) const SEARCH_CASES: &[OracleCase] = &[
         initial_text: "abc\nxabc\nabcx\n",
         keys: "G?abc<Home>x<CR>",
     },
+    // Past the end of the pattern <Del> has nothing under the cursor, so Vim
+    // deletes the character before it exactly as <BS> does. Two of them turn
+    // `abcx` into `ab`; a forward delete that stalls at the end would leave
+    // the pattern `abcx` and land on the third line.
+    OracleCase {
+        name: "prompt del at the end of the pattern deletes backwards",
+        initial_text: "abc\nxabc\nabcx\n",
+        keys: "/abcx<Del><Del><CR>",
+    },
+    // On an empty prompt <Del> closes the search, so the `x` runs in normal
+    // mode and takes the first character of the buffer. If the prompt stayed
+    // open the `x` would only be typed into the pattern and <Esc> would leave
+    // the buffer untouched.
+    OracleCase {
+        name: "prompt del on an empty prompt closes the search",
+        initial_text: "abc\n",
+        keys: "/<Del>x<Esc>",
+    },
     // Cancelling restores the position the search started from.
     OracleCase {
         name: "escape cancels and restores cursor",
