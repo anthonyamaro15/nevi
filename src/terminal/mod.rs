@@ -7393,6 +7393,19 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
             }
         }
 
+        KeyAction::BufferFirst(Some(count)) | KeyAction::BufferLast(Some(count)) => {
+            if !count
+                .checked_sub(1)
+                .is_some_and(|idx| editor.switch_to_buffer(idx))
+            {
+                editor.set_error(format!("E86: Buffer {count} does not exist"));
+            }
+        }
+
+        KeyAction::BufferFirst(None) => editor.first_buffer(),
+
+        KeyAction::BufferLast(None) => editor.last_buffer(),
+
         KeyAction::SearchSelectNext(count) => {
             editor.search_select_next(count);
         }
@@ -10365,6 +10378,23 @@ fn execute_command(editor: &mut Editor, cmd: Command) {
         Command::Prev => {
             if editor.buffer_count() > 1 {
                 editor.prev_buffer();
+                CommandResult::Message(format!(
+                    "Buffer {}/{}",
+                    editor.current_buffer_index() + 1,
+                    editor.buffer_count()
+                ))
+            } else {
+                CommandResult::Message("Only one buffer".to_string())
+            }
+        }
+
+        Command::BufferFirst | Command::BufferLast => {
+            if editor.buffer_count() > 1 {
+                if matches!(cmd, Command::BufferFirst) {
+                    editor.first_buffer();
+                } else {
+                    editor.last_buffer();
+                }
                 CommandResult::Message(format!(
                     "Buffer {}/{}",
                     editor.current_buffer_index() + 1,
@@ -18623,6 +18653,132 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn bracket_capital_b_and_ex_commands_jump_to_first_and_last_buffer() {
+        use crate::commands::parse_command;
+
+        let tmp = unique_temp_dir("nevi_bracket_capital_b");
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        let files: Vec<_> = ["a.txt", "b.txt", "c.txt"]
+            .iter()
+            .map(|name| {
+                let path = tmp.join(name);
+                std::fs::write(&path, format!("{name}\n")).expect("write");
+                path
+            })
+            .collect();
+
+        let mut editor = Editor::default();
+        for path in &files {
+            editor.open_file(path.clone()).expect("open");
+        }
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[2]));
+
+        // `]B` on the last buffer stays put; `[B` goes to the first.
+        handle_key(&mut editor, key(']'));
+        handle_key(&mut editor, shift_key('B'));
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[2]), "]B on last");
+        handle_key(&mut editor, key('['));
+        handle_key(&mut editor, shift_key('B'));
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[0]), "[B");
+        handle_key(&mut editor, key('['));
+        handle_key(&mut editor, shift_key('B'));
+        assert_eq!(
+            editor.buffer().path.as_ref(),
+            Some(&files[0]),
+            "[B on first"
+        );
+        handle_key(&mut editor, key(']'));
+        handle_key(&mut editor, shift_key('B'));
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[2]), "]B");
+
+        handle_key(&mut editor, key('2'));
+        handle_key(&mut editor, key(']'));
+        handle_key(&mut editor, shift_key('B'));
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[1]), "2]B");
+        handle_key(&mut editor, ctrl_key('^'));
+        assert_eq!(
+            editor.buffer().path.as_ref(),
+            Some(&files[2]),
+            "alternate after 2]B"
+        );
+
+        handle_key(&mut editor, key('2'));
+        handle_key(&mut editor, key('['));
+        handle_key(&mut editor, shift_key('B'));
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[1]), "2[B");
+
+        handle_key(&mut editor, key('5'));
+        handle_key(&mut editor, key(']'));
+        handle_key(&mut editor, shift_key('B'));
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("E86: Buffer 5 does not exist")
+        );
+        assert_eq!(
+            editor.buffer().path.as_ref(),
+            Some(&files[1]),
+            "5]B stays put"
+        );
+        handle_key(&mut editor, ctrl_key('^'));
+        assert_eq!(
+            editor.buffer().path.as_ref(),
+            Some(&files[2]),
+            "alternate after 5]B"
+        );
+
+        editor.switch_to_buffer(1);
+        handle_key(&mut editor, key('3'));
+        handle_key(&mut editor, key('['));
+        handle_key(&mut editor, shift_key('B'));
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[2]), "3[B");
+
+        // The Ex forms, from the middle buffer with unsaved changes in it.
+        editor.switch_to_buffer(1);
+        editor.buffer_mut().dirty = true;
+        execute_command(&mut editor, parse_command("blast"));
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[2]), ":blast");
+        execute_command(&mut editor, parse_command("blast"));
+        assert_eq!(
+            editor.buffer().path.as_ref(),
+            Some(&files[2]),
+            ":blast on last"
+        );
+        execute_command(&mut editor, parse_command("bfirst"));
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[0]), ":bfirst");
+        execute_command(&mut editor, parse_command("brewind"));
+        assert_eq!(
+            editor.buffer().path.as_ref(),
+            Some(&files[0]),
+            ":brewind on first"
+        );
+        editor.switch_to_buffer(2);
+        execute_command(&mut editor, parse_command("br"));
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[0]), ":br");
+        editor.switch_to_buffer(2);
+        execute_command(&mut editor, parse_command("bf"));
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[0]), ":bf");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn first_and_last_buffer_with_a_single_buffer_do_nothing() {
+        use crate::commands::parse_command;
+
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("only\n");
+        for name in ["bfirst", "blast", "brewind"] {
+            execute_command(&mut editor, parse_command(name));
+        }
+        for bracket in ['[', ']'] {
+            handle_key(&mut editor, key(bracket));
+            handle_key(&mut editor, shift_key('B'));
+        }
+        assert_eq!(editor.buffer().content(), "only\n");
+        assert_eq!(editor.buffer_count(), 1);
     }
 
     #[test]

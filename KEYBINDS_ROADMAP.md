@@ -4,7 +4,7 @@ Nevi aims for full vim/neovim keybind compatibility. Defaults follow Neovim, and
 keybinds are configurable — sensible defaults out of the box, overridable to your
 own taste.
 
-**Status: 401 keybinds implemented, 126 planned Vim/Neovim parity defaults.**
+**Status: 405 keybinds implemented, 122 planned Vim/Neovim parity defaults.**
 
 The Status line above is the hand-maintained source that the parity report
 reads to build [PARITY.md](PARITY.md). When a planned keybind lands, remove it
@@ -112,8 +112,6 @@ These apply while typing a pattern after `/` or `?`.
 
 | Keybind | Planned behavior |
 |---------|------------------|
-| `[B` / `]B` | Go to the first / last buffer (Neovim default) |
-| `:bfirst` / `:blast` | Go to the first / last buffer |
 | `:ls` | List the open buffers with their numbers |
 | `:b {n}` | Go to buffer `n`, or to the buffer whose name matches |
 
