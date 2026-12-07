@@ -404,12 +404,20 @@ pub struct SearchState {
     /// wherever the previous keystroke moved the cursor), and cancelling or
     /// failing the search restores this position.
     pub origin: Option<SearchOrigin>,
-    /// A `Ctrl+g` / `Ctrl+t` step moved the cursor deliberately away from
-    /// `origin`. While this is set, accepting the prompt keeps the stepped
-    /// match instead of re-running the pattern from the origin, and further
-    /// typing evaluates the new pattern from where the step landed. Cancelling
-    /// still restores the origin.
-    pub stepped: bool,
+    /// Where a `Ctrl+g` / `Ctrl+t` step moved Vim's search start. While this
+    /// is set, every keystroke and Enter evaluate the pattern from here
+    /// instead of from `origin`, and a pattern that fails leaves the cursor
+    /// here. Cancelling still restores the origin.
+    pub step_start: Option<SearchStepStart>,
+}
+
+/// The search start a prompt step sets. `inclusive` lets a match starting
+/// exactly at this position count.
+#[derive(Debug, Clone, Copy)]
+pub struct SearchStepStart {
+    pub line: usize,
+    pub col: usize,
+    pub inclusive: bool,
 }
 
 /// Position saved when a `/` or `?` prompt opens, restored on cancel/failure.
@@ -441,7 +449,7 @@ impl SearchState {
         self.pending_register = false;
         self.match_stats = None;
         self.origin = None;
-        self.stepped = false;
+        self.step_start = None;
     }
 
     /// Start a new search
@@ -454,7 +462,7 @@ impl SearchState {
         self.pending_register = false;
         self.match_stats = None;
         self.origin = None;
-        self.stepped = false;
+        self.step_start = None;
     }
 
     /// Insert a character at cursor (cursor is character index, not byte index)
@@ -7443,29 +7451,25 @@ impl Editor {
         // from. Emptying the pattern drops a step, so the next search starts
         // from the origin again.
         if pattern.is_empty() {
-            self.search.stepped = false;
+            self.search.step_start = None;
             self.restore_search_origin();
             self.search_matches.clear();
             self.render_damage.mark_full();
             return;
         }
-        // Evaluate the whole pattern from the origin every keystroke; when
-        // it stops matching, the view snaps back there.
-        // After a `Ctrl+g` / `Ctrl+t` step the cursor sits on the match the
-        // user chose, so the new pattern is evaluated from there instead and
-        // the step survives the keystroke. That evaluation includes the match
-        // under the cursor, so a letter that still matches keeps the cursor
-        // on it rather than walking to the next match. The origin is left
-        // intact, so Esc still returns to where the prompt opened.
-        if !self.search.stepped {
-            self.restore_search_origin();
-        }
+        // Evaluate the whole pattern from the search start every keystroke:
+        // the origin, or the start a `Ctrl+g` / `Ctrl+t` step set. When the
+        // pattern stops matching, the cursor goes back to that start. The
+        // origin is left intact, so Esc still returns to where the prompt
+        // opened.
+        let inclusive = self.move_to_search_start();
 
-        if let Some((line, col, _)) =
-            self.find_search_target(&pattern, self.search.direction, true, self.search.stepped)
-        {
+        let found = self.find_search_target(&pattern, self.search.direction, true, inclusive);
+        if let Some((line, col, _)) = found {
             self.cursor.line = line;
             self.cursor.col = col;
+        }
+        if found.is_some() || self.search.step_start.is_some() {
             self.scroll_to_cursor();
         }
 
@@ -7473,21 +7477,61 @@ impl Editor {
         self.render_damage.mark_full();
     }
 
+    /// Put the cursor on the prompt's search start: the step start when a
+    /// step set one, otherwise the origin. Returns whether a match starting
+    /// exactly there counts.
+    fn move_to_search_start(&mut self) -> bool {
+        match self.search.step_start {
+            Some(start) => {
+                self.cursor.line = start.line;
+                self.cursor.col = start.col;
+                start.inclusive
+            }
+            None => {
+                self.restore_search_origin();
+                false
+            }
+        }
+    }
+
     /// Step to the next or previous match of the prompt's pattern without
     /// closing the prompt (`Ctrl+g` / `Ctrl+t` there, as in Vim). The step is
-    /// taken from the cursor, so repeated presses walk the matches; the
-    /// prompt's origin stays put, so editing the pattern previews from there
-    /// again.
+    /// taken from the cursor, so repeated presses walk the matches, and it
+    /// moves the search start that typing and Enter evaluate from. The
+    /// origin stays put, so Esc still returns to where the prompt opened.
     pub fn search_prompt_step(&mut self, direction: SearchDirection) {
         let pattern = self.search.input.clone();
         if pattern.is_empty() {
             return;
         }
-        if self.do_search(&pattern, direction, true) {
-            // The step is now the match the user is looking at, so accepting
-            // the prompt keeps it and further typing continues from here. The
-            // origin is untouched, so Esc still returns to where `/` opened.
-            self.search.stepped = true;
+        let left = (self.cursor.line, self.cursor.col);
+        if self.do_search(&pattern, direction, true, false) {
+            let landed = (self.cursor.line, self.cursor.col);
+            let wrapped = direction == SearchDirection::Forward && landed < left;
+            // Vim's rule (`may_do_command_line_next_incsearch`): a step the
+            // same way as the prompt that did not wrap starts the search from
+            // the match it left, so an exclusive search finds the stepped
+            // match again. Any other step starts from the new match itself.
+            // Vim writes that second case as one position before (`/`) or
+            // after (`?`) the match with an exclusive search. The inclusive
+            // form is used instead because a backward search here only
+            // accepts a match that ends at or before the cursor, and because
+            // Vim's "one before" cannot go before the first character of the
+            // buffer, which makes `/foo`, Ctrl+t, Enter skip a match at the
+            // very start of the file.
+            self.search.step_start = Some(if direction == self.search.direction && !wrapped {
+                SearchStepStart {
+                    line: left.0,
+                    col: left.1,
+                    inclusive: false,
+                }
+            } else {
+                SearchStepStart {
+                    line: landed.0,
+                    col: landed.1,
+                    inclusive: true,
+                }
+            });
         }
         self.refresh_visible_search_matches(&pattern);
     }
@@ -7498,42 +7542,39 @@ impl Editor {
         let direction = self.search.direction;
         if let Some(pattern) = self.search.execute() {
             self.mode = Mode::Normal;
-            if self.search.stepped {
-                // `Ctrl+g` / `Ctrl+t` already put the cursor on the match the
-                // user chose. Re-running the pattern from the origin would
-                // jump back to the first match and throw the step away, so the
-                // stepped match is the one accepted. The prompt's origin is
-                // still a jump position, so Ctrl+o returns to where `/` opened.
-                if let Some(origin) = self.search.origin {
-                    self.record_jump_at(origin.line, origin.col);
-                }
+            // The final search runs from the same search start as the
+            // incremental preview (the origin, or where a `Ctrl+g` / `Ctrl+t`
+            // step set it): the match the user saw is the match they get, and
+            // a failed pattern leaves the cursor on that start.
+            self.restore_search_origin();
+            let (origin_line, origin_col) = (self.cursor.line, self.cursor.col);
+            let stepped = self.search.step_start.is_some();
+            let inclusive = self.move_to_search_start();
+            let found = self.do_search(&pattern, direction, true, inclusive);
+            // Search is a jump motion (:h jump-motions): record the origin so
+            // Ctrl+o returns to where the search started. A plain search that
+            // finds nothing does not move, so it records no jump, but a step
+            // already moved away from the origin, so Vim records it anyway.
+            if found || stepped {
+                self.record_jump_at(origin_line, origin_col);
+            }
+            if found {
                 self.refresh_visible_search_matches(&pattern);
                 self.update_search_match_stats(&pattern);
             } else {
-                // The final search runs from the origin, like the incremental
-                // preview: the match the user saw is the match they get, and a
-                // failed pattern leaves the cursor where the prompt opened.
-                self.restore_search_origin();
-                let (origin_line, origin_col) = (self.cursor.line, self.cursor.col);
-                if self.do_search(&pattern, direction, true) {
-                    // Search is a jump motion (:h jump-motions): record the origin
-                    // so Ctrl+o returns to where the search started. A search
-                    // that finds nothing does not move, so it records no jump.
-                    self.record_jump_at(origin_line, origin_col);
-                    self.refresh_visible_search_matches(&pattern);
-                    self.update_search_match_stats(&pattern);
-                } else {
-                    self.search_matches.clear();
-                    self.search.match_stats = None;
-                    self.set_status(format!("Pattern not found: {}", pattern));
+                if stepped {
+                    self.scroll_to_cursor();
                 }
+                self.search_matches.clear();
+                self.search.match_stats = None;
+                self.set_status(format!("Pattern not found: {}", pattern));
             }
         } else {
             self.mode = Mode::Normal;
             self.set_status("No previous search pattern");
         }
         self.search.origin = None;
-        self.search.stepped = false;
+        self.search.step_start = None;
     }
 
     /// Search for next occurrence (n)
@@ -7558,7 +7599,7 @@ impl Editor {
             let origin = (self.cursor.line, self.cursor.col);
             let mut found = true;
             for _ in 0..count.max(1) {
-                if !self.do_search(&pattern, direction, true) {
+                if !self.do_search(&pattern, direction, true, false) {
                     found = false;
                     break;
                 }
@@ -7757,7 +7798,7 @@ impl Editor {
         self.search.last_pattern = Some(pattern.clone());
         self.search.last_direction = direction;
         let (origin_line, origin_col) = (self.cursor.line, self.cursor.col);
-        if self.do_search(&pattern, direction, true) {
+        if self.do_search(&pattern, direction, true, false) {
             // `*` and `#` are jump motions too, like `n` and `/`.
             self.record_jump_at(origin_line, origin_col);
             self.refresh_visible_search_matches(&pattern);
@@ -8276,8 +8317,15 @@ impl Editor {
 
     /// Perform the actual search
     /// Returns true if found, false otherwise
-    fn do_search(&mut self, pattern: &str, direction: SearchDirection, wrap: bool) -> bool {
-        let Some((line, col, wrapped)) = self.find_search_target(pattern, direction, wrap, false)
+    fn do_search(
+        &mut self,
+        pattern: &str,
+        direction: SearchDirection,
+        wrap: bool,
+        inclusive: bool,
+    ) -> bool {
+        let Some((line, col, wrapped)) =
+            self.find_search_target(pattern, direction, wrap, inclusive)
         else {
             return false;
         };
@@ -8320,10 +8368,9 @@ impl Editor {
                 // First check rest of current line after cursor
                 if let Some(line) = self.buffers[self.current_buffer_idx].line(self.cursor.line) {
                     let line_str: String = line.chars().collect();
-                    // `inclusive` (set only when a `Ctrl+g` / `Ctrl+t` step
-                    // put the cursor on a match) lets the pattern match
-                    // starting at the cursor instead of only after it, so the
-                    // stepped match can be found again.
+                    // `inclusive` (set only by a search prompt step start)
+                    // lets the pattern match starting at the cursor instead
+                    // of only after it.
                     let search_start = if inclusive {
                         self.cursor.col
                     } else {
@@ -8386,8 +8433,7 @@ impl Editor {
                     let line_str: String = line.chars().collect();
                     if self.cursor.col > 0 || inclusive {
                         // `inclusive` also accepts a match that starts at the
-                        // cursor and runs past it, which is where a `Ctrl+t`
-                        // step left it.
+                        // cursor and runs past it.
                         let end_col = if inclusive {
                             self.cursor.col + pattern_len
                         } else {

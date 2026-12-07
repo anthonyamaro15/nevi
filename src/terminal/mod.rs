@@ -14067,13 +14067,13 @@ mod tests {
         handle_key(&mut editor, ctrl_key('g'));
         assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
 
-        // "foob" matches nothing, so an origin restore would snap the cursor
-        // back to (0, 0). Keeping the step leaves it where Ctrl+g landed.
+        // "foob" matches nothing. Neovim leaves the cursor on the step's
+        // search start, the match Ctrl+g left, not on the origin (0, 0).
         handle_key(&mut editor, key('b'));
 
         assert_eq!(editor.mode, Mode::Search);
         assert_eq!(editor.search.input, "foob");
-        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 4));
     }
 
     #[test]
@@ -14104,9 +14104,10 @@ mod tests {
     }
 
     #[test]
-    fn search_prompt_enter_after_a_non_matching_keystroke_reports_no_error() {
-        // `/foo`, Ctrl+g, x, Enter: the pattern no longer matches, and Vim
-        // keeps the stepped match without a "Pattern not found" message.
+    fn search_prompt_enter_after_a_non_matching_keystroke_reports_not_found() {
+        // `/foo`, Ctrl+g, x, Enter: Neovim runs "foox" from the step's search
+        // start, finds nothing, reports E486 and leaves the cursor on that
+        // start, the match the step left.
         let mut editor = Editor::default();
         editor.set_size(80, 12);
         editor.replace_buffer_content("foo\nbar foo\nfoo baz\n");
@@ -14117,16 +14118,168 @@ mod tests {
         }
         handle_key(&mut editor, ctrl_key('g'));
         handle_key(&mut editor, key('x'));
-        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 4));
 
         handle_key(&mut editor, enter_key());
 
         assert_eq!(editor.mode, Mode::Normal);
-        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 4));
         let status = editor.status_message.clone().unwrap_or_default();
         assert!(
-            !status.contains("Pattern not found"),
+            status.contains("Pattern not found: foox"),
             "unexpected status message: {status}"
+        );
+    }
+
+    fn search_prompt_lines(editor: &mut Editor, keys: &[KeyEvent]) -> Vec<usize> {
+        keys.iter()
+            .map(|k| {
+                handle_key(editor, *k);
+                editor.cursor.line
+            })
+            .collect()
+    }
+
+    fn search_prompt_step_editor() -> Editor {
+        let mut editor = Editor::default();
+        editor.set_size(80, 12);
+        editor.replace_buffer_content("foo1\nfoo2\nfoo3\nfoo4\nbar\nfoo5\n");
+        editor
+    }
+
+    #[test]
+    fn search_prompt_widening_after_a_step_searches_from_the_step_start() {
+        // Neovim: `/fo`, Ctrl+g, `o4`, Backspace evaluates every pattern from
+        // the match the step left, so "foo" goes back to the stepped foo3.
+        let mut editor = search_prompt_step_editor();
+        let keys = [
+            key('/'),
+            key('f'),
+            key('o'),
+            ctrl_key('g'),
+            key('o'),
+            key('4'),
+            backspace_key(),
+        ];
+        assert_eq!(
+            search_prompt_lines(&mut editor, &keys),
+            vec![0, 1, 1, 2, 2, 3, 2]
+        );
+    }
+
+    #[test]
+    fn search_prompt_failed_enter_after_a_step_records_the_origin_jump() {
+        // Neovim: `/foo`, Ctrl+g, x, Enter fails on the step start, and
+        // Ctrl+o still returns to where the prompt opened.
+        let mut editor = search_prompt_step_editor();
+        let keys = [
+            key('/'),
+            key('f'),
+            key('o'),
+            key('o'),
+            ctrl_key('g'),
+            key('x'),
+            enter_key(),
+            ctrl_key('o'),
+        ];
+        assert_eq!(
+            search_prompt_lines(&mut editor, &keys),
+            vec![0, 1, 1, 1, 2, 1, 1, 0]
+        );
+    }
+
+    #[test]
+    fn search_prompt_enter_after_a_step_records_the_origin_jump() {
+        // Neovim: `/foo`, Ctrl+g, Enter, then Ctrl+o returns to the origin.
+        let mut editor = search_prompt_step_editor();
+        let keys = [
+            key('/'),
+            key('f'),
+            key('o'),
+            key('o'),
+            ctrl_key('g'),
+            enter_key(),
+            ctrl_key('o'),
+        ];
+        assert_eq!(
+            search_prompt_lines(&mut editor, &keys),
+            vec![0, 1, 1, 1, 2, 2, 0]
+        );
+    }
+
+    #[test]
+    fn search_prompt_backward_ctrl_g_then_a_letter_keeps_the_wrapped_match() {
+        // Neovim: `?fo`, Ctrl+g wraps to foo1, and "foo" still matches there.
+        let mut editor = search_prompt_step_editor();
+        let keys = [key('?'), key('f'), key('o'), ctrl_key('g'), key('o')];
+        assert_eq!(search_prompt_lines(&mut editor, &keys), vec![0, 5, 5, 0, 0]);
+    }
+
+    #[test]
+    fn search_prompt_backward_ctrl_t_then_a_letter_keeps_the_step() {
+        // Neovim: `?fo`, Ctrl+t steps back to foo4, and "foo" stays on it.
+        let mut editor = search_prompt_step_editor();
+        let keys = [key('?'), key('f'), key('o'), ctrl_key('t'), key('o')];
+        assert_eq!(search_prompt_lines(&mut editor, &keys), vec![0, 5, 5, 3, 3]);
+    }
+
+    #[test]
+    fn search_prompt_enter_after_a_step_against_the_prompt_keeps_the_new_match() {
+        // Neovim: `?foo`, Ctrl+g wraps to foo1, and Enter accepts foo1.
+        let mut editor = search_prompt_step_editor();
+        let keys = [
+            key('?'),
+            key('f'),
+            key('o'),
+            key('o'),
+            ctrl_key('g'),
+            enter_key(),
+        ];
+        assert_eq!(
+            search_prompt_lines(&mut editor, &keys),
+            vec![0, 5, 5, 5, 0, 0]
+        );
+    }
+
+    #[test]
+    fn search_prompt_wrapped_forward_step_searches_from_the_new_match() {
+        // Neovim: a Ctrl+g that wraps back to foo1 starts the search there,
+        // so narrowing to "fo" stays on foo1 instead of the `fo` line.
+        let mut editor = Editor::default();
+        editor.set_size(80, 12);
+        editor.replace_buffer_content("fo\nfoo1\nfoo2\n");
+        let keys = [
+            key('/'),
+            key('f'),
+            key('o'),
+            key('o'),
+            ctrl_key('g'),
+            ctrl_key('g'),
+            backspace_key(),
+        ];
+        assert_eq!(
+            search_prompt_lines(&mut editor, &keys),
+            vec![0, 1, 1, 1, 2, 1, 1]
+        );
+    }
+
+    #[test]
+    fn search_prompt_backspace_after_a_failed_letter_returns_to_the_step() {
+        // Neovim: `/foo`, Ctrl+g, x falls back to the step start, and
+        // Backspace finds the stepped match again from there.
+        let mut editor = search_prompt_step_editor();
+        let keys = [
+            key('/'),
+            key('f'),
+            key('o'),
+            key('o'),
+            ctrl_key('g'),
+            key('x'),
+            backspace_key(),
+        ];
+        assert_eq!(
+            search_prompt_lines(&mut editor, &keys),
+            vec![0, 1, 1, 1, 2, 1, 2]
         );
     }
 
