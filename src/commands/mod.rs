@@ -44,6 +44,10 @@ pub enum Command {
     Next,
     /// :N or :prev - Go to previous buffer
     Prev,
+    /// :bfirst or :brewind - Go to the first buffer
+    BufferFirst,
+    /// :blast - Go to the last buffer
+    BufferLast,
     /// :bd or :bdelete - Close the current buffer
     BufferDelete(bool),
     /// :set with its arguments (`nu`, `nonu`, `ts=4 so=3`, `wrap?`)
@@ -341,6 +345,18 @@ const COMMAND_SPECS: &[CommandSpec] = &[
         command: "n",
         aliases: &["next", "bn", "bnext"],
         description: "Go to next buffer",
+        takes_args: false,
+    },
+    CommandSpec {
+        command: "bfirst",
+        aliases: &["bf", "brewind", "br"],
+        description: "Go to first buffer",
+        takes_args: false,
+    },
+    CommandSpec {
+        command: "blast",
+        aliases: &[],
+        description: "Go to last buffer",
         takes_args: false,
     },
     CommandSpec {
@@ -1171,6 +1187,9 @@ pub fn parse_command(input: &str) -> Command {
         // Buffer navigation
         "n" | "next" | "bn" | "bnext" => Command::Next,
         "N" | "prev" | "previous" | "bp" | "bprev" | "bprevious" => Command::Prev,
+        // `:bl` stays :BufferSearch, so only the long form is the last-buffer command.
+        "bf" | "bfirst" | "br" | "brewind" => Command::BufferFirst,
+        "blast" => Command::BufferLast,
         "bd" | "bdelete" => Command::BufferDelete(false),
         "bd!" | "bdelete!" => Command::BufferDelete(true),
 
@@ -2517,6 +2536,19 @@ mod tests {
         let changed = line.accept_completion_selection();
         assert!(changed);
         assert_eq!(line.input, "mkdir src/components");
+    }
+
+    #[test]
+    fn buffer_first_and_last_commands_parse() {
+        for name in ["bf", "bfirst", "br", "brewind"] {
+            assert!(
+                matches!(parse_command(name), Command::BufferFirst),
+                ":{name} goes to the first buffer"
+            );
+        }
+        assert!(matches!(parse_command("blast"), Command::BufferLast));
+        // `:bl` stays :BufferSearch.
+        assert!(matches!(parse_command("bl"), Command::BufferSearch));
     }
 
     #[test]

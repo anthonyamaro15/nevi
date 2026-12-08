@@ -85,10 +85,10 @@ keys, add leader shortcuts, or remap explorer and command-line keys, see
 
 | Key | Action |
 |-----|--------|
-| `0` | Move to start of line (column 0) |
+| `0` / `Home` | Move to start of line (column 0) |
 | `^` | Move to first non-blank character |
 | `_` | Move to first non-blank, [count] - 1 lines down. Acts on whole lines with operators |
-| `$` | Move to end of line |
+| `$` / `End` | Move to end of line |
 | `g_` | Move to last non-blank character (count moves lines down) |
 | `\|` | Move to column [count] |
 | `gM` | Move to middle of the line's text (count is a percentage) |
@@ -132,6 +132,8 @@ nothing.
 | `{n}G` | Move to line n (e.g., `50G` goes to line 50) |
 | `{n}go` | Go to byte n of the file |
 | `%` | Jump to matching bracket `()`, `{}`, `[]` |
+| `Ctrl+g` | Show the file name, modified state, line count and how far down the cursor is |
+| `g Ctrl+g` | Show the cursor position in columns, lines, words and bytes |
 
 ### Screen Movement
 
@@ -158,8 +160,8 @@ nothing.
 
 | Key | Action |
 |-----|--------|
-| `Ctrl+f` | Scroll page down |
-| `Ctrl+b` | Scroll page up |
+| `Ctrl+f` / `PageDown` | Scroll page down |
+| `Ctrl+b` / `PageUp` | Scroll page up |
 | `Ctrl+d` | Scroll half page down |
 | `Ctrl+u` | Scroll half page up |
 | `Ctrl+e` | Scroll view down one line (cursor stays put) |
@@ -251,7 +253,7 @@ Operators are commands that wait for a motion. For example, `d` (delete) + `w` (
 | `C` | Change from cursor to end of line |
 | `yy` | Yank entire line |
 | `Y` | Yank from cursor to end of line |
-| `x` / `{n}x` | Delete character(s) under cursor |
+| `x` / `{n}x` / `Del` | Delete character(s) under cursor. `Del` takes no count: typed after a count, it removes the count's last digit |
 | `X` / `{n}X` | Delete character(s) before cursor |
 | `s` / `{n}s` | Substitute character(s) under cursor |
 | `S` / `{n}S` | Substitute entire line(s) |
@@ -347,9 +349,14 @@ While typing a `/` or `?` search prompt.
 |-----|--------|
 | `Ctrl+b` | Move to beginning of search input |
 | `Ctrl+e` | Move to end of search input |
+| `Home` | Move to beginning of search input |
+| `End` | Move to end of search input |
 | `Ctrl+w` | Delete word before cursor |
 | `Ctrl+u` | Delete from cursor to beginning of search input |
+| `Del` | Delete the character under the cursor, or the one before it at the end of the pattern, where it acts like `Backspace` |
 | `Ctrl+r {reg}` | Insert register contents |
+| `Ctrl+g` | Step to the next match, without leaving the prompt |
+| `Ctrl+t` | Step to the previous match, without leaving the prompt |
 | `Up` | Navigate to previous search history entry |
 | `Down` | Navigate to next search history entry |
 
@@ -385,6 +392,7 @@ Record and replay sequences of commands.
 | Key | Action |
 |-----|--------|
 | `q{a-z}` | Start recording macro into register |
+| `q{A-Z}` | Record and append to the macro in the lowercase register |
 | `q` | Stop recording (when recording) |
 | `@{a-z}` | Play macro from register |
 | `@@` | Replay last executed macro |
@@ -497,6 +505,7 @@ Moving the cursor cancels that restoration and counted replay history.
 | `r{char}` | Replace every selected character with {char} |
 | `J` / `gJ` | Join the selected lines with / without spaces, at least two |
 | `=` | Re-indent the selected lines |
+| `*` / `#` | Search forward / backward for the selected text |
 | `o` | Swap to other end of selection |
 | `O` | Swap to other corner in visual block mode |
 | `I` | Insert before the visual block on each selected line |
@@ -943,8 +952,11 @@ While typing an Ex command after `:`.
 |---------|--------|
 | `:bn` / `:bnext` / `:n` / `:next` | Next buffer |
 | `:bp` / `:bprev` / `:N` / `:prev` | Previous buffer |
+| `:bfirst` / `:bf` / `:brewind` / `:br` | First buffer |
+| `:blast` | Last buffer |
 | `Ctrl+^` | Switch to the alternate buffer, the one this window showed last (reopens it if closed) |
 | `[b` / `]b` | Previous / next buffer, a count moves several |
+| `[B` / `]B` | First / last buffer. With a count, go to that 1-based position in the buffer list. An out-of-range count reports `E86: Buffer {count} does not exist` and stays put. |
 | `:bd` / `:bdelete` | Close current buffer (fails if unsaved) |
 | `:bd!` / `:bdelete!` | Force close current buffer |
 
@@ -999,6 +1011,7 @@ for example `:ProjectReplace#/api/v1#/api/v2#g`.
 | `:set relativenumber` / `:set rnu` | Relative line numbers, with the same `no`, `!`, and `inv` forms |
 | `:set wrap` | Soft wrap, with the same `no`, `!`, and `inv` forms |
 | `:set cursorline` / `:set cul` | Highlight the cursor row, with the same `no`, `!`, and `inv` forms |
+| `:set bufferline` / `:set nobufferline` | Show or hide the bufferline for the session, with the same `!` and `inv` forms |
 | `:set tabstop={n}` / `:set ts={n}` | Tab width |
 | `:set scrolloff={n}` / `:set so={n}` | Lines kept visible above and below the cursor |
 | `:set fillchars=eob:{c}` / `:set fcs=...` | Character drawn on rows past the end of the file, like `eob:~`. `eob:\ ` is a blank, and `:set fcs=` goes back to the UI style's default |

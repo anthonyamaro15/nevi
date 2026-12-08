@@ -49,6 +49,31 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "normal_ctrl_c_stays_open_and_shows_exit_guidance",
     ),
     vim_oracle("h", "Move cursor left", "move left"),
+    nevi_regression(
+        "<Home>",
+        "Move to start of line, same as 0",
+        "home_moves_to_line_start_like_zero",
+    ),
+    nevi_regression(
+        "<End>",
+        "Move to end of line, same as $",
+        "end_moves_to_line_end_like_dollar",
+    ),
+    nevi_regression(
+        "<PageDown>",
+        "Scroll page down, same as Ctrl+f",
+        "page_down_scrolls_like_ctrl_f",
+    ),
+    nevi_regression(
+        "<PageUp>",
+        "Scroll page up, same as Ctrl+b",
+        "page_up_scrolls_like_ctrl_b",
+    ),
+    nevi_regression(
+        "<Del>",
+        "Delete character under cursor, or drop the last digit of a pending count",
+        "delete_removes_the_character_under_the_cursor_like_x",
+    ),
     vim_oracle("j", "Move cursor down", "move down"),
     vim_oracle("k", "Move cursor up", "move up"),
     vim_oracle("l", "Move cursor right", "move right"),
@@ -110,6 +135,18 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "Suspend to the shell, like :stop",
         "ctrl_z_in_normal_mode_asks_to_suspend",
     ),
+    // The oracle compares buffer, cursor and mode, not messages, so the
+    // status text is pinned natively against strings copied from nvim.
+    nevi_regression(
+        "<C-g>",
+        "Show the file name, modified state and line count",
+        "ctrl_g_shows_file_name_modified_state_and_line_count",
+    ),
+    nevi_regression(
+        "g Ctrl+g",
+        "Show the cursor position in columns, lines, words and bytes",
+        "g_ctrl_g_shows_cursor_position_in_words_and_bytes",
+    ),
     nevi_regression(
         "[b",
         "Go to the previous buffer",
@@ -119,6 +156,16 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "]b",
         "Go to the next buffer",
         "bracket_b_cycles_buffers_with_a_count",
+    ),
+    nevi_regression(
+        "[B",
+        "Go to the first buffer or the buffer at the counted position",
+        "bracket_capital_b_and_ex_commands_jump_to_first_and_last_buffer",
+    ),
+    nevi_regression(
+        "]B",
+        "Go to the last buffer or the buffer at the counted position",
+        "bracket_capital_b_and_ex_commands_jump_to_first_and_last_buffer",
     ),
     vim_oracle(
         "[<Space>",
@@ -410,6 +457,11 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "Record macro into register",
         "record and play macro",
     ),
+    vim_oracle(
+        "q{A-Z}",
+        "Append to macro in register",
+        "uppercase register appends to the macro",
+    ),
     vim_oracle("q", "Stop recording", "record and play macro"),
     vim_oracle(
         "@{a-z}",
@@ -576,6 +628,16 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "P",
         "Paste over selection without changing the register",
         "visual uppercase P charwise keeps unnamed register",
+    ),
+    visual_oracle(
+        "*",
+        "Search forward for the selected text",
+        "visual star searches forward for the selection",
+    ),
+    visual_oracle(
+        "#",
+        "Search backward for the selected text",
+        "visual hash searches backward for the selection",
     ),
     // `=` follows Nevi's own indenter rather than Vim's C-indenting, so it
     // is pinned natively instead of against the oracle.
