@@ -4,7 +4,7 @@ Nevi aims for full vim/neovim keybind compatibility. Defaults follow Neovim, and
 keybinds are configurable — sensible defaults out of the box, overridable to your
 own taste.
 
-**Status: 394 keybinds implemented, 133 planned Vim/Neovim parity defaults.**
+**Status: 405 keybinds implemented, 122 planned Vim/Neovim parity defaults.**
 
 The Status line above is the hand-maintained source that the parity report
 reads to build [PARITY.md](PARITY.md). When a planned keybind lands, remove it
@@ -43,8 +43,9 @@ immediately. The ones most hands reach for first:
 1. Ranges on the command line, starting with `:` from visual mode
    (`:'<,'>s/a/b/`) and `:{range}s`. One range parser unlocks most of the
    [line commands](#ranges-and-line-commands) below.
-2. The named keys: `Home`, `End`, `PageUp`, `PageDown` and `Del` in normal and
-   insert mode. People who are new to Vim press these first.
+2. The named keys: `Home`, `End`, `PageUp`, `PageDown` and `Del` in insert
+   mode, and `Backspace` in normal mode. People who are new to Vim press
+   these first.
 3. `gq` / `gw`.
 4. The small keys that are still missing. Each is a small, self-contained
    change.
@@ -56,12 +57,9 @@ immediately. The ones most hands reach for first:
 
 | Keybind | Planned behavior |
 |---------|------------------|
-| `Home` / `End` | Same as `0` / `$` |
 | `Ctrl+Home` / `Ctrl+End` | Same as `gg` / `G` |
-| `PageUp` / `PageDown` | Same as `Ctrl+b` / `Ctrl+f` |
-| `Del` | Same as `x` |
 | `Insert` | Same as `i` |
-| `Backspace` | Same as `h` |
+| `Backspace` | Same as `h`, but wraps to the previous line like Neovim's default `whichwrap=b,s` |
 | `Ctrl+n` / `Ctrl+p` | Same as `j` / `k` |
 | `Ctrl+Left` / `Ctrl+Right` | Same as `b` / `w`, also with `Shift`. Today they move one column |
 
@@ -97,8 +95,6 @@ These apply while typing a pattern after `/` or `?`.
 
 | Keybind | Planned behavior |
 |---------|------------------|
-| `Ctrl+g` | Move to the next match without leaving the prompt |
-| `Ctrl+t` | Move to the previous match without leaving the prompt |
 | `Home` / `End` | Move to the start / end of the pattern |
 | `Del` | Delete the character under the cursor |
 
@@ -116,8 +112,6 @@ These apply while typing a pattern after `/` or `?`.
 
 | Keybind | Planned behavior |
 |---------|------------------|
-| `[B` / `]B` | Go to the first / last buffer (Neovim default) |
-| `:bfirst` / `:blast` | Go to the first / last buffer |
 | `:ls` | List the open buffers with their numbers |
 | `:b {n}` | Go to buffer `n`, or to the buffer whose name matches |
 

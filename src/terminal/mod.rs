@@ -89,7 +89,7 @@ use crate::commands::{Command, CommandPopupMode, CommandResult, PendingDigraph, 
 use crate::config::{CommandModeAction, LeaderAction};
 use crate::editor::{
     CompletionState, Editor, ExpressionRegisterTarget, LspAction, MessageLevel, Mode, Pane,
-    PaneDirection, SplitLayout,
+    PaneDirection, SearchDirection, SplitLayout,
 };
 use crate::input::{
     InsertPosition, KeyAction, Operator, TextObject, TextObjectModifier, TextObjectType,
@@ -7393,6 +7393,19 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
             }
         }
 
+        KeyAction::BufferFirst(Some(count)) | KeyAction::BufferLast(Some(count)) => {
+            if !count
+                .checked_sub(1)
+                .is_some_and(|idx| editor.switch_to_buffer(idx))
+            {
+                editor.set_error(format!("E86: Buffer {count} does not exist"));
+            }
+        }
+
+        KeyAction::BufferFirst(None) => editor.first_buffer(),
+
+        KeyAction::BufferLast(None) => editor.last_buffer(),
+
         KeyAction::SearchSelectNext(count) => {
             editor.search_select_next(count);
         }
@@ -8224,9 +8237,16 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
                 _ => {}
             }
 
-            // A real move ends the insertion for dot repeat. A blocked arrow
-            // does not split it, and neither arrow should be replayed.
+            // A real move ends the insertion for dot repeat and starts a new
+            // undo step, as in Neovim. A blocked arrow does not split either,
+            // and neither arrow should be replayed.
             if editor.cursor != previous {
+                editor
+                    .undo_stack
+                    .end_undo_group(previous.line, previous.col);
+                editor
+                    .undo_stack
+                    .begin_undo_group(editor.cursor.line, editor.cursor.col);
                 editor.drop_insert_repeat_count();
                 editor
                     .dot_repeat
@@ -8771,9 +8791,24 @@ fn handle_search_mode(editor: &mut Editor, key: KeyEvent) {
         (KeyModifiers::CONTROL, KeyCode::Char('r')) => {
             editor.search.pending_register = true;
         }
+        // Vim steps through matches without leaving the prompt.
+        (KeyModifiers::CONTROL, KeyCode::Char('g')) => {
+            editor.search_prompt_step(SearchDirection::Forward);
+        }
+        (KeyModifiers::CONTROL, KeyCode::Char('t')) => {
+            editor.search_prompt_step(SearchDirection::Backward);
+        }
 
-        // Regular character - accept any modifier for printable chars
-        (_, KeyCode::Char(c)) if !c.is_control() => {
+        // Regular character. A chord the prompt does not handle (Ctrl held)
+        // must not type its letter into the pattern. Ctrl+Alt is how some
+        // terminals deliver AltGr, and those characters (`@`, `{`, ...) typed
+        // in the prompt before, so they keep typing — the same rule insert
+        // mode uses.
+        (modifiers, KeyCode::Char(c))
+            if !c.is_control()
+                && (!modifiers.contains(KeyModifiers::CONTROL)
+                    || modifiers.contains(KeyModifiers::ALT)) =>
+        {
             editor.search.insert_char(c);
             // Update incremental search highlights
             editor.update_incremental_search();
@@ -10350,6 +10385,23 @@ fn execute_command(editor: &mut Editor, cmd: Command) {
         Command::Prev => {
             if editor.buffer_count() > 1 {
                 editor.prev_buffer();
+                CommandResult::Message(format!(
+                    "Buffer {}/{}",
+                    editor.current_buffer_index() + 1,
+                    editor.buffer_count()
+                ))
+            } else {
+                CommandResult::Message("Only one buffer".to_string())
+            }
+        }
+
+        Command::BufferFirst | Command::BufferLast => {
+            if editor.buffer_count() > 1 {
+                if matches!(cmd, Command::BufferFirst) {
+                    editor.first_buffer();
+                } else {
+                    editor.last_buffer();
+                }
                 CommandResult::Message(format!(
                     "Buffer {}/{}",
                     editor.current_buffer_index() + 1,
@@ -13969,6 +14021,370 @@ mod tests {
             rendered.contains(&background_sequence(editor.theme().ui.search_match_bg)),
             "search prompt render should include incremental search highlights; output={rendered:?}"
         );
+    }
+
+    #[test]
+    fn search_prompt_ctrl_chords_do_not_type_their_letter() {
+        // Issue #474: unhandled Ctrl chords fell through to the printable arm.
+        let mut editor = Editor::default();
+        editor.set_size(80, 12);
+        editor.replace_buffer_content("al\nbob\n");
+
+        handle_key(&mut editor, key('/'));
+        for ch in "al".chars() {
+            handle_key(&mut editor, key(ch));
+        }
+        handle_key(&mut editor, ctrl_key('g'));
+        handle_key(&mut editor, ctrl_key('t'));
+        handle_key(&mut editor, ctrl_key('y'));
+
+        assert_eq!(editor.mode, Mode::Search);
+        assert_eq!(editor.search.input, "al");
+    }
+
+    #[test]
+    fn search_prompt_ctrl_g_and_ctrl_t_step_through_matches() {
+        let mut editor = Editor::default();
+        editor.set_size(80, 12);
+        editor.replace_buffer_content("foo\nbar foo\nfoo baz\n");
+
+        handle_key(&mut editor, key('/'));
+        for ch in "foo".chars() {
+            handle_key(&mut editor, key(ch));
+        }
+        // The prompt previews the first match after the origin (0,0).
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 4));
+
+        handle_key(&mut editor, ctrl_key('g'));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
+        assert_eq!(editor.mode, Mode::Search);
+        assert_eq!(editor.search.input, "foo");
+
+        handle_key(&mut editor, ctrl_key('t'));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 4));
+        assert_eq!(editor.mode, Mode::Search);
+    }
+
+    #[test]
+    fn search_prompt_enter_after_a_step_keeps_the_stepped_match() {
+        // Review of #474: Enter re-ran the pattern from the origin, so a
+        // Ctrl+g step was thrown away and the cursor jumped back to the first
+        // match. The stepped match is the match the user is looking at.
+        let mut editor = Editor::default();
+        editor.set_size(80, 12);
+        editor.replace_buffer_content("foo\nbar foo\nfoo baz\n");
+
+        handle_key(&mut editor, key('/'));
+        for ch in "foo".chars() {
+            handle_key(&mut editor, key(ch));
+        }
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 4));
+
+        handle_key(&mut editor, ctrl_key('g'));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
+
+        handle_key(&mut editor, enter_key());
+
+        assert_eq!(editor.mode, Mode::Normal);
+        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
+    }
+
+    #[test]
+    fn search_prompt_typing_after_a_step_searches_from_the_step() {
+        // Same review: typing another letter restored the origin too, so the
+        // step was lost on the next keystroke.
+        let mut editor = Editor::default();
+        editor.set_size(80, 12);
+        editor.replace_buffer_content("foo\nbar foo\nfoo baz\n");
+
+        handle_key(&mut editor, key('/'));
+        for ch in "foo".chars() {
+            handle_key(&mut editor, key(ch));
+        }
+        handle_key(&mut editor, ctrl_key('g'));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
+
+        // "foob" matches nothing. Neovim leaves the cursor on the step's
+        // search start, the match Ctrl+g left, not on the origin (0, 0).
+        handle_key(&mut editor, key('b'));
+
+        assert_eq!(editor.mode, Mode::Search);
+        assert_eq!(editor.search.input, "foob");
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 4));
+    }
+
+    #[test]
+    fn search_prompt_typing_a_letter_that_still_matches_keeps_the_step() {
+        // Review of #474, third round: a step moved the cursor but the pattern
+        // was still evaluated from the origin, so each further keystroke found
+        // the *next* match and the step walked forward. Vim evaluates from the
+        // stepped match, so a letter that still matches stays on it.
+        let mut editor = Editor::default();
+        editor.set_size(80, 12);
+        editor.replace_buffer_content("foo1\nfoo2\nfoo3\nfoo4\n");
+
+        handle_key(&mut editor, key('/'));
+        for ch in "fo".chars() {
+            handle_key(&mut editor, key(ch));
+        }
+        handle_key(&mut editor, ctrl_key('g'));
+        let stepped = (editor.cursor.line, editor.cursor.col);
+        assert_eq!(stepped, (2, 0));
+
+        // "foo" still matches the line the step landed on, so the cursor must
+        // stay there instead of moving on to "foo4".
+        handle_key(&mut editor, key('o'));
+
+        assert_eq!(editor.mode, Mode::Search);
+        assert_eq!(editor.search.input, "foo");
+        assert_eq!((editor.cursor.line, editor.cursor.col), stepped);
+    }
+
+    #[test]
+    fn search_prompt_enter_after_a_non_matching_keystroke_reports_not_found() {
+        // `/foo`, Ctrl+g, x, Enter: Neovim runs "foox" from the step's search
+        // start, finds nothing, reports E486 and leaves the cursor on that
+        // start, the match the step left.
+        let mut editor = Editor::default();
+        editor.set_size(80, 12);
+        editor.replace_buffer_content("foo\nbar foo\nfoo baz\n");
+
+        handle_key(&mut editor, key('/'));
+        for ch in "foo".chars() {
+            handle_key(&mut editor, key(ch));
+        }
+        handle_key(&mut editor, ctrl_key('g'));
+        handle_key(&mut editor, key('x'));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 4));
+
+        handle_key(&mut editor, enter_key());
+
+        assert_eq!(editor.mode, Mode::Normal);
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 4));
+        let status = editor.status_message.clone().unwrap_or_default();
+        assert!(
+            status.contains("Pattern not found: foox"),
+            "unexpected status message: {status}"
+        );
+    }
+
+    fn search_prompt_lines(editor: &mut Editor, keys: &[KeyEvent]) -> Vec<usize> {
+        keys.iter()
+            .map(|k| {
+                handle_key(editor, *k);
+                editor.cursor.line
+            })
+            .collect()
+    }
+
+    fn search_prompt_step_editor() -> Editor {
+        let mut editor = Editor::default();
+        editor.set_size(80, 12);
+        editor.replace_buffer_content("foo1\nfoo2\nfoo3\nfoo4\nbar\nfoo5\n");
+        editor
+    }
+
+    #[test]
+    fn search_prompt_widening_after_a_step_searches_from_the_step_start() {
+        // Neovim: `/fo`, Ctrl+g, `o4`, Backspace evaluates every pattern from
+        // the match the step left, so "foo" goes back to the stepped foo3.
+        let mut editor = search_prompt_step_editor();
+        let keys = [
+            key('/'),
+            key('f'),
+            key('o'),
+            ctrl_key('g'),
+            key('o'),
+            key('4'),
+            backspace_key(),
+        ];
+        assert_eq!(
+            search_prompt_lines(&mut editor, &keys),
+            vec![0, 1, 1, 2, 2, 3, 2]
+        );
+    }
+
+    #[test]
+    fn search_prompt_failed_enter_after_a_step_records_the_origin_jump() {
+        // Neovim: `/foo`, Ctrl+g, x, Enter fails on the step start, and
+        // Ctrl+o still returns to where the prompt opened.
+        let mut editor = search_prompt_step_editor();
+        let keys = [
+            key('/'),
+            key('f'),
+            key('o'),
+            key('o'),
+            ctrl_key('g'),
+            key('x'),
+            enter_key(),
+            ctrl_key('o'),
+        ];
+        assert_eq!(
+            search_prompt_lines(&mut editor, &keys),
+            vec![0, 1, 1, 1, 2, 1, 1, 0]
+        );
+    }
+
+    #[test]
+    fn search_prompt_enter_after_a_step_records_the_origin_jump() {
+        // Neovim: `/foo`, Ctrl+g, Enter, then Ctrl+o returns to the origin.
+        let mut editor = search_prompt_step_editor();
+        let keys = [
+            key('/'),
+            key('f'),
+            key('o'),
+            key('o'),
+            ctrl_key('g'),
+            enter_key(),
+            ctrl_key('o'),
+        ];
+        assert_eq!(
+            search_prompt_lines(&mut editor, &keys),
+            vec![0, 1, 1, 1, 2, 2, 0]
+        );
+    }
+
+    #[test]
+    fn search_prompt_backward_ctrl_g_then_a_letter_keeps_the_wrapped_match() {
+        // Neovim: `?fo`, Ctrl+g wraps to foo1, and "foo" still matches there.
+        let mut editor = search_prompt_step_editor();
+        let keys = [key('?'), key('f'), key('o'), ctrl_key('g'), key('o')];
+        assert_eq!(search_prompt_lines(&mut editor, &keys), vec![0, 5, 5, 0, 0]);
+    }
+
+    #[test]
+    fn search_prompt_backward_ctrl_t_then_a_letter_keeps_the_step() {
+        // Neovim: `?fo`, Ctrl+t steps back to foo4, and "foo" stays on it.
+        let mut editor = search_prompt_step_editor();
+        let keys = [key('?'), key('f'), key('o'), ctrl_key('t'), key('o')];
+        assert_eq!(search_prompt_lines(&mut editor, &keys), vec![0, 5, 5, 3, 3]);
+    }
+
+    #[test]
+    fn search_prompt_enter_after_a_step_against_the_prompt_keeps_the_new_match() {
+        // Neovim: `?foo`, Ctrl+g wraps to foo1, and Enter accepts foo1.
+        let mut editor = search_prompt_step_editor();
+        let keys = [
+            key('?'),
+            key('f'),
+            key('o'),
+            key('o'),
+            ctrl_key('g'),
+            enter_key(),
+        ];
+        assert_eq!(
+            search_prompt_lines(&mut editor, &keys),
+            vec![0, 5, 5, 5, 0, 0]
+        );
+    }
+
+    #[test]
+    fn search_prompt_wrapped_forward_step_searches_from_the_new_match() {
+        // Neovim: a Ctrl+g that wraps back to foo1 starts the search there,
+        // so narrowing to "fo" stays on foo1 instead of the `fo` line.
+        let mut editor = Editor::default();
+        editor.set_size(80, 12);
+        editor.replace_buffer_content("fo\nfoo1\nfoo2\n");
+        let keys = [
+            key('/'),
+            key('f'),
+            key('o'),
+            key('o'),
+            ctrl_key('g'),
+            ctrl_key('g'),
+            backspace_key(),
+        ];
+        assert_eq!(
+            search_prompt_lines(&mut editor, &keys),
+            vec![0, 1, 1, 1, 2, 1, 1]
+        );
+    }
+
+    #[test]
+    fn search_prompt_backspace_after_a_failed_letter_returns_to_the_step() {
+        // Neovim: `/foo`, Ctrl+g, x falls back to the step start, and
+        // Backspace finds the stepped match again from there.
+        let mut editor = search_prompt_step_editor();
+        let keys = [
+            key('/'),
+            key('f'),
+            key('o'),
+            key('o'),
+            ctrl_key('g'),
+            key('x'),
+            backspace_key(),
+        ];
+        assert_eq!(
+            search_prompt_lines(&mut editor, &keys),
+            vec![0, 1, 1, 1, 2, 1, 2]
+        );
+    }
+
+    #[test]
+    fn search_prompt_emptied_pattern_after_a_step_searches_from_the_origin() {
+        // Vim keeps the prompt-open position separately from the one it
+        // searches from, and drops the step when the pattern becomes empty:
+        // Enter then repeats the previous pattern from where `/` opened, not
+        // from the stepped match.
+        let mut editor = Editor::default();
+        editor.set_size(80, 12);
+        editor.replace_buffer_content("foo\nbar foo\nfoo baz\n");
+
+        // A previous search, so the prompt has a last pattern to repeat.
+        handle_key(&mut editor, key('/'));
+        for ch in "foo".chars() {
+            handle_key(&mut editor, key(ch));
+        }
+        handle_key(&mut editor, enter_key());
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 4));
+
+        // Second prompt: type, step away, then empty the pattern.
+        handle_key(&mut editor, key('/'));
+        for ch in "foo".chars() {
+            handle_key(&mut editor, key(ch));
+        }
+        handle_key(&mut editor, ctrl_key('g'));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (0, 0));
+
+        for _ in 0..3 {
+            handle_key(
+                &mut editor,
+                KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
+            );
+        }
+
+        assert_eq!(editor.search.input, "");
+        // Emptying the pattern drops the step and returns to the origin.
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 4));
+
+        handle_key(&mut editor, enter_key());
+
+        assert_eq!(editor.mode, Mode::Normal);
+        // The last pattern is repeated from the origin, past the match the
+        // cursor is on, which is where Vim's second position would be.
+        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
+    }
+
+    #[test]
+    fn search_prompt_altgr_control_alt_chord_still_types_its_char() {
+        // Some terminals send AltGr as CONTROL|ALT. The guard that stops bare
+        // Ctrl chords typing into the pattern must not swallow those, the same
+        // way insert mode keeps them typing.
+        let mut editor = Editor::default();
+        editor.set_size(80, 12);
+        editor.replace_buffer_content("a@b\n");
+
+        handle_key(&mut editor, key('/'));
+        handle_key(
+            &mut editor,
+            KeyEvent::new(
+                KeyCode::Char('@'),
+                KeyModifiers::CONTROL | KeyModifiers::ALT,
+            ),
+        );
+
+        assert_eq!(editor.mode, Mode::Search);
+        assert_eq!(editor.search.input, "@");
     }
 
     #[test]
@@ -18244,6 +18660,132 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn bracket_capital_b_and_ex_commands_jump_to_first_and_last_buffer() {
+        use crate::commands::parse_command;
+
+        let tmp = unique_temp_dir("nevi_bracket_capital_b");
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        let files: Vec<_> = ["a.txt", "b.txt", "c.txt"]
+            .iter()
+            .map(|name| {
+                let path = tmp.join(name);
+                std::fs::write(&path, format!("{name}\n")).expect("write");
+                path
+            })
+            .collect();
+
+        let mut editor = Editor::default();
+        for path in &files {
+            editor.open_file(path.clone()).expect("open");
+        }
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[2]));
+
+        // `]B` on the last buffer stays put; `[B` goes to the first.
+        handle_key(&mut editor, key(']'));
+        handle_key(&mut editor, shift_key('B'));
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[2]), "]B on last");
+        handle_key(&mut editor, key('['));
+        handle_key(&mut editor, shift_key('B'));
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[0]), "[B");
+        handle_key(&mut editor, key('['));
+        handle_key(&mut editor, shift_key('B'));
+        assert_eq!(
+            editor.buffer().path.as_ref(),
+            Some(&files[0]),
+            "[B on first"
+        );
+        handle_key(&mut editor, key(']'));
+        handle_key(&mut editor, shift_key('B'));
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[2]), "]B");
+
+        handle_key(&mut editor, key('2'));
+        handle_key(&mut editor, key(']'));
+        handle_key(&mut editor, shift_key('B'));
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[1]), "2]B");
+        handle_key(&mut editor, ctrl_key('^'));
+        assert_eq!(
+            editor.buffer().path.as_ref(),
+            Some(&files[2]),
+            "alternate after 2]B"
+        );
+
+        handle_key(&mut editor, key('2'));
+        handle_key(&mut editor, key('['));
+        handle_key(&mut editor, shift_key('B'));
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[1]), "2[B");
+
+        handle_key(&mut editor, key('5'));
+        handle_key(&mut editor, key(']'));
+        handle_key(&mut editor, shift_key('B'));
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("E86: Buffer 5 does not exist")
+        );
+        assert_eq!(
+            editor.buffer().path.as_ref(),
+            Some(&files[1]),
+            "5]B stays put"
+        );
+        handle_key(&mut editor, ctrl_key('^'));
+        assert_eq!(
+            editor.buffer().path.as_ref(),
+            Some(&files[2]),
+            "alternate after 5]B"
+        );
+
+        editor.switch_to_buffer(1);
+        handle_key(&mut editor, key('3'));
+        handle_key(&mut editor, key('['));
+        handle_key(&mut editor, shift_key('B'));
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[2]), "3[B");
+
+        // The Ex forms, from the middle buffer with unsaved changes in it.
+        editor.switch_to_buffer(1);
+        editor.buffer_mut().dirty = true;
+        execute_command(&mut editor, parse_command("blast"));
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[2]), ":blast");
+        execute_command(&mut editor, parse_command("blast"));
+        assert_eq!(
+            editor.buffer().path.as_ref(),
+            Some(&files[2]),
+            ":blast on last"
+        );
+        execute_command(&mut editor, parse_command("bfirst"));
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[0]), ":bfirst");
+        execute_command(&mut editor, parse_command("brewind"));
+        assert_eq!(
+            editor.buffer().path.as_ref(),
+            Some(&files[0]),
+            ":brewind on first"
+        );
+        editor.switch_to_buffer(2);
+        execute_command(&mut editor, parse_command("br"));
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[0]), ":br");
+        editor.switch_to_buffer(2);
+        execute_command(&mut editor, parse_command("bf"));
+        assert_eq!(editor.buffer().path.as_ref(), Some(&files[0]), ":bf");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn first_and_last_buffer_with_a_single_buffer_do_nothing() {
+        use crate::commands::parse_command;
+
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("only\n");
+        for name in ["bfirst", "blast", "brewind"] {
+            execute_command(&mut editor, parse_command(name));
+        }
+        for bracket in ['[', ']'] {
+            handle_key(&mut editor, key(bracket));
+            handle_key(&mut editor, shift_key('B'));
+        }
+        assert_eq!(editor.buffer().content(), "only\n");
+        assert_eq!(editor.buffer_count(), 1);
     }
 
     #[test]

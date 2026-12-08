@@ -232,6 +232,10 @@ pub enum KeyAction {
     BufferPrev(usize),
     /// ]b: go forward count buffers
     BufferNext(usize),
+    /// `[B`: first buffer or the buffer at the given 1-based position.
+    BufferFirst(Option<usize>),
+    /// `]B`: last buffer or the buffer at the given 1-based position.
+    BufferLast(Option<usize>),
     /// ]p: paste after, matching the indent of the current line
     PasteAfterAdjustIndent(usize),
     /// [p, [P, ]P: paste before, matching the indent of the current line
@@ -856,6 +860,11 @@ impl InputState {
                 self.accumulate_count('0');
                 KeyAction::Pending
             }
+            // Del while typing a count removes its last digit, like Vim
+            (KeyModifiers::NONE, KeyCode::Delete) if self.count.is_some() => {
+                self.count = self.count.map(|n| n / 10).filter(|&n| n > 0);
+                KeyAction::Pending
+            }
 
             // Register selection with "
             (KeyModifiers::SHIFT, KeyCode::Char('"'))
@@ -1045,14 +1054,16 @@ impl InputState {
             }
 
             // Line motions
-            (KeyModifiers::NONE, KeyCode::Char('0')) => {
+            (KeyModifiers::NONE, KeyCode::Char('0')) | (KeyModifiers::NONE, KeyCode::Home) => {
                 self.motion_or_operator(Motion::LineStart, count)
             }
             (_, KeyCode::Char('^')) => self.motion_or_operator(Motion::FirstNonBlank, count),
             (_, KeyCode::Char('_')) => {
                 self.motion_or_operator(Motion::LinewiseFirstNonBlank, count)
             }
-            (_, KeyCode::Char('$')) => self.motion_or_operator(Motion::LineEnd, count),
+            (_, KeyCode::Char('$')) | (KeyModifiers::NONE, KeyCode::End) => {
+                self.motion_or_operator(Motion::LineEnd, count)
+            }
             (_, KeyCode::Char('|')) => self.motion_or_operator(Motion::ToColumn, count),
             (_, KeyCode::Char('+')) | (KeyModifiers::NONE, KeyCode::Enter) => {
                 self.motion_or_operator(Motion::NextLineFirstNonBlank, count)
@@ -1145,10 +1156,11 @@ impl InputState {
             (KeyModifiers::CONTROL, KeyCode::Char('u')) => {
                 self.page_motion_or_operator(Motion::HalfPageUp)
             }
-            (KeyModifiers::CONTROL, KeyCode::Char('f')) => {
+            (KeyModifiers::CONTROL, KeyCode::Char('f'))
+            | (KeyModifiers::NONE, KeyCode::PageDown) => {
                 self.page_motion_or_operator(Motion::PageDown)
             }
-            (KeyModifiers::CONTROL, KeyCode::Char('b')) => {
+            (KeyModifiers::CONTROL, KeyCode::Char('b')) | (KeyModifiers::NONE, KeyCode::PageUp) => {
                 self.page_motion_or_operator(Motion::PageUp)
             }
 
@@ -1225,7 +1237,7 @@ impl InputState {
             }
 
             // Simple operations
-            (KeyModifiers::NONE, KeyCode::Char('x')) => {
+            (KeyModifiers::NONE, KeyCode::Char('x')) | (KeyModifiers::NONE, KeyCode::Delete) => {
                 self.reset();
                 KeyAction::DeleteChar(count)
             }
@@ -1721,6 +1733,16 @@ impl InputState {
             (']', KeyModifiers::NONE, KeyCode::Char('b')) => {
                 self.reset();
                 KeyAction::BufferNext(count)
+            }
+            ('[', KeyModifiers::SHIFT, KeyCode::Char('B')) => {
+                let explicit_count = self.count;
+                self.reset();
+                KeyAction::BufferFirst(explicit_count)
+            }
+            (']', KeyModifiers::SHIFT, KeyCode::Char('B')) => {
+                let explicit_count = self.count;
+                self.reset();
+                KeyAction::BufferLast(explicit_count)
             }
             // Paste with the indent adjusted to the current line. Only "]p"
             // pastes below; [p, [P and ]P all paste above (nvim nv_put_opt).
@@ -2619,6 +2641,22 @@ mod tests {
         match run(&[key('3'), key(']'), key('b')]) {
             KeyAction::BufferNext(3) => {}
             other => panic!("expected BufferNext(3), got {other:?}"),
+        }
+        match run(&[key('['), shift('B')]) {
+            KeyAction::BufferFirst(None) => {}
+            other => panic!("expected BufferFirst(None), got {other:?}"),
+        }
+        match run(&[key('2'), key('['), shift('B')]) {
+            KeyAction::BufferFirst(Some(2)) => {}
+            other => panic!("expected BufferFirst(Some(2)), got {other:?}"),
+        }
+        match run(&[key(']'), shift('B')]) {
+            KeyAction::BufferLast(None) => {}
+            other => panic!("expected BufferLast(None), got {other:?}"),
+        }
+        match run(&[key('3'), key(']'), shift('B')]) {
+            KeyAction::BufferLast(Some(3)) => {}
+            other => panic!("expected BufferLast(Some(3)), got {other:?}"),
         }
     }
 

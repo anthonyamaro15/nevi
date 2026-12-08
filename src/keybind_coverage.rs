@@ -49,6 +49,31 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "normal_ctrl_c_stays_open_and_shows_exit_guidance",
     ),
     vim_oracle("h", "Move cursor left", "move left"),
+    nevi_regression(
+        "<Home>",
+        "Move to start of line, same as 0",
+        "home_moves_to_line_start_like_zero",
+    ),
+    nevi_regression(
+        "<End>",
+        "Move to end of line, same as $",
+        "end_moves_to_line_end_like_dollar",
+    ),
+    nevi_regression(
+        "<PageDown>",
+        "Scroll page down, same as Ctrl+f",
+        "page_down_scrolls_like_ctrl_f",
+    ),
+    nevi_regression(
+        "<PageUp>",
+        "Scroll page up, same as Ctrl+b",
+        "page_up_scrolls_like_ctrl_b",
+    ),
+    nevi_regression(
+        "<Del>",
+        "Delete character under cursor, or drop the last digit of a pending count",
+        "delete_removes_the_character_under_the_cursor_like_x",
+    ),
     vim_oracle("j", "Move cursor down", "move down"),
     vim_oracle("k", "Move cursor up", "move up"),
     vim_oracle("l", "Move cursor right", "move right"),
@@ -131,6 +156,16 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "]b",
         "Go to the next buffer",
         "bracket_b_cycles_buffers_with_a_count",
+    ),
+    nevi_regression(
+        "[B",
+        "Go to the first buffer or the buffer at the counted position",
+        "bracket_capital_b_and_ex_commands_jump_to_first_and_last_buffer",
+    ),
+    nevi_regression(
+        "]B",
+        "Go to the last buffer or the buffer at the counted position",
+        "bracket_capital_b_and_ex_commands_jump_to_first_and_last_buffer",
     ),
     vim_oracle(
         "[<Space>",

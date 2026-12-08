@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **394 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **133 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **253 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+- **405 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **122 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **260 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
   - 222 verified against real Neovim (v0.11.3) by the Vim oracle
-  - 30 protected by focused Nevi regression tests
+  - 37 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **810 oracle cases**: motions (169), editing (265), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (62), text-objects (30), undo-redo (2), viewport (16), visual (78)
+- **819 oracle cases**: motions (169), editing (274), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (62), text-objects (30), undo-redo (2), viewport (16), visual (78)
 - **0 tracked coverage gaps**
-- **280 of 499 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **282 of 504 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -266,6 +266,11 @@ Nevi-owned behavior with no Vim equivalent to compare against.
 | Keybind | Behavior | Test |
 |---------|----------|----|
 | `<C-c>` | Cancel pending input or show exit guidance | `normal_ctrl_c_stays_open_and_shows_exit_guidance` |
+| `<Home>` | Move to start of line, same as 0 | `home_moves_to_line_start_like_zero` |
+| `<End>` | Move to end of line, same as $ | `end_moves_to_line_end_like_dollar` |
+| `<PageDown>` | Scroll page down, same as Ctrl+f | `page_down_scrolls_like_ctrl_f` |
+| `<PageUp>` | Scroll page up, same as Ctrl+b | `page_up_scrolls_like_ctrl_b` |
+| `<Del>` | Delete character under cursor, or drop the last digit of a pending count | `delete_removes_the_character_under_the_cursor_like_x` |
 | `ZZ` | Save if modified and quit | `normal_zz_writes_modified_file_and_quits` |
 | `ZQ` | Quit without saving | `normal_zq_quits_without_saving` |
 | `<C-^>` | Switch to the alternate buffer | `normal_ctrl_caret_toggles_between_the_last_two_buffers` |
@@ -274,6 +279,8 @@ Nevi-owned behavior with no Vim equivalent to compare against.
 | `g Ctrl+g` | Show the cursor position in columns, lines, words and bytes | `g_ctrl_g_shows_cursor_position_in_words_and_bytes` |
 | `[b` | Go to the previous buffer | `bracket_b_cycles_buffers_with_a_count` |
 | `]b` | Go to the next buffer | `bracket_b_cycles_buffers_with_a_count` |
+| `[B` | Go to the first buffer or the buffer at the counted position | `bracket_capital_b_and_ex_commands_jump_to_first_and_last_buffer` |
+| `]B` | Go to the last buffer or the buffer at the counted position | `bracket_capital_b_and_ex_commands_jump_to_first_and_last_buffer` |
 | `]m` | Move to next method/function start (tree-sitter) | `method_motion_jumps_between_function_starts` |
 | `[m` | Move to previous method/function start (tree-sitter) | `method_motion_jumps_between_function_starts` |
 | `]M` | Move to next method/function end (tree-sitter) | `method_motion_ends_land_on_closing_brace` |
@@ -316,7 +323,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>219 untracked rows</summary>
+<summary>222 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -328,6 +335,7 @@ rows may already be covered compositionally.)
 | `>{motion}` | Indent with motion (e.g., `>j` indents current and next line) |
 | `<{motion}` | Dedent with motion |
 | `==` | Auto-indent current line |
+| `Ctrl+t` | Step to the previous match, without leaving the prompt |
 | `Up` | Navigate to previous search history entry |
 | `Down` | Navigate to next search history entry |
 | `m{A-Z}` | Set global mark (works across files) |
@@ -485,6 +493,8 @@ rows may already be covered compositionally.)
 | `:Explore` / `:Ex` | Open file explorer |
 | `:bn` / `:bnext` / `:n` / `:next` | Next buffer |
 | `:bp` / `:bprev` / `:N` / `:prev` | Previous buffer |
+| `:bfirst` / `:bf` / `:brewind` / `:br` | First buffer |
+| `:blast` | Last buffer |
 | `:bd` / `:bdelete` | Close current buffer (fails if unsaved) |
 | `:bd!` / `:bdelete!` | Force close current buffer |
 | `:vs` / `:vsplit` | Vertical split |
