@@ -689,6 +689,21 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         initial_text: "abcdefgh\n",
         keys: "qaxqqaq@a",
     },
+    OracleCase {
+        name: "uppercase register appends to the macro",
+        initial_text: "abcdefgh\n",
+        keys: "qaxqqAlq@a",
+    },
+    OracleCase {
+        name: "uppercase register records into an empty macro",
+        initial_text: "abcdefgh\n",
+        keys: "qAxq@a",
+    },
+    OracleCase {
+        name: "empty uppercase recording keeps the macro",
+        initial_text: "abcdefgh\n",
+        keys: "qaxqqAq@a",
+    },
     // Registers, observed by pasting back.
     OracleCase {
         name: "named register yank and paste",
@@ -1129,6 +1144,45 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         name: "dot after a vertical insert arrow repeats only the new text",
         initial_text: "original\nsecond\n",
         keys: "ifoo<Down>bar<Esc>.",
+    },
+    // An insert arrow that moves the cursor also starts a new undo step, so
+    // `u` takes back only the text typed after it (#508).
+    OracleCase {
+        name: "undo after an insert right arrow takes back only the text after it",
+        initial_text: "abc\n",
+        keys: "iX<Right>Y<Esc>u",
+    },
+    OracleCase {
+        name: "undo after an insert left arrow takes back only the text after it",
+        initial_text: "abc\n",
+        keys: "iX<Left>Y<Esc>u",
+    },
+    OracleCase {
+        name: "a second undo after an insert arrow takes back the text before it",
+        initial_text: "abc\n",
+        keys: "iX<Right>Y<Esc>uu",
+    },
+    // Ends with `0`: where redo leaves the cursor after any insert already
+    // differs from Neovim (`aXY<Esc>u<C-r>` too), so only the text is checked.
+    OracleCase {
+        name: "redo after undoing the text typed after an insert arrow",
+        initial_text: "abc\n",
+        keys: "iX<Right>Y<Esc>u<C-r>0",
+    },
+    OracleCase {
+        name: "every insert arrow that moves starts its own undo step",
+        initial_text: "abc\n",
+        keys: "iX<Right>Y<Right>Z<Esc>u",
+    },
+    OracleCase {
+        name: "undo after an insert up arrow takes back only the text after it",
+        initial_text: "abc\nabc\n",
+        keys: "jiX<Up>Y<Esc>u",
+    },
+    OracleCase {
+        name: "a blocked insert arrow keeps one undo step",
+        initial_text: "abc\n",
+        keys: "AX<Right>Y<Esc>u",
     },
     // Insert Ctrl-O ends the insert as a change of its own (as if <Esc> was
     // typed) and the one-shot command is its own change. Text typed after

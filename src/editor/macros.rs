@@ -32,14 +32,25 @@ impl MacroState {
     }
 
     /// Start recording a macro to the given register
+    ///
+    /// An uppercase register (`qA`) appends to the lowercase macro, as in
+    /// Vim (`:h q`): the keys recorded so far start with the stored ones.
     pub fn start_recording(&mut self, register: char) {
         self.recording = Some(register);
-        self.current_recording.clear();
+        self.current_recording = if register.is_ascii_uppercase() {
+            self.macros
+                .get(&register.to_ascii_lowercase())
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
     }
 
     /// Stop recording and save the macro
     pub fn stop_recording(&mut self) {
         if let Some(register) = self.recording.take() {
+            let register = register.to_ascii_lowercase();
             // An empty recording (`qaq`) empties the register, as in Vim.
             let keys = std::mem::take(&mut self.current_recording);
             self.set_macro(register, keys);

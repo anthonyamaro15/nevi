@@ -700,6 +700,11 @@ vim_default = true
             "Down" => Some("Down"),
             "Left" => Some("Left"),
             "Right" => Some("Right"),
+            // The named editing keys the search prompt honours; a
+            // KEYBINDINGS.md row for them is spelled `Home`, not `<Home>`.
+            "Home" => Some("Home"),
+            "End" => Some("End"),
+            "Del" | "Delete" => Some("Del"),
             _ => None,
         };
         if mods.is_empty() {

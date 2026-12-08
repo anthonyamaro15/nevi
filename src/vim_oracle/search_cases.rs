@@ -187,6 +187,47 @@ pub(super) const SEARCH_CASES: &[OracleCase] = &[
         initial_text: "alpha\nbeta\nalpha end\n",
         keys: "yiwj/<C-r>0<CR>",
     },
+    // The named keys edit the pattern: <Home> and <End> move to its start and
+    // end, <Del> removes the character under the prompt cursor. Whatever the
+    // pattern ends up as is what the search runs.
+    OracleCase {
+        name: "prompt home moves to the start of the pattern",
+        initial_text: "abc\nxabc\nabcx\n",
+        keys: "/abc<Home>x<CR>",
+    },
+    OracleCase {
+        name: "prompt del deletes the character under the cursor",
+        initial_text: "abxc\nabc\n",
+        keys: "/abxc<Left><Left><Del><CR>",
+    },
+    OracleCase {
+        name: "prompt home and end edit both ends of the pattern",
+        initial_text: "abc\nabcd\n",
+        keys: "/bc<Home>a<End>d<CR>",
+    },
+    OracleCase {
+        name: "prompt home edits a backward search pattern",
+        initial_text: "abc\nxabc\nabcx\n",
+        keys: "G?abc<Home>x<CR>",
+    },
+    // Past the end of the pattern <Del> has nothing under the cursor, so Vim
+    // deletes the character before it exactly as <BS> does. Two of them turn
+    // `abcx` into `ab`; a forward delete that stalls at the end would leave
+    // the pattern `abcx` and land on the third line.
+    OracleCase {
+        name: "prompt del at the end of the pattern deletes backwards",
+        initial_text: "abc\nxabc\nabcx\n",
+        keys: "/abcx<Del><Del><CR>",
+    },
+    // On an empty prompt <Del> closes the search, so the `x` runs in normal
+    // mode and takes the first character of the buffer. If the prompt stayed
+    // open the `x` would only be typed into the pattern and <Esc> would leave
+    // the buffer untouched.
+    OracleCase {
+        name: "prompt del on an empty prompt closes the search",
+        initial_text: "abc\n",
+        keys: "/<Del>x<Esc>",
+    },
     // Cancelling restores the position the search started from.
     OracleCase {
         name: "escape cancels and restores cursor",

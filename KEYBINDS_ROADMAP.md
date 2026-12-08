@@ -4,7 +4,7 @@ Nevi aims for full vim/neovim keybind compatibility. Defaults follow Neovim, and
 keybinds are configurable — sensible defaults out of the box, overridable to your
 own taste.
 
-**Status: 405 keybinds implemented, 122 planned Vim/Neovim parity defaults.**
+**Status: 408 keybinds implemented, 119 planned Vim/Neovim parity defaults.**
 
 The Status line above is the hand-maintained source that the parity report
 reads to build [PARITY.md](PARITY.md). When a planned keybind lands, remove it
@@ -88,15 +88,6 @@ immediately. The ones most hands reach for first:
 | `Ctrl+h` | Delete the character before the cursor, same as `Backspace` |
 | `Ctrl+j` | Start a new line, same as `Enter` |
 | `Ctrl+Left` / `Ctrl+Right` | Move one word left / right. Today they move one column |
-
-#### Search
-
-These apply while typing a pattern after `/` or `?`.
-
-| Keybind | Planned behavior |
-|---------|------------------|
-| `Home` / `End` | Move to the start / end of the pattern |
-| `Del` | Delete the character under the cursor |
 
 #### Visual Mode
 
