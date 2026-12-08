@@ -86,6 +86,20 @@ status = "implemented"
 vim_default = true
 
 [[normal.file]]
+key = "<C-g>"
+action = "file_info"
+desc = "Show the file name, modified state and line count"
+status = "implemented"
+vim_default = true
+
+[[normal.file]]
+key = "g<C-g>"
+action = "cursor_position_info"
+desc = "Show the cursor position in columns, lines, words and bytes"
+status = "implemented"
+vim_default = true
+
+[[normal.file]]
 key = "[b"
 action = "buffer_prev"
 desc = "Go to the previous buffer, count moves several"
@@ -96,6 +110,20 @@ vim_default = true
 key = "]b"
 action = "buffer_next"
 desc = "Go to the next buffer, count moves several"
+status = "implemented"
+vim_default = true
+
+[[normal.file]]
+key = "[B"
+action = "buffer_first"
+desc = "Go to the first buffer or the buffer at the counted position"
+status = "implemented"
+vim_default = true
+
+[[normal.file]]
+key = "]B"
+action = "buffer_last"
+desc = "Go to the last buffer or the buffer at the counted position"
 status = "implemented"
 vim_default = true
 
@@ -181,6 +209,13 @@ status = "implemented"
 vim_default = true
 
 [[normal.movement]]
+key = "<Home>"
+action = "line_start"
+desc = "Move to start of line (same as 0)"
+status = "implemented"
+vim_default = true
+
+[[normal.movement]]
 key = "^"
 action = "first_non_blank"
 desc = "Move to first non-blank character"
@@ -198,6 +233,13 @@ vim_default = true
 key = "$"
 action = "line_end"
 desc = "Move to end of line"
+status = "implemented"
+vim_default = true
+
+[[normal.movement]]
+key = "<End>"
+action = "line_end"
+desc = "Move to end of line (same as $)"
 status = "implemented"
 vim_default = true
 
@@ -392,9 +434,23 @@ status = "implemented"
 vim_default = true
 
 [[normal.scroll]]
+key = "<PageDown>"
+action = "page_down"
+desc = "Scroll page down (same as Ctrl+f)"
+status = "implemented"
+vim_default = true
+
+[[normal.scroll]]
 key = "<C-b>"
 action = "page_up"
 desc = "Scroll page up"
+status = "implemented"
+vim_default = true
+
+[[normal.scroll]]
+key = "<PageUp>"
+action = "page_up"
+desc = "Scroll page up (same as Ctrl+b)"
 status = "implemented"
 vim_default = true
 
@@ -708,6 +764,13 @@ status = "implemented"
 vim_default = true
 
 [[normal.editing]]
+key = "<Del>"
+action = "delete_char"
+desc = "Delete character under cursor or remove the last digit of a pending count"
+status = "implemented"
+vim_default = true
+
+[[normal.editing]]
 key = "X"
 action = "delete_char_before"
 desc = "Delete character before cursor"
@@ -979,6 +1042,13 @@ vim_default = true
 key = "q{a-z}"
 action = "record_macro"
 desc = "Start recording macro into register"
+status = "implemented"
+vim_default = true
+
+[[normal.macros]]
+key = "q{A-Z}"
+action = "append_macro"
+desc = "Record and append to the macro in the lowercase register"
 status = "implemented"
 vim_default = true
 
@@ -1850,6 +1920,20 @@ vim_default = true
 key = "P"
 action = "paste_over_selection_keep_register"
 desc = "Paste over selection without changing the register"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "*"
+action = "search_selection_forward"
+desc = "Search forward for the selected text"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "#"
+action = "search_selection_backward"
+desc = "Search backward for the selected text"
 status = "implemented"
 vim_default = true
 
@@ -2727,6 +2811,41 @@ vim_default = true
 key = "<C-e>"
 action = "search_prompt_end"
 desc = "Move to end of search input"
+status = "implemented"
+vim_default = true
+
+[[search.editing]]
+key = "<C-g>"
+action = "search_prompt_step_forward"
+desc = "Step to the next match without leaving the search prompt"
+status = "implemented"
+vim_default = true
+
+[[search.editing]]
+key = "<C-t>"
+action = "search_prompt_step_backward"
+desc = "Step to the previous match without leaving the search prompt"
+status = "implemented"
+vim_default = true
+
+[[search.editing]]
+key = "<Home>"
+action = "search_prompt_begin"
+desc = "Move to beginning of search input"
+status = "implemented"
+vim_default = true
+
+[[search.editing]]
+key = "<End>"
+action = "search_prompt_end"
+desc = "Move to end of search input"
+status = "implemented"
+vim_default = true
+
+[[search.editing]]
+key = "<Del>"
+action = "search_prompt_delete_char"
+desc = "Delete the character under the cursor"
 status = "implemented"
 vim_default = true
 

@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **390 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **137 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **250 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 221 verified against real Neovim (v0.11.3) by the Vim oracle
-  - 28 protected by focused Nevi regression tests
+- **408 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **119 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **260 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 222 verified against real Neovim (v0.11.3) by the Vim oracle
+  - 37 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **786 oracle cases**: motions (173), editing (262), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (51), text-objects (30), undo-redo (2), viewport (16), visual (64)
+- **825 oracle cases**: motions (169), editing (274), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (68), text-objects (30), undo-redo (2), viewport (16), visual (78)
 - **0 tracked coverage gaps**
-- **276 of 495 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **282 of 508 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -133,6 +133,7 @@ claim protection.
 | `cG` | Change through the end of the buffer | `cG changes to the end of the buffer` |
 | `caw` | Change around word | `change around word` |
 | `q{a-z}` | Record macro into register | `record and play macro` |
+| `q{A-Z}` | Append to macro in register | `uppercase register appends to the macro` |
 | `q` | Stop recording | `record and play macro` |
 | `@{a-z}` | Play macro from register | `record and play macro` |
 | `@@` | Replay last executed macro | `replay last macro` |
@@ -177,6 +178,8 @@ claim protection.
 | `C` | Change the selected lines (or to line end in block mode) | `visual block C changes from left edge to line end across block` |
 | `R` | Change the selected lines | `visual block R changes whole lines` |
 | `P` | Paste over selection without changing the register | `visual uppercase P charwise keeps unnamed register` |
+| `*` | Search forward for the selected text | `visual star searches forward for the selection` |
+| `#` | Search backward for the selected text | `visual hash searches backward for the selection` |
 | `iw` | Inner/around word objects | `delete inner word` |
 | `iW` | Inner/around WORD objects | `delete inner big word` |
 | `i"` | Inner/around double-quote objects | `change inner double quotes from before the string` |
@@ -265,12 +268,21 @@ Nevi-owned behavior with no Vim equivalent to compare against.
 | Keybind | Behavior | Test |
 |---------|----------|----|
 | `<C-c>` | Cancel pending input or show exit guidance | `normal_ctrl_c_stays_open_and_shows_exit_guidance` |
+| `<Home>` | Move to start of line, same as 0 | `home_moves_to_line_start_like_zero` |
+| `<End>` | Move to end of line, same as $ | `end_moves_to_line_end_like_dollar` |
+| `<PageDown>` | Scroll page down, same as Ctrl+f | `page_down_scrolls_like_ctrl_f` |
+| `<PageUp>` | Scroll page up, same as Ctrl+b | `page_up_scrolls_like_ctrl_b` |
+| `<Del>` | Delete character under cursor, or drop the last digit of a pending count | `delete_removes_the_character_under_the_cursor_like_x` |
 | `ZZ` | Save if modified and quit | `normal_zz_writes_modified_file_and_quits` |
 | `ZQ` | Quit without saving | `normal_zq_quits_without_saving` |
 | `<C-^>` | Switch to the alternate buffer | `normal_ctrl_caret_toggles_between_the_last_two_buffers` |
 | `<C-z>` | Suspend to the shell, like :stop | `ctrl_z_in_normal_mode_asks_to_suspend` |
+| `<C-g>` | Show the file name, modified state and line count | `ctrl_g_shows_file_name_modified_state_and_line_count` |
+| `g Ctrl+g` | Show the cursor position in columns, lines, words and bytes | `g_ctrl_g_shows_cursor_position_in_words_and_bytes` |
 | `[b` | Go to the previous buffer | `bracket_b_cycles_buffers_with_a_count` |
 | `]b` | Go to the next buffer | `bracket_b_cycles_buffers_with_a_count` |
+| `[B` | Go to the first buffer or the buffer at the counted position | `bracket_capital_b_and_ex_commands_jump_to_first_and_last_buffer` |
+| `]B` | Go to the last buffer or the buffer at the counted position | `bracket_capital_b_and_ex_commands_jump_to_first_and_last_buffer` |
 | `]m` | Move to next method/function start (tree-sitter) | `method_motion_jumps_between_function_starts` |
 | `[m` | Move to previous method/function start (tree-sitter) | `method_motion_jumps_between_function_starts` |
 | `]M` | Move to next method/function end (tree-sitter) | `method_motion_ends_land_on_closing_brace` |
@@ -313,7 +325,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>219 untracked rows</summary>
+<summary>226 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -325,6 +337,10 @@ rows may already be covered compositionally.)
 | `>{motion}` | Indent with motion (e.g., `>j` indents current and next line) |
 | `<{motion}` | Dedent with motion |
 | `==` | Auto-indent current line |
+| `Home` | Move to beginning of search input |
+| `End` | Move to end of search input |
+| `Del` | Delete the character under the cursor, or the one before it at the end of the pattern, where it acts like `Backspace` |
+| `Ctrl+t` | Step to the previous match, without leaving the prompt |
 | `Up` | Navigate to previous search history entry |
 | `Down` | Navigate to next search history entry |
 | `m{A-Z}` | Set global mark (works across files) |
@@ -482,6 +498,8 @@ rows may already be covered compositionally.)
 | `:Explore` / `:Ex` | Open file explorer |
 | `:bn` / `:bnext` / `:n` / `:next` | Next buffer |
 | `:bp` / `:bprev` / `:N` / `:prev` | Previous buffer |
+| `:bfirst` / `:bf` / `:brewind` / `:br` | First buffer |
+| `:blast` | Last buffer |
 | `:bd` / `:bdelete` | Close current buffer (fails if unsaved) |
 | `:bd!` / `:bdelete!` | Force close current buffer |
 | `:vs` / `:vsplit` | Vertical split |
@@ -505,6 +523,7 @@ rows may already be covered compositionally.)
 | `:set relativenumber` / `:set rnu` | Relative line numbers, with the same `no`, `!`, and `inv` forms |
 | `:set wrap` | Soft wrap, with the same `no`, `!`, and `inv` forms |
 | `:set cursorline` / `:set cul` | Highlight the cursor row, with the same `no`, `!`, and `inv` forms |
+| `:set bufferline` / `:set nobufferline` | Show or hide the bufferline for the session, with the same `!` and `inv` forms |
 | `:set tabstop={n}` / `:set ts={n}` | Tab width |
 | `:set scrolloff={n}` / `:set so={n}` | Lines kept visible above and below the cursor |
 | `:set fillchars=eob:{c}` / `:set fcs=...` | Character drawn on rows past the end of the file, like `eob:~`. `eob:\ ` is a blank, and `:set fcs=` goes back to the UI style's default |
