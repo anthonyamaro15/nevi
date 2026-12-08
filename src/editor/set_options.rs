@@ -20,10 +20,11 @@ pub enum SetOption {
     SignColumn,
     FillChars,
     Mouse,
+    BufferLine,
 }
 
 impl SetOption {
-    pub(crate) const ALL: [SetOption; 9] = [
+    pub(crate) const ALL: [SetOption; 10] = [
         SetOption::Number,
         SetOption::RelativeNumber,
         SetOption::Wrap,
@@ -33,6 +34,7 @@ impl SetOption {
         SetOption::SignColumn,
         SetOption::FillChars,
         SetOption::Mouse,
+        SetOption::BufferLine,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -46,6 +48,7 @@ impl SetOption {
             SetOption::SignColumn => "signcolumn",
             SetOption::FillChars => "fillchars",
             SetOption::Mouse => "mouse",
+            SetOption::BufferLine => "bufferline",
         }
     }
 
@@ -59,7 +62,7 @@ impl SetOption {
             SetOption::ScrollOff => Some("so"),
             SetOption::SignColumn => Some("scl"),
             SetOption::FillChars => Some("fcs"),
-            SetOption::Wrap | SetOption::Mouse => None,
+            SetOption::Wrap | SetOption::Mouse | SetOption::BufferLine => None,
         }
     }
 
@@ -80,6 +83,7 @@ impl SetOption {
             SetOption::Wrap => Some(&mut settings.wrap),
             SetOption::CursorLine => Some(&mut settings.cursor_line),
             SetOption::Mouse => Some(&mut settings.mouse),
+            SetOption::BufferLine => Some(&mut settings.bufferline),
             SetOption::TabStop
             | SetOption::ScrollOff
             | SetOption::SignColumn
@@ -110,6 +114,7 @@ impl SetOption {
             SetOption::Wrap => on_off(settings.wrap),
             SetOption::CursorLine => on_off(settings.cursor_line),
             SetOption::Mouse => on_off(settings.mouse),
+            SetOption::BufferLine => on_off(settings.bufferline),
             SetOption::TabStop => editor.get_effective_tab_width().to_string(),
             SetOption::ScrollOff => settings.scroll_off.to_string(),
             SetOption::SignColumn => settings.sign_column.as_str().to_string(),
@@ -134,6 +139,7 @@ impl SetOption {
             SetOption::RelativeNumber => flag(settings.relative_numbers),
             SetOption::Wrap => flag(settings.wrap),
             SetOption::CursorLine => flag(settings.cursor_line),
+            SetOption::BufferLine => flag(settings.bufferline),
             SetOption::TabStop => format!("  {name}={}", editor.get_effective_tab_width()),
             SetOption::ScrollOff => format!("  {name}={}", settings.scroll_off),
             SetOption::SignColumn => format!("  {name}={}", settings.sign_column.as_str()),
@@ -152,6 +158,7 @@ impl Editor {
         let mut shown = Vec::new();
         let mut changed = false;
         let mut result = Ok(());
+        let bufferline = self.settings.editor.bufferline;
 
         for word in set_words(args) {
             match self.set_option_word(&word) {
@@ -164,6 +171,11 @@ impl Editor {
             }
         }
 
+        if self.settings.editor.bufferline != bufferline {
+            // The bar takes the top row, so every pane moves and loses or
+            // gains a row.
+            self.update_pane_rects();
+        }
         if changed {
             // Most of these move or resize the text area: the gutter, the
             // wrap, the tab width, the scroll margin. The offsets were
@@ -254,7 +266,8 @@ impl Editor {
             SetOption::Number
             | SetOption::RelativeNumber
             | SetOption::Wrap
-            | SetOption::CursorLine => return Err(format!("Invalid argument: {word}")),
+            | SetOption::CursorLine
+            | SetOption::BufferLine => return Err(format!("Invalid argument: {word}")),
         }
         Ok(())
     }
@@ -340,7 +353,7 @@ mod tests {
     #[test]
     fn flags_take_every_vim_form_under_both_names() {
         type Field = fn(&Editor) -> bool;
-        let flags: [(&str, Field); 7] = [
+        let flags: [(&str, Field); 8] = [
             ("number", |e| e.settings.editor.line_numbers),
             ("nu", |e| e.settings.editor.line_numbers),
             ("relativenumber", |e| e.settings.editor.relative_numbers),
@@ -348,6 +361,7 @@ mod tests {
             ("wrap", |e| e.settings.editor.wrap),
             ("cursorline", |e| e.settings.editor.cursor_line),
             ("cul", |e| e.settings.editor.cursor_line),
+            ("bufferline", |e| e.settings.editor.bufferline),
         ];
         for (name, field) in flags {
             let mut editor = editor();

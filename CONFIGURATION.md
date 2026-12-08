@@ -41,7 +41,7 @@ until you set it. Every key below is optional.
 |-----|---------|-------|
 | `tab_width` | `4` | Spaces per tab. Override per language in `languages.toml`. |
 | `line_numbers` | `true` | Show line numbers |
-| `bufferline` | `false` | Show the bufferline |
+| `bufferline` | `false` | Show the bufferline. `:set bufferline` and `:set nobufferline` switch it for the session. |
 | `relative_numbers` | `false` | Relative line numbers |
 | `sign_column` | `"yes"` | Git and diagnostic gutter. `"auto"` shows it only while a sign exists, like nvim. `"no"` hides it. `:set signcolumn=auto` switches it at runtime. |
 | `fillchars` | unset | Vim's `fillchars`, only the `eob` item: the character drawn at the left edge of each window on rows past the end of the file. Unset, rich mode leaves those rows blank and minimal mode draws `~`. `"eob:~"` gives Vim's look in either style, and `"eob: "` (a plain space, no backslash) blanks it. Nvim's other items, such as `vert:|`, are accepted so a copied value still loads, but only `eob` is drawn. |
@@ -60,9 +60,9 @@ until you set it. Every key below is optional.
 `:set` changes some of these until you quit, with Vim's option names:
 `number` (`nu`), `relativenumber` (`rnu`), `wrap`, `cursorline` (`cul`),
 `tabstop` (`ts`), `scrolloff` (`so`), `signcolumn` (`scl`), `fillchars`
-(`fcs`), and `mouse`. For example `:set nonu`, `:set wrap!`, `:set ts=2`,
-`:set fcs=eob:~`, or `:set so?` to see a value. Like Vim, a backslash keeps a
-space in a value: `:set fcs=eob:\ ` blanks the filler.
+(`fcs`), `mouse`, and `bufferline`. For example `:set nonu`, `:set wrap!`,
+`:set ts=2`, `:set fcs=eob:~`, or `:set so?` to see a value. Like Vim, a
+backslash keeps a space in a value: `:set fcs=eob:\ ` blanks the filler.
 `:set tabstop` also changes the width `languages.toml` gives the current
 file's language.
 
