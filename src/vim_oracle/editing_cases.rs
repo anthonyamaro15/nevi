@@ -689,6 +689,21 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         initial_text: "abcdefgh\n",
         keys: "qaxqqaq@a",
     },
+    OracleCase {
+        name: "uppercase register appends to the macro",
+        initial_text: "abcdefgh\n",
+        keys: "qaxqqAlq@a",
+    },
+    OracleCase {
+        name: "uppercase register records into an empty macro",
+        initial_text: "abcdefgh\n",
+        keys: "qAxq@a",
+    },
+    OracleCase {
+        name: "empty uppercase recording keeps the macro",
+        initial_text: "abcdefgh\n",
+        keys: "qaxqqAq@a",
+    },
     // Registers, observed by pasting back.
     OracleCase {
         name: "named register yank and paste",

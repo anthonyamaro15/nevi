@@ -4,6 +4,7 @@
 
 ### Vim Compatibility
 
+- `q{A-Z}` records into an uppercase register and appends the keys to the macro in the lowercase one, like Neovim: after `qa` `x` `q`, pressing `qA` `l` `q` makes `@a` delete a character and then move right. With macro `a` empty, `qA` records it from scratch, and an empty `qAq` leaves it as it was. (#490) Verified against real Neovim.
 - Moving the cursor with an arrow key in Insert mode starts a new undo step, like Neovim, so `u` takes back only the text typed after the arrow. On `abc`, `iX<Right>Y<Esc>u` gives `Xabc` and a second `u` gives `abc`. Before, the whole insert was one undo step. An arrow that cannot move, such as `Right` at the end of the line, does not split the step. (#508) Verified against real Neovim.
 - `*` and `#` in Visual mode search forward and backward for the selected text, like Neovim's defaults. The text is matched as plain text, also inside longer words, Visual mode ends with the cursor on the match, and `n` and `N` continue with the same text. A count skips that many matches, and the unnamed register is left alone. A selection that spans lines is not searched yet. (#495) Verified against real Neovim.
 - `Home`, `End`, `PageUp`, `PageDown` and `Del` now work in Normal mode. The navigation keys act like `0`, `$`, `Ctrl+b` and `Ctrl+f`, respectively (`d` then `End` is `d$`). `Del` takes no count. It removes the last digit of a pending count, including after an operator, or deletes one character under the cursor when no count is pending. `Backspace` is not mapped yet. (#471) Verified against real Neovim.
