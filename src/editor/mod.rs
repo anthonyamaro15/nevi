@@ -7086,12 +7086,10 @@ impl Editor {
             return false;
         }
 
-        let Some(loc) = self.jump_list.go_back_steps(
-            current_path,
-            current_line,
-            current_col,
-            count,
-        ) else {
+        let Some(loc) =
+            self.jump_list
+                .go_back_steps(current_path, current_line, current_col, count)
+        else {
             return false;
         };
         self.jump_to_list_location(loc)
@@ -13319,7 +13317,7 @@ mod tests {
     mod special_marks;
     mod viewport_scroll;
 
-    use super::{Editor, JumpList, Mode, SearchDirection, SplitLayout};
+    use super::{Editor, JumpList, JumpLocation, Mode, SearchDirection, SplitLayout};
     use crate::input::Motion;
     use crate::lsp::types::{
         CodeActionItem, CompletionItem, CompletionKind, Diagnostic, DiagnosticSeverity, TextEdit,
@@ -13668,7 +13666,7 @@ mod tests {
         editor.search.input = "foo".to_string();
         editor.execute_search();
         assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
-        assert!(editor.jump_back());
+        assert!(editor.jump_back(1));
         assert_eq!((editor.cursor.line, editor.cursor.col), (0, 1));
 
         editor.cursor.line = 2;
@@ -13677,14 +13675,14 @@ mod tests {
         editor.search.input = "foo".to_string();
         editor.execute_search();
         assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
-        assert!(editor.jump_back());
+        assert!(editor.jump_back(1));
         assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
 
         editor.cursor.line = 1;
         editor.cursor.col = 0;
         editor.search_word_forward();
         assert_eq!((editor.cursor.line, editor.cursor.col), (2, 4));
-        assert!(editor.jump_back());
+        assert!(editor.jump_back(1));
         assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
     }
 
@@ -13700,7 +13698,7 @@ mod tests {
 
         editor.search_next(1);
         editor.search_prev(1);
-        assert!(editor.jump_back());
+        assert!(editor.jump_back(1));
         assert_eq!((editor.cursor.line, editor.cursor.col), (0, 0));
 
         // A count that wraps back to the start does not move either.
@@ -13714,7 +13712,7 @@ mod tests {
         // A counted `n` that moves records one jump, from before the move.
         editor.search_next(3);
         assert_eq!((editor.cursor.line, editor.cursor.col), (3, 0));
-        assert!(editor.jump_back());
+        assert!(editor.jump_back(1));
         assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
     }
 
@@ -13742,7 +13740,7 @@ six
         editor.search.input = "zzz".to_string();
         editor.execute_search();
         assert_eq!(editor.cursor.line, 2);
-        assert!(editor.jump_back());
+        assert!(editor.jump_back(1));
         assert_eq!((editor.cursor.line, editor.cursor.col), (0, 0));
     }
 

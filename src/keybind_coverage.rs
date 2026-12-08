@@ -1151,7 +1151,10 @@ mod tests {
             "jump list forward count too large does nothing",
             "jump list count too large does nothing",
         ] {
-            assert!(vim_oracle::has_oracle_case(name), "missing oracle case `{name}`");
+            assert!(
+                vim_oracle::has_oracle_case(name),
+                "missing oracle case `{name}`"
+            );
         }
     }
 
