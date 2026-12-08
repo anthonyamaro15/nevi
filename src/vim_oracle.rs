@@ -1006,6 +1006,11 @@ const MOTION_CASES: &[OracleCase] = &[
         keys: "2G4G6G<C-o><C-o><C-o>2<C-i>",
     },
     OracleCase {
+        name: "jump list forward count too large does nothing",
+        initial_text: "1\n2\n3\n4\n5\n6\n",
+        keys: "2G4G6G<C-o>2<C-i>",
+    },
+    OracleCase {
         name: "jump list count too large does nothing",
         initial_text: "1\n2\n3\n4\n5\n6\n",
         keys: "3G5G9<C-o>",

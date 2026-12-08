@@ -1081,6 +1081,19 @@ mod tests {
     }
 
     #[test]
+    fn jump_list_counted_oracle_cases_exist() {
+        for name in [
+            "jump list older position with count",
+            "jump list older position with large count",
+            "jump list newer position with count",
+            "jump list forward count too large does nothing",
+            "jump list count too large does nothing",
+        ] {
+            assert!(vim_oracle::has_oracle_case(name), "missing oracle case `{name}`");
+        }
+    }
+
+    #[test]
     fn inventory_tracks_high_value_supported_default_keybinds() {
         let required = [
             (KeybindMode::Normal, "h"),
