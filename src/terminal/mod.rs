@@ -19753,7 +19753,8 @@ mod tests {
 
     #[test]
     fn bracket_capital_d_does_not_move_forward_past_the_cursor() {
-        let (mut editor, root) = editor_with_three_diagnostics("nevi_bracket_capital_d_no_wrap_back");
+        let (mut editor, root) =
+            editor_with_three_diagnostics("nevi_bracket_capital_d_no_wrap_back");
 
         // On the first diagnostic and before it, `[D` stays put, as in Neovim.
         for (line, col) in [(0, 4), (0, 2), (0, 0)] {
