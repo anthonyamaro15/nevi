@@ -3202,25 +3202,31 @@ impl Editor {
         }
     }
 
-    /// Go to the first diagnostic in the buffer
-    /// Returns false if the buffer has no diagnostics
+    /// Go to the first diagnostic in the buffer, if it starts before the cursor.
+    /// Like Neovim's `[D`, this never wraps, so it never moves forward.
+    /// Returns false if the cursor did not move
     pub fn goto_first_diagnostic(&mut self) -> bool {
+        let cursor = (self.cursor.line, self.cursor.col);
         let target = self
             .current_diagnostics()
             .iter()
             .map(|d| (d.line, d.col_start))
-            .min();
+            .min()
+            .filter(|&pos| pos < cursor);
         self.goto_diagnostic_position(target)
     }
 
-    /// Go to the last diagnostic in the buffer
-    /// Returns false if the buffer has no diagnostics
+    /// Go to the last diagnostic in the buffer, if it starts after the cursor.
+    /// Like Neovim's `]D`, this never wraps, so it never moves back.
+    /// Returns false if the cursor did not move
     pub fn goto_last_diagnostic(&mut self) -> bool {
+        let cursor = (self.cursor.line, self.cursor.col);
         let target = self
             .current_diagnostics()
             .iter()
             .map(|d| (d.line, d.col_start))
-            .max();
+            .max()
+            .filter(|&pos| pos > cursor);
         self.goto_diagnostic_position(target)
     }
 

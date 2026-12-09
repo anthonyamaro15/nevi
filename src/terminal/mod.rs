@@ -7697,8 +7697,11 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
                     };
                     editor.set_status(format!("{}: {}", prefix, diag.message));
                 }
-            } else {
+            } else if editor.current_diagnostics().is_empty() {
                 editor.set_status("No diagnostics");
+            } else {
+                // Only `[D` and `]D` get here: `[d` and `]d` wrap.
+                editor.set_status("No more valid diagnostics to move to");
             }
         }
 
@@ -19708,33 +19711,67 @@ mod tests {
         assert_eq!((editor.cursor.line, editor.cursor.col), (2, 5), "]D");
         assert_eq!(editor.status_message.as_deref(), Some("Hint: diagnostic"));
 
-        // Already on the last diagnostic: `]D` does not wrap.
-        handle_key(&mut editor, key(']'));
-        handle_key(&mut editor, shift_key('D'));
-        assert_eq!(
-            (editor.cursor.line, editor.cursor.col),
-            (2, 5),
-            "]D on last"
-        );
-
         handle_key(&mut editor, key('['));
         handle_key(&mut editor, shift_key('D'));
         assert_eq!((editor.cursor.line, editor.cursor.col), (0, 4), "[D");
         assert_eq!(editor.status_message.as_deref(), Some("Error: diagnostic"));
-
-        handle_key(&mut editor, key('['));
-        handle_key(&mut editor, shift_key('D'));
-        assert_eq!(
-            (editor.cursor.line, editor.cursor.col),
-            (0, 4),
-            "[D on first"
-        );
 
         // A count is ignored, as in Neovim.
         handle_key(&mut editor, key('2'));
         handle_key(&mut editor, key(']'));
         handle_key(&mut editor, shift_key('D'));
         assert_eq!((editor.cursor.line, editor.cursor.col), (2, 5), "2]D");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bracket_capital_d_does_not_move_back_past_the_cursor() {
+        let (mut editor, root) = editor_with_three_diagnostics("nevi_bracket_capital_d_no_wrap");
+
+        // On the last diagnostic, after it on the same line, and on a later
+        // line, `]D` stays put, as in Neovim.
+        for (line, col) in [(2, 5), (2, 7), (3, 0)] {
+            editor.cursor.line = line;
+            editor.cursor.col = col;
+            editor.clear_status();
+            handle_key(&mut editor, key(']'));
+            handle_key(&mut editor, shift_key('D'));
+            assert_eq!(
+                (editor.cursor.line, editor.cursor.col),
+                (line, col),
+                "]D from {line}:{col}"
+            );
+            assert_eq!(
+                editor.status_message.as_deref(),
+                Some("No more valid diagnostics to move to")
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bracket_capital_d_does_not_move_forward_past_the_cursor() {
+        let (mut editor, root) = editor_with_three_diagnostics("nevi_bracket_capital_d_no_wrap_back");
+
+        // On the first diagnostic and before it, `[D` stays put, as in Neovim.
+        for (line, col) in [(0, 4), (0, 2), (0, 0)] {
+            editor.cursor.line = line;
+            editor.cursor.col = col;
+            editor.clear_status();
+            handle_key(&mut editor, key('['));
+            handle_key(&mut editor, shift_key('D'));
+            assert_eq!(
+                (editor.cursor.line, editor.cursor.col),
+                (line, col),
+                "[D from {line}:{col}"
+            );
+            assert_eq!(
+                editor.status_message.as_deref(),
+                Some("No more valid diagnostics to move to")
+            );
+        }
 
         let _ = std::fs::remove_dir_all(&root);
     }
