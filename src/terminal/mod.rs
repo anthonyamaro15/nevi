@@ -8229,9 +8229,16 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
                 _ => {}
             }
 
-            // A real move ends the insertion for dot repeat. A blocked arrow
-            // does not split it, and neither arrow should be replayed.
+            // A real move ends the insertion for dot repeat and starts a new
+            // undo step, as in Neovim. A blocked arrow does not split either,
+            // and neither arrow should be replayed.
             if editor.cursor != previous {
+                editor
+                    .undo_stack
+                    .end_undo_group(previous.line, previous.col);
+                editor
+                    .undo_stack
+                    .begin_undo_group(editor.cursor.line, editor.cursor.col);
                 editor.drop_insert_repeat_count();
                 editor
                     .dot_repeat
@@ -8756,6 +8763,25 @@ fn handle_search_mode(editor: &mut Editor, key: KeyEvent) {
         }
         (KeyModifiers::CONTROL, KeyCode::Char('e')) => {
             editor.search.move_to_end();
+        }
+        // The named keys do what Ctrl+b and Ctrl+e do, and <Del> removes the
+        // character under the prompt cursor (`:h c_<Del>`). The `:` command
+        // line has always honoured them; the `/` prompt did not.
+        (KeyModifiers::NONE, KeyCode::Home) => {
+            editor.search.move_to_start();
+        }
+        (KeyModifiers::NONE, KeyCode::End) => {
+            editor.search.move_to_end();
+        }
+        // `:h c_<Del>`: the key deletes the character under the prompt cursor,
+        // or the one before it at the end of the pattern, where it is the same
+        // edit <BS> makes. On an empty prompt it closes the search like <BS>.
+        (KeyModifiers::NONE, KeyCode::Delete) => {
+            if editor.search.input.is_empty() {
+                editor.exit_search_mode();
+            } else if editor.search.delete_char_at() {
+                editor.update_incremental_search();
+            }
         }
         (KeyModifiers::NONE, KeyCode::Up) => {
             editor.search.history_prev();

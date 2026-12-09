@@ -349,8 +349,11 @@ While typing a `/` or `?` search prompt.
 |-----|--------|
 | `Ctrl+b` | Move to beginning of search input |
 | `Ctrl+e` | Move to end of search input |
+| `Home` | Move to beginning of search input |
+| `End` | Move to end of search input |
 | `Ctrl+w` | Delete word before cursor |
 | `Ctrl+u` | Delete from cursor to beginning of search input |
+| `Del` | Delete the character under the cursor, or the one before it at the end of the pattern, where it acts like `Backspace` |
 | `Ctrl+r {reg}` | Insert register contents |
 | `Ctrl+g` | Step to the next match, without leaving the prompt |
 | `Ctrl+t` | Step to the previous match, without leaving the prompt |
@@ -389,6 +392,7 @@ Record and replay sequences of commands.
 | Key | Action |
 |-----|--------|
 | `q{a-z}` | Start recording macro into register |
+| `q{A-Z}` | Record and append to the macro in the lowercase register |
 | `q` | Stop recording (when recording) |
 | `@{a-z}` | Play macro from register |
 | `@@` | Replay last executed macro |
@@ -1009,6 +1013,7 @@ for example `:ProjectReplace#/api/v1#/api/v2#g`.
 | `:set relativenumber` / `:set rnu` | Relative line numbers, with the same `no`, `!`, and `inv` forms |
 | `:set wrap` | Soft wrap, with the same `no`, `!`, and `inv` forms |
 | `:set cursorline` / `:set cul` | Highlight the cursor row, with the same `no`, `!`, and `inv` forms |
+| `:set bufferline` / `:set nobufferline` | Show or hide the bufferline for the session, with the same `!` and `inv` forms |
 | `:set tabstop={n}` / `:set ts={n}` | Tab width |
 | `:set scrolloff={n}` / `:set so={n}` | Lines kept visible above and below the cursor |
 | `:set fillchars=eob:{c}` / `:set fcs=...` | Character drawn on rows past the end of the file, like `eob:~`. `eob:\ ` is a blank, and `:set fcs=` goes back to the UI style's default |

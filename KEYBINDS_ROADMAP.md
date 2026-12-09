@@ -89,15 +89,6 @@ immediately. The ones most hands reach for first:
 | `Ctrl+j` | Start a new line, same as `Enter` |
 | `Ctrl+Left` / `Ctrl+Right` | Move one word left / right. Today they move one column |
 
-#### Search
-
-These apply while typing a pattern after `/` or `?`.
-
-| Keybind | Planned behavior |
-|---------|------------------|
-| `Home` / `End` | Move to the start / end of the pattern |
-| `Del` | Delete the character under the cursor |
-
 #### Visual Mode
 
 | Keybind | Planned behavior |

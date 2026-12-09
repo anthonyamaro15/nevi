@@ -1046,6 +1046,13 @@ status = "implemented"
 vim_default = true
 
 [[normal.macros]]
+key = "q{A-Z}"
+action = "append_macro"
+desc = "Record and append to the macro in the lowercase register"
+status = "implemented"
+vim_default = true
+
+[[normal.macros]]
 key = "q"
 action = "stop_recording"
 desc = "Stop recording macro (when recording)"
@@ -2839,6 +2846,27 @@ vim_default = true
 key = "<C-t>"
 action = "search_prompt_step_backward"
 desc = "Step to the previous match without leaving the search prompt"
+status = "implemented"
+vim_default = true
+
+[[search.editing]]
+key = "<Home>"
+action = "search_prompt_begin"
+desc = "Move to beginning of search input"
+status = "implemented"
+vim_default = true
+
+[[search.editing]]
+key = "<End>"
+action = "search_prompt_end"
+desc = "Move to end of search input"
+status = "implemented"
+vim_default = true
+
+[[search.editing]]
+key = "<Del>"
+action = "search_prompt_delete_char"
+desc = "Delete the character under the cursor"
 status = "implemented"
 vim_default = true
 

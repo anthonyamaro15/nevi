@@ -10,13 +10,13 @@ the test suite enforces, so it cannot drift from what is actually verified.
 ## Summary
 
 - **408 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **119 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **262 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 221 verified against real Neovim (v0.11.3) by the Vim oracle
-  - 40 protected by focused Nevi regression tests
+- **260 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 222 verified against real Neovim (v0.11.3) by the Vim oracle
+  - 37 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **809 oracle cases**: motions (169), editing (264), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (62), text-objects (30), undo-redo (2), viewport (16), visual (78)
+- **825 oracle cases**: motions (169), editing (274), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (68), text-objects (30), undo-redo (2), viewport (16), visual (78)
 - **0 tracked coverage gaps**
-- **283 of 505 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **282 of 508 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -131,6 +131,7 @@ claim protection.
 | `cG` | Change through the end of the buffer | `cG changes to the end of the buffer` |
 | `caw` | Change around word | `change around word` |
 | `q{a-z}` | Record macro into register | `record and play macro` |
+| `q{A-Z}` | Append to macro in register | `uppercase register appends to the macro` |
 | `q` | Stop recording | `record and play macro` |
 | `@{a-z}` | Play macro from register | `record and play macro` |
 | `@@` | Replay last executed macro | `replay last macro` |
@@ -299,9 +300,6 @@ Nevi-owned behavior with no Vim equivalent to compare against.
 | `<C-w>n` | Open a new window with an empty buffer | `normal_ctrl_w_n_opens_an_empty_buffer_in_a_new_window` |
 | `<C-w>t` | Move to the top-left window | `normal_ctrl_w_t_and_b_go_to_the_first_and_last_window` |
 | `<C-w>b` | Move to the bottom-right window | `normal_ctrl_w_t_and_b_go_to_the_first_and_last_window` |
-| `<C-w>d` | Show the diagnostics for the cursor line in a floating window | `normal_ctrl_w_d_opens_the_diagnostic_float` |
-| `[D` | Go to the first diagnostic in the buffer | `bracket_capital_d_jumps_to_first_and_last_diagnostic` |
-| `]D` | Go to the last diagnostic in the buffer | `bracket_capital_d_jumps_to_first_and_last_diagnostic` |
 | `1-9 (start screen)` | Open the numbered start screen entry | `dashboard_digit_opens_numbered_entry_via_key` |
 | `h1-h9 (start screen)` | Jump to the numbered harpoon slot from the start screen | `dashboard_h_digit_opens_harpoon_slot` |
 
@@ -325,7 +323,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>222 untracked rows</summary>
+<summary>226 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -337,6 +335,9 @@ rows may already be covered compositionally.)
 | `>{motion}` | Indent with motion (e.g., `>j` indents current and next line) |
 | `<{motion}` | Dedent with motion |
 | `==` | Auto-indent current line |
+| `Home` | Move to beginning of search input |
+| `End` | Move to end of search input |
+| `Del` | Delete the character under the cursor, or the one before it at the end of the pattern, where it acts like `Backspace` |
 | `Ctrl+t` | Step to the previous match, without leaving the prompt |
 | `Up` | Navigate to previous search history entry |
 | `Down` | Navigate to next search history entry |
@@ -520,6 +521,7 @@ rows may already be covered compositionally.)
 | `:set relativenumber` / `:set rnu` | Relative line numbers, with the same `no`, `!`, and `inv` forms |
 | `:set wrap` | Soft wrap, with the same `no`, `!`, and `inv` forms |
 | `:set cursorline` / `:set cul` | Highlight the cursor row, with the same `no`, `!`, and `inv` forms |
+| `:set bufferline` / `:set nobufferline` | Show or hide the bufferline for the session, with the same `!` and `inv` forms |
 | `:set tabstop={n}` / `:set ts={n}` | Tab width |
 | `:set scrolloff={n}` / `:set so={n}` | Lines kept visible above and below the cursor |
 | `:set fillchars=eob:{c}` / `:set fcs=...` | Character drawn on rows past the end of the file, like `eob:~`. `eob:\ ` is a blank, and `:set fcs=` goes back to the UI style's default |
