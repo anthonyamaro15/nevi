@@ -4541,8 +4541,14 @@ impl Editor {
                 }
             }
             SplitLayout::Horizontal => {
-                // Stacked panes
-                let heights = Self::split_lengths_by_weights(text_height, &weights);
+                // Stacked panes, with a row for the separator below each pane
+                // but the last, so the separator doesn't cover the first line
+                // of the pane under it.
+                let separator_rows = num_panes - 1;
+                let heights = Self::split_lengths_by_weights(
+                    text_height.saturating_sub(separator_rows),
+                    &weights,
+                );
 
                 let mut y = bufferline_offset;
                 for (pane, h) in self.panes.iter_mut().zip(heights) {
@@ -4550,7 +4556,7 @@ impl Editor {
                         pane.half_page_scroll_rows = None;
                     }
                     pane.rect = Rect::new(explorer_offset, y, available_width, h);
-                    y += h;
+                    y += h + 1;
                 }
             }
         }

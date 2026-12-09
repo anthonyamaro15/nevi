@@ -201,15 +201,16 @@ fn set_bufferline_moves_every_pane_of_a_split() {
 
     let mut stacked = editor_with_file("split.txt");
     stacked.hsplit(None).unwrap();
-    assert_eq!(pane_rows(&stacked), [(0, 11), (11, 11)]);
+    // Row 10, between the windows, is the separator's.
+    assert_eq!(pane_rows(&stacked), [(0, 10), (11, 11)]);
 
     feed(&mut stacked, ":set bufferline<CR>");
-    assert_eq!(pane_rows(&stacked), [(1, 10), (11, 11)]);
+    assert_eq!(pane_rows(&stacked), [(1, 10), (12, 10)]);
     let rows = screen(&stacked);
     assert!(rows[0].contains("split.txt"), "{rows:#?}");
     assert!(rows[1].contains("one"), "{rows:#?}");
 
     feed(&mut stacked, ":set nobufferline<CR>");
-    assert_eq!(pane_rows(&stacked), [(0, 11), (11, 11)]);
+    assert_eq!(pane_rows(&stacked), [(0, 10), (11, 11)]);
     assert!(screen(&stacked)[0].contains("one"));
 }
