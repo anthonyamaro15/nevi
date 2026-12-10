@@ -10,11 +10,11 @@ the test suite enforces, so it cannot drift from what is actually verified.
 ## Summary
 
 - **408 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **119 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **260 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 222 verified against real Neovim (v0.11.3) by the Vim oracle
+- **262 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 224 verified against real Neovim (v0.11.3) by the Vim oracle
   - 37 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **841 oracle cases**: motions (169), editing (274), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (68), text-objects (30), undo-redo (2), viewport (16), visual (94)
+- **846 oracle cases**: motions (174), editing (274), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (68), text-objects (30), undo-redo (2), viewport (16), visual (94)
 - **0 tracked coverage gaps**
 - **282 of 508 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
@@ -70,7 +70,9 @@ claim protection.
 | `m{a-z}` | Set local mark | `jump to mark line` |
 | `'{a-z}` | Jump to line of local mark | `jump to mark line` |
 | `<C-o>` | Jump to older position | `jump list older position` |
+| `{n}<C-o>` | Jump to older position n times | `jump list older position with count` |
 | `<C-i>` | Jump to newer position | `jump list newer position` |
+| `{n}<C-i>` | Jump to newer position n times | `jump list newer position with count` |
 | `''` | Jump to the line before the last jump | `jump back to line before last jump` |
 | `g;` | Jump to older change position | `older change position` |
 | `g,` | Jump to newer change position | `newer change position` |

@@ -706,7 +706,7 @@ pub struct JumpLocation {
 }
 
 /// Jump list for navigation history (like Vim's Ctrl+o/Ctrl+i)
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct JumpList {
     /// List of jump locations
     jumps: Vec<JumpLocation>,
@@ -809,6 +809,83 @@ impl JumpList {
         } else {
             None
         }
+    }
+
+    /// Whether `steps` Ctrl+o motions are possible from the current location.
+    /// Per :h CTRL-O, a count larger than the jump list does nothing.
+    pub fn can_go_back(
+        &self,
+        current_path: Option<std::path::PathBuf>,
+        current_line: usize,
+        current_col: usize,
+        steps: usize,
+    ) -> bool {
+        let mut trial = self.clone();
+        Self::walk_back(&mut trial, current_path, current_line, current_col, steps)
+    }
+
+    /// Whether `steps` Ctrl+i motions are possible from the current navigator position.
+    pub fn can_go_forward(&self, steps: usize) -> bool {
+        let mut trial = self.clone();
+        Self::walk_forward(&mut trial, steps)
+    }
+
+    fn walk_back(
+        jump_list: &mut JumpList,
+        mut current_path: Option<std::path::PathBuf>,
+        mut current_line: usize,
+        mut current_col: usize,
+        steps: usize,
+    ) -> bool {
+        for _ in 0..steps {
+            let Some(loc) = jump_list.go_back(current_path, current_line, current_col) else {
+                return false;
+            };
+            current_path = loc.path.clone();
+            current_line = loc.line;
+            current_col = loc.col;
+        }
+        true
+    }
+
+    fn walk_forward(jump_list: &mut JumpList, steps: usize) -> bool {
+        for _ in 0..steps {
+            if jump_list.go_forward().is_none() {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Advance the navigator `steps` times and return the final target only.
+    pub fn go_back_steps(
+        &mut self,
+        current_path: Option<std::path::PathBuf>,
+        current_line: usize,
+        current_col: usize,
+        steps: usize,
+    ) -> Option<JumpLocation> {
+        let mut path = current_path;
+        let mut line = current_line;
+        let mut col = current_col;
+        let mut target = None;
+        for _ in 0..steps {
+            let loc = self.go_back(path, line, col)?.clone();
+            path = loc.path.clone();
+            line = loc.line;
+            col = loc.col;
+            target = Some(loc);
+        }
+        target
+    }
+
+    /// Advance forward `steps` times and return the final target only.
+    pub fn go_forward_steps(&mut self, steps: usize) -> Option<JumpLocation> {
+        let mut target = None;
+        for _ in 0..steps {
+            target = Some(self.go_forward()?.clone());
+        }
+        target
     }
 }
 
@@ -7026,54 +7103,57 @@ impl Editor {
         self.jump_list.record(path, line, col);
     }
 
-    /// Go back in jump list (Ctrl+o)
-    pub fn jump_back(&mut self) -> bool {
+    /// Go back in the jump list (Ctrl+o). A count goes back that many entries;
+    /// if the count exceeds the list, the cursor stays put (:h CTRL-O).
+    pub fn jump_back(&mut self, count: usize) -> bool {
+        let count = count.max(1);
         let current_path = self.buffer().path.clone();
         let current_line = self.cursor.line;
         let current_col = self.cursor.col;
 
-        if let Some(loc) = self
+        if !self
             .jump_list
-            .go_back(current_path, current_line, current_col)
-            .cloned()
+            .can_go_back(current_path.clone(), current_line, current_col, count)
         {
-            // Check if we need to switch files
-            if loc.path != self.buffer().path {
-                if let Some(path) = loc.path {
-                    if self.open_file(path).is_err() {
-                        return false;
-                    }
-                }
-            }
-            self.cursor.line = loc.line;
-            self.cursor.col = loc.col;
-            self.clamp_cursor();
-            self.scroll_to_cursor();
-            true
-        } else {
-            false
+            return false;
         }
+
+        let Some(loc) =
+            self.jump_list
+                .go_back_steps(current_path, current_line, current_col, count)
+        else {
+            return false;
+        };
+        self.jump_to_list_location(loc)
     }
 
-    /// Go forward in jump list (Ctrl+i)
-    pub fn jump_forward(&mut self) -> bool {
-        if let Some(loc) = self.jump_list.go_forward().cloned() {
-            // Check if we need to switch files
-            if loc.path != self.buffer().path {
-                if let Some(path) = loc.path {
-                    if self.open_file(path).is_err() {
-                        return false;
-                    }
+    /// Go forward in the jump list (Ctrl+i). Same count rules as jump_back.
+    pub fn jump_forward(&mut self, count: usize) -> bool {
+        let count = count.max(1);
+
+        if !self.jump_list.can_go_forward(count) {
+            return false;
+        }
+
+        let Some(loc) = self.jump_list.go_forward_steps(count) else {
+            return false;
+        };
+        self.jump_to_list_location(loc)
+    }
+
+    fn jump_to_list_location(&mut self, loc: JumpLocation) -> bool {
+        if loc.path != self.buffer().path {
+            if let Some(path) = loc.path {
+                if self.open_file(path).is_err() {
+                    return false;
                 }
             }
-            self.cursor.line = loc.line;
-            self.cursor.col = loc.col;
-            self.clamp_cursor();
-            self.scroll_to_cursor();
-            true
-        } else {
-            false
         }
+        self.cursor.line = loc.line;
+        self.cursor.col = loc.col;
+        self.clamp_cursor();
+        self.scroll_to_cursor();
+        true
     }
 
     /// Jump to the line of the previous position ('' command).
@@ -13314,7 +13394,7 @@ mod tests {
     mod special_marks;
     mod viewport_scroll;
 
-    use super::{Editor, JumpList, Mode, SearchDirection, SplitLayout};
+    use super::{Editor, JumpList, JumpLocation, Mode, SearchDirection, SplitLayout};
     use crate::input::Motion;
     use crate::lsp::types::{
         CodeActionItem, CompletionItem, CompletionKind, Diagnostic, DiagnosticSeverity, TextEdit,
@@ -13663,7 +13743,7 @@ mod tests {
         editor.search.input = "foo".to_string();
         editor.execute_search();
         assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
-        assert!(editor.jump_back());
+        assert!(editor.jump_back(1));
         assert_eq!((editor.cursor.line, editor.cursor.col), (0, 1));
 
         editor.cursor.line = 2;
@@ -13672,14 +13752,14 @@ mod tests {
         editor.search.input = "foo".to_string();
         editor.execute_search();
         assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
-        assert!(editor.jump_back());
+        assert!(editor.jump_back(1));
         assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
 
         editor.cursor.line = 1;
         editor.cursor.col = 0;
         editor.search_word_forward();
         assert_eq!((editor.cursor.line, editor.cursor.col), (2, 4));
-        assert!(editor.jump_back());
+        assert!(editor.jump_back(1));
         assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
     }
 
@@ -13695,7 +13775,7 @@ mod tests {
 
         editor.search_next(1);
         editor.search_prev(1);
-        assert!(editor.jump_back());
+        assert!(editor.jump_back(1));
         assert_eq!((editor.cursor.line, editor.cursor.col), (0, 0));
 
         // A count that wraps back to the start does not move either.
@@ -13709,7 +13789,7 @@ mod tests {
         // A counted `n` that moves records one jump, from before the move.
         editor.search_next(3);
         assert_eq!((editor.cursor.line, editor.cursor.col), (3, 0));
-        assert!(editor.jump_back());
+        assert!(editor.jump_back(1));
         assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
     }
 
@@ -13737,7 +13817,7 @@ six
         editor.search.input = "zzz".to_string();
         editor.execute_search();
         assert_eq!(editor.cursor.line, 2);
-        assert!(editor.jump_back());
+        assert!(editor.jump_back(1));
         assert_eq!((editor.cursor.line, editor.cursor.col), (0, 0));
     }
 
@@ -15182,6 +15262,59 @@ six
 
         let second = jumps.go_back(path.clone(), 40, 0).expect("second back");
         assert_eq!(second.line, 20);
+    }
+
+    #[test]
+    fn counted_jump_back_across_files_opens_only_final_buffer() {
+        let tmp = unique_temp_dir("nevi_counted_jump_files");
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        let a = tmp.join("a.txt");
+        let b = tmp.join("b.txt");
+        let c = tmp.join("c.txt");
+        let d = tmp.join("d.txt");
+        std::fs::write(&a, "aaa\n").expect("write a");
+        std::fs::write(&b, "bbb\n").expect("write b");
+        std::fs::write(&c, "ccc\n").expect("write c");
+        std::fs::write(&d, "ddd\n").expect("write d");
+
+        let mut editor = Editor::default();
+        editor.open_file(a.clone()).expect("open a");
+        editor.open_file(b.clone()).expect("open b");
+        editor.open_file(c.clone()).expect("open c");
+        editor.jump_list.restore(vec![
+            JumpLocation {
+                path: Some(a.clone()),
+                line: 0,
+                col: 0,
+            },
+            JumpLocation {
+                path: Some(b.clone()),
+                line: 0,
+                col: 0,
+            },
+            JumpLocation {
+                path: Some(c.clone()),
+                line: 0,
+                col: 0,
+            },
+        ]);
+        editor.open_file(d.clone()).expect("open d");
+        assert_eq!(editor.buffer().path.as_ref(), Some(&d));
+
+        assert!(
+            editor.jump_back(2),
+            "counted Ctrl+o should reach the second-oldest jump"
+        );
+        assert_eq!(editor.buffer().path.as_ref(), Some(&b));
+
+        editor.switch_to_alternate_buffer();
+        assert_eq!(
+            editor.buffer().path.as_ref(),
+            Some(&d),
+            "Ctrl+^ should return to the file before the jump, not an intermediate hop"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
