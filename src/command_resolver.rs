@@ -166,7 +166,7 @@ fn is_executable_file(path: &Path) -> bool {
 /// in `PATHEXT`. npm, for one, installs `prettier` (a `#!/bin/sh` script),
 /// `prettier.cmd` and `prettier.ps1` side by side, and only the `.cmd` runs.
 #[cfg(windows)]
-mod windows {
+pub(crate) mod windows {
     use super::{
         HashSet, OsStr, Path, PathBuf, is_executable_file, is_path_like_command,
         is_ruby_lsp_command, ruby_gem_bindir,
@@ -186,7 +186,7 @@ mod windows {
             .unwrap_or_else(|| command.to_string())
     }
 
-    pub(super) fn resolve_command_path_with(
+    pub(crate) fn resolve_command_path_with(
         command: &str,
         path_var: Option<&OsStr>,
         pathext: Option<&OsStr>,

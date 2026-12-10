@@ -40,6 +40,7 @@ mod remap;
 pub mod render_damage;
 mod replay;
 pub mod shada;
+pub mod shell;
 pub mod statusline;
 pub mod syntax;
 pub mod terminal;

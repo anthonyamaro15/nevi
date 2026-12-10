@@ -1370,10 +1370,7 @@ impl Terminal {
         self.leave_editor_screen()?;
 
         // Run the command
-        let status = std::process::Command::new("sh")
-            .arg("-c")
-            .arg(command)
-            .status();
+        let status = crate::shell::command_for(command).status();
 
         // Mouse capture comes back with the next render.
         self.enter_editor_screen()?;
