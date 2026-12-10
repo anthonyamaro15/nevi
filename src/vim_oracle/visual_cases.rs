@@ -404,4 +404,85 @@ pub(super) const VISUAL_CASES: &[OracleCase] = &[
         initial_text: "foo bar\nbaz\n",
         keys: "wviw#",
     },
+    // Visual Block `A` pads short lines to the block's right edge (:h v_b_A).
+    OracleCase {
+        name: "visual block A pads a short line in the block",
+        initial_text: "abcdef\na\nabcdef\n",
+        keys: "l<C-v>jjAX<Esc>",
+    },
+    OracleCase {
+        name: "visual block A pads a short line two columns",
+        initial_text: "abcdef\na\nabcdef\n",
+        keys: "ll<C-v>jjAX<Esc>",
+    },
+    OracleCase {
+        name: "visual block A pads an empty line in the block",
+        initial_text: "abcdef\n\nabcdef\n",
+        keys: "l<C-v>jjAX<Esc>",
+    },
+    OracleCase {
+        name: "visual block A pads when the short line is the top line",
+        initial_text: "a\nabcdef\nabcdef\n",
+        keys: "jjl<C-v>kkAX<Esc>",
+    },
+    OracleCase {
+        name: "visual block dollar A appends at each line end without padding",
+        initial_text: "abcdef\na\nabcdef\n",
+        keys: "l<C-v>jj$AX<Esc>",
+    },
+    OracleCase {
+        name: "visual block A pads when the bottom line reaches the block edge without dollar",
+        initial_text: "abcdef\na\nabcdef\n",
+        keys: "lllll<C-v>jjAX<Esc>",
+    },
+    OracleCase {
+        name: "visual block dollar A before selecting the block appends at line ends",
+        initial_text: "abcdef\na\nabcdef\n",
+        keys: "$<C-v>jjAX<Esc>",
+    },
+    OracleCase {
+        name: "visual block I inserts on each line and exits to top left",
+        initial_text: "alpha\nbravo\ncharlie\n",
+        keys: "l<C-v>jjIXY<Esc>",
+    },
+    OracleCase {
+        name: "visual block A appends after the block edge and exits to top left",
+        initial_text: "alpha\nbravo\ncharlie\n",
+        keys: "l<C-v>jjlA_<Esc>",
+    },
+    OracleCase {
+        name: "visual block A padding then undo restores whole edit",
+        initial_text: "abcdef\na\nabcdef\n",
+        keys: "l<C-v>jjAX<Esc>u",
+    },
+    OracleCase {
+        name: "visual block A undo removes padding on the short top line",
+        initial_text: "a\nabcdef\nabcdef\n",
+        keys: "jjl<C-v>kkAX<Esc>u",
+    },
+    OracleCase {
+        name: "visual block I escapes without moving the cursor",
+        initial_text: "abcdef\na\nabcdef\n",
+        keys: "l<C-v>jjI<Esc>",
+    },
+    OracleCase {
+        name: "visual block dollar A escapes without moving the cursor",
+        initial_text: "abcdef\na\nabcdef\n",
+        keys: "l<C-v>jj$A<Esc>",
+    },
+    OracleCase {
+        name: "visual block A uses the effective column on a short line",
+        initial_text: "abcdef\na\nabcdef\n",
+        keys: "<C-v>llljAX<Esc>",
+    },
+    OracleCase {
+        name: "visual block I uses the effective column on a short line",
+        initial_text: "abcdef\na\nabcdef\n",
+        keys: "lll<C-v>jIX<Esc>",
+    },
+    OracleCase {
+        name: "visual block dollar A uses each line length on the first line",
+        initial_text: "abcdef\na\nabcdef\n",
+        keys: "l<C-v>j$AX<Esc>",
+    },
 ];
