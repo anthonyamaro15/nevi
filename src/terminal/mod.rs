@@ -11214,7 +11214,8 @@ mod tests {
             "horizontal panes start below the bufferline"
         );
         let total_height: u16 = horizontal.panes().iter().map(|pane| pane.rect.height).sum();
-        assert_eq!(total_height, horizontal.text_rows() as u16);
+        let separator_rows = horizontal.panes().len() as u16 - 1;
+        assert_eq!(total_height + separator_rows, horizontal.text_rows() as u16);
     }
 
     #[test]
@@ -12054,6 +12055,40 @@ mod tests {
         });
 
         assert_eq!(markers, [[Some('+'), Some('│'), Some('+')]; 2]);
+    }
+
+    #[test]
+    fn horizontal_split_separator_has_a_row_of_its_own() {
+        // The separator used to be drawn over the first line of the window
+        // below it (#517).
+        for windows in [2, 3] {
+            let mut editor = Editor::default();
+            editor.set_size(40, 20);
+            editor.settings.editor.bufferline = false;
+            editor.replace_buffer_content("l1\nl2\nl3\n");
+            for _ in 1..windows {
+                editor.hsplit(None).unwrap();
+            }
+
+            let rendered = render_editor_to_string(&editor);
+            let panes = editor.panes();
+            for (i, pane) in panes.iter().enumerate() {
+                let first_row = screen_row_text(&rendered, pane.rect.y as usize);
+                assert!(
+                    first_row.contains("l1"),
+                    "window {i} of {windows} shows its first line: {first_row:?}"
+                );
+            }
+            for (upper, lower) in panes.iter().zip(&panes[1..]) {
+                let separator_y = upper.rect.y + upper.rect.height;
+                assert_eq!(separator_y + 1, lower.rect.y, "{windows} windows");
+                let separator = screen_row_text(&rendered, separator_y as usize);
+                assert!(
+                    separator.starts_with('─'),
+                    "separator row of {windows} windows: {separator:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -19537,7 +19572,8 @@ mod tests {
     #[test]
     fn normal_ctrl_w_height_keys_resize_and_maximize_horizontal_windows() {
         let mut editor = Editor::default();
-        editor.set_size(100, 22);
+        // 21 text rows: 20 for the two windows and one for the separator.
+        editor.set_size(100, 23);
         editor.hsplit(None).expect("split");
 
         assert_eq!(editor.active_pane_idx(), 1);

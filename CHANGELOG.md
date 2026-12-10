@@ -30,6 +30,7 @@
 
 - `:set bufferline` and `:set nobufferline` show or hide the bufferline for the session, so trying it no longer needs `bufferline = true` in the config and a restart. `:set bufferline!`, `:set invbufferline` and `:set bufferline?` work as for the other flags, and the option shows up in the `:set` completion list. (#357)
 - The end-of-buffer marker now starts at the left edge of each window, even with line numbers or the sign column enabled. (#415)
+- In a horizontal split, the separator between windows now has a row of its own. Before, it was drawn over the first line of each window below it, so after `:sp` the lower window seemed to start at line 2 and the cursor could sit on the separator. (#517)
 
 ### Fixed
 
