@@ -4,6 +4,7 @@
 
 ### Vim Compatibility
 
+- Visual block `A` now pads short lines with spaces so appended text lines up with the block edge, and after Esc the cursor returns to the block's top-left corner; block `$A` still appends at each line's real end without padding. (#505) Verified against real Neovim.
 - `Home`, `End` and `Del` now work in the `/` and `?` search prompt. `Home` and `End` move to the start and the end of the pattern, where `Ctrl+b` and `Ctrl+e` already went, and `Del` deletes the character under the prompt cursor, so `/abc<Home>x` searches for `xabc` the way Neovim does instead of `abcx`; at the end of the pattern it deletes the character before the cursor like `Backspace`, and on an empty prompt it closes the search. The `:` command line already honoured the three keys. (#513) Verified against real Neovim.
 - `q{A-Z}` records into an uppercase register and appends the keys to the macro in the lowercase one, like Neovim: after `qa` `x` `q`, pressing `qA` `l` `q` makes `@a` delete a character and then move right. With macro `a` empty, `qA` records it from scratch, and an empty `qAq` leaves it as it was. (#490) Verified against real Neovim.
 - Moving the cursor with an arrow key in Insert mode starts a new undo step, like Neovim, so `u` takes back only the text typed after the arrow. On `abc`, `iX<Right>Y<Esc>u` gives `Xabc` and a second `u` gives `abc`. Before, the whole insert was one undo step. An arrow that cannot move, such as `Right` at the end of the line, does not split the step. (#508) Verified against real Neovim.
