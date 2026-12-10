@@ -307,10 +307,10 @@ pub enum KeyAction {
     OpenUrl,
     /// Show hover documentation (K)
     Hover,
-    /// Jump back in jump list (Ctrl+o)
-    JumpBack,
-    /// Jump forward in jump list (Ctrl+i)
-    JumpForward,
+    /// Jump back in jump list (Ctrl+o), count times
+    JumpBack(usize),
+    /// Jump forward in jump list (Ctrl+i), count times
+    JumpForward(usize),
     /// Jump to position before last jump ('')
     JumpToPreviousPosition,
     /// Jump to exact position before last jump (``)
@@ -1427,14 +1427,16 @@ impl InputState {
                 KeyAction::WindowRight
             }
 
-            // Jump list navigation
+            // Jump list navigation (:h CTRL-O, :h CTRL-I)
             (KeyModifiers::CONTROL, KeyCode::Char('o')) => {
+                let count = self.effective_count();
                 self.reset();
-                KeyAction::JumpBack
+                KeyAction::JumpBack(count)
             }
             (KeyModifiers::CONTROL, KeyCode::Char('i')) => {
+                let count = self.effective_count();
                 self.reset();
-                KeyAction::JumpForward
+                KeyAction::JumpForward(count)
             }
 
             // Escape cancels pending operations
@@ -2809,12 +2811,20 @@ mod tests {
         ));
 
         match run(&[ctrl('o')]) {
-            KeyAction::JumpBack => {}
-            other => panic!("expected JumpBack, got {:?}", other),
+            KeyAction::JumpBack(1) => {}
+            other => panic!("expected JumpBack(1), got {:?}", other),
+        }
+        match run(&[key('2'), ctrl('o')]) {
+            KeyAction::JumpBack(2) => {}
+            other => panic!("expected JumpBack(2), got {:?}", other),
         }
         match run(&[ctrl('i')]) {
-            KeyAction::JumpForward => {}
-            other => panic!("expected JumpForward, got {:?}", other),
+            KeyAction::JumpForward(1) => {}
+            other => panic!("expected JumpForward(1), got {:?}", other),
+        }
+        match run(&[key('3'), ctrl('i')]) {
+            KeyAction::JumpForward(3) => {}
+            other => panic!("expected JumpForward(3), got {:?}", other),
         }
         match run(&[key('g'), key(';')]) {
             KeyAction::ChangeListOlder => {}

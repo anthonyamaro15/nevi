@@ -217,9 +217,19 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "jump list older position",
     ),
     vim_oracle(
+        "{n}<C-o>",
+        "Jump to older position n times",
+        "jump list older position with count",
+    ),
+    vim_oracle(
         "<C-i>",
         "Jump to newer position",
         "jump list newer position",
+    ),
+    vim_oracle(
+        "{n}<C-i>",
+        "Jump to newer position n times",
+        "jump list newer position with count",
     ),
     vim_oracle(
         "''",
@@ -1147,6 +1157,22 @@ mod tests {
     #[test]
     fn vim_oracle_cases_can_be_referenced_by_coverage_inventory() {
         assert!(vim_oracle::has_oracle_case("word forward"));
+    }
+
+    #[test]
+    fn jump_list_counted_oracle_cases_exist() {
+        for name in [
+            "jump list older position with count",
+            "jump list older position with large count",
+            "jump list newer position with count",
+            "jump list forward count too large does nothing",
+            "jump list count too large does nothing",
+        ] {
+            assert!(
+                vim_oracle::has_oracle_case(name),
+                "missing oracle case `{name}`"
+            );
+        }
     }
 
     #[test]

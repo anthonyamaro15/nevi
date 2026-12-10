@@ -7610,14 +7610,14 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
             editor.pending_lsp_action = Some(crate::editor::LspAction::PrepareRename);
         }
 
-        KeyAction::JumpBack => {
-            if !editor.jump_back() {
+        KeyAction::JumpBack(count) => {
+            if !editor.jump_back(count) {
                 editor.set_status("Already at oldest position");
             }
         }
 
-        KeyAction::JumpForward => {
-            if !editor.jump_forward() {
+        KeyAction::JumpForward(count) => {
+            if !editor.jump_forward(count) {
                 editor.set_status("Already at newest position");
             }
         }
@@ -21120,7 +21120,7 @@ mod tests {
 
         assert_eq!(editor.buffer().content(), "aXYlpha\nbXYravo\ncXYharlie\n");
         assert_eq!(editor.mode, Mode::Normal);
-        assert_eq!((editor.cursor.line, editor.cursor.col), (0, 2));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (0, 1));
 
         handle_key(&mut editor, key('u'));
 
@@ -21148,7 +21148,7 @@ mod tests {
 
         assert_eq!(editor.buffer().content(), "alp_ha\nbra_vo\ncha_rlie\n");
         assert_eq!(editor.mode, Mode::Normal);
-        assert_eq!((editor.cursor.line, editor.cursor.col), (0, 3));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (0, 1));
     }
 
     #[test]

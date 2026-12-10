@@ -316,11 +316,16 @@ impl LastVisualSelection {
 pub struct VisualBlockEdit {
     pub top: usize,
     pub bottom: usize,
+    pub left_col: usize,
     pub insert_col: usize,
     pub primary_line: usize,
     /// Specific lines to replay on `<Esc>` for block changes (`c`/`C`), or
     /// `None` to replay every line in `top..=bottom` (`I`/`A`).
     pub replay_lines: Option<Vec<usize>>,
+    /// Block `A` pads lines shorter than `insert_col` with spaces (:h v_b_A).
+    pub pad_short_lines: bool,
+    /// Block `$A` appends at each line's real end instead of the block edge.
+    pub append_at_each_line_end: bool,
 }
 
 impl VisualSelection {
@@ -701,7 +706,7 @@ pub struct JumpLocation {
 }
 
 /// Jump list for navigation history (like Vim's Ctrl+o/Ctrl+i)
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct JumpList {
     /// List of jump locations
     jumps: Vec<JumpLocation>,
@@ -804,6 +809,83 @@ impl JumpList {
         } else {
             None
         }
+    }
+
+    /// Whether `steps` Ctrl+o motions are possible from the current location.
+    /// Per :h CTRL-O, a count larger than the jump list does nothing.
+    pub fn can_go_back(
+        &self,
+        current_path: Option<std::path::PathBuf>,
+        current_line: usize,
+        current_col: usize,
+        steps: usize,
+    ) -> bool {
+        let mut trial = self.clone();
+        Self::walk_back(&mut trial, current_path, current_line, current_col, steps)
+    }
+
+    /// Whether `steps` Ctrl+i motions are possible from the current navigator position.
+    pub fn can_go_forward(&self, steps: usize) -> bool {
+        let mut trial = self.clone();
+        Self::walk_forward(&mut trial, steps)
+    }
+
+    fn walk_back(
+        jump_list: &mut JumpList,
+        mut current_path: Option<std::path::PathBuf>,
+        mut current_line: usize,
+        mut current_col: usize,
+        steps: usize,
+    ) -> bool {
+        for _ in 0..steps {
+            let Some(loc) = jump_list.go_back(current_path, current_line, current_col) else {
+                return false;
+            };
+            current_path = loc.path.clone();
+            current_line = loc.line;
+            current_col = loc.col;
+        }
+        true
+    }
+
+    fn walk_forward(jump_list: &mut JumpList, steps: usize) -> bool {
+        for _ in 0..steps {
+            if jump_list.go_forward().is_none() {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Advance the navigator `steps` times and return the final target only.
+    pub fn go_back_steps(
+        &mut self,
+        current_path: Option<std::path::PathBuf>,
+        current_line: usize,
+        current_col: usize,
+        steps: usize,
+    ) -> Option<JumpLocation> {
+        let mut path = current_path;
+        let mut line = current_line;
+        let mut col = current_col;
+        let mut target = None;
+        for _ in 0..steps {
+            let loc = self.go_back(path, line, col)?.clone();
+            path = loc.path.clone();
+            line = loc.line;
+            col = loc.col;
+            target = Some(loc);
+        }
+        target
+    }
+
+    /// Advance forward `steps` times and return the final target only.
+    pub fn go_forward_steps(&mut self, steps: usize) -> Option<JumpLocation> {
+        let mut target = None;
+        for _ in 0..steps {
+            target = Some(self.go_forward()?.clone());
+        }
+        target
     }
 }
 
@@ -6260,12 +6342,13 @@ impl Editor {
 
     /// Exit to normal mode
     pub fn enter_normal_mode(&mut self) {
+        let mut visual_block_exit_cursor = None;
         if self.mode == Mode::Insert {
             // Vim's `^` mark: where insert STOPPED, captured before the Esc
             // cursor shift so gi resumes typing at exactly that spot (the
             // column may be one past the last character).
             self.last_insert_position = Some((self.cursor.line, self.cursor.col));
-            self.replay_pending_visual_block_edit();
+            visual_block_exit_cursor = self.replay_pending_visual_block_edit();
             self.finish_insert_session();
             // '[ and ']: from where the insert began to where typing
             // stopped, which may sit one past the last inserted character.
@@ -6289,20 +6372,28 @@ impl Editor {
         self.show_diagnostic_float = false;
 
         self.mode = Mode::Normal;
-        // In normal mode, cursor can't be past last character
-        if self.cursor.col > 0 {
+        // Block `I`/`A` return the cursor to the block's top-left corner (:h
+        // v_b_A). Other insert exits step back one column.
+        if let Some((line, col)) = visual_block_exit_cursor {
+            self.cursor.line = line;
+            self.cursor.col = col;
+        } else if self.cursor.col > 0 {
             self.cursor.col -= 1;
         }
         self.clamp_cursor();
     }
 
-    fn replay_pending_visual_block_edit(&mut self) {
+    fn replay_pending_visual_block_edit(&mut self) -> Option<(usize, usize)> {
         let Some(block_edit) = self.pending_visual_block_edit.take() else {
-            return;
+            return None;
         };
+        let exit_cursor = block_edit
+            .replay_lines
+            .is_none()
+            .then_some((block_edit.top, block_edit.left_col));
         let inserted_text = self.current_inserted_text.clone();
         if inserted_text.is_empty() {
-            return;
+            return None;
         }
 
         if let Some(lines) = block_edit.replay_lines.as_ref() {
@@ -6314,6 +6405,7 @@ impl Editor {
                 self.replay_visual_block_line(line_idx, &block_edit, &inserted_text);
             }
         }
+        exit_cursor
     }
 
     fn replay_visual_block_line(
@@ -6327,13 +6419,30 @@ impl Editor {
         }
 
         let line_len = self.buffers[self.current_buffer_idx].line_len(line_idx);
-        let insert_col = block_edit.insert_col.min(line_len);
+        let insert_col = if block_edit.pad_short_lines {
+            self.visual_block_pad_line_to_column(line_idx, block_edit.insert_col);
+            block_edit.insert_col
+        } else if block_edit.append_at_each_line_end {
+            line_len
+        } else {
+            block_edit.insert_col.min(line_len)
+        };
         self.record_change(Change::insert(
             line_idx,
             insert_col,
             inserted_text.to_string(),
         ));
         self.buffers[self.current_buffer_idx].insert_str(line_idx, insert_col, inserted_text);
+    }
+
+    fn visual_block_pad_line_to_column(&mut self, line_idx: usize, target_col: usize) {
+        let line_len = self.buffers[self.current_buffer_idx].line_len(line_idx);
+        if line_len >= target_col {
+            return;
+        }
+        let padding = " ".repeat(target_col - line_len);
+        self.record_change(Change::insert(line_idx, line_len, padding.clone()));
+        self.buffers[self.current_buffer_idx].insert_str(line_idx, line_len, &padding);
     }
 
     /// Vim's insert-mode `Ctrl+y` / `Ctrl+e`: insert the character that sits
@@ -7032,54 +7141,57 @@ impl Editor {
         self.jump_list.record(path, line, col);
     }
 
-    /// Go back in jump list (Ctrl+o)
-    pub fn jump_back(&mut self) -> bool {
+    /// Go back in the jump list (Ctrl+o). A count goes back that many entries;
+    /// if the count exceeds the list, the cursor stays put (:h CTRL-O).
+    pub fn jump_back(&mut self, count: usize) -> bool {
+        let count = count.max(1);
         let current_path = self.buffer().path.clone();
         let current_line = self.cursor.line;
         let current_col = self.cursor.col;
 
-        if let Some(loc) = self
+        if !self
             .jump_list
-            .go_back(current_path, current_line, current_col)
-            .cloned()
+            .can_go_back(current_path.clone(), current_line, current_col, count)
         {
-            // Check if we need to switch files
-            if loc.path != self.buffer().path {
-                if let Some(path) = loc.path {
-                    if self.open_file(path).is_err() {
-                        return false;
-                    }
-                }
-            }
-            self.cursor.line = loc.line;
-            self.cursor.col = loc.col;
-            self.clamp_cursor();
-            self.scroll_to_cursor();
-            true
-        } else {
-            false
+            return false;
         }
+
+        let Some(loc) =
+            self.jump_list
+                .go_back_steps(current_path, current_line, current_col, count)
+        else {
+            return false;
+        };
+        self.jump_to_list_location(loc)
     }
 
-    /// Go forward in jump list (Ctrl+i)
-    pub fn jump_forward(&mut self) -> bool {
-        if let Some(loc) = self.jump_list.go_forward().cloned() {
-            // Check if we need to switch files
-            if loc.path != self.buffer().path {
-                if let Some(path) = loc.path {
-                    if self.open_file(path).is_err() {
-                        return false;
-                    }
+    /// Go forward in the jump list (Ctrl+i). Same count rules as jump_back.
+    pub fn jump_forward(&mut self, count: usize) -> bool {
+        let count = count.max(1);
+
+        if !self.jump_list.can_go_forward(count) {
+            return false;
+        }
+
+        let Some(loc) = self.jump_list.go_forward_steps(count) else {
+            return false;
+        };
+        self.jump_to_list_location(loc)
+    }
+
+    fn jump_to_list_location(&mut self, loc: JumpLocation) -> bool {
+        if loc.path != self.buffer().path {
+            if let Some(path) = loc.path {
+                if self.open_file(path).is_err() {
+                    return false;
                 }
             }
-            self.cursor.line = loc.line;
-            self.cursor.col = loc.col;
-            self.clamp_cursor();
-            self.scroll_to_cursor();
-            true
-        } else {
-            false
         }
+        self.cursor.line = loc.line;
+        self.cursor.col = loc.col;
+        self.clamp_cursor();
+        self.scroll_to_cursor();
+        true
     }
 
     /// Jump to the line of the previous position ('' command).
@@ -8598,6 +8710,33 @@ impl Editor {
         self.render_damage.mark_full();
     }
 
+    /// Column for visual-block corners when the cursor sits on a line shorter
+    /// than the block width (Vim curswant / virtual block column).
+    fn visual_block_effective_col(&self) -> usize {
+        let line_len = self.buffer().line_len(self.cursor.line);
+        let mut col = self.cursor.col;
+        if let Some(desired) = self.desired_col.as_ref() {
+            if desired.goal == usize::MAX {
+                // `$` on a short line still contributes the anchor column to
+                // the block edge (virtual column past EOL).
+                col = col.max(self.visual.anchor_col.min(line_len));
+            } else {
+                col = col.max(desired.goal.min(line_len));
+            }
+        }
+        col
+    }
+
+    /// Whether block append should use each line's end (`$A`, :h v_b_A): `$`
+    /// leaves curswant at MAXCOL, not merely landing on the last character.
+    fn visual_block_dollar_curswant(&self) -> bool {
+        self.desired_col.is_some_and(|desired| {
+            desired.goal == usize::MAX
+                && desired.buffer_idx == self.current_buffer_idx
+                && desired.buffer_version == self.buffers[self.current_buffer_idx].version()
+        })
+    }
+
     /// Enter insert mode for a Visual Block `I` or `A` edit.
     pub fn enter_visual_block_insert_mode(&mut self, append: bool) {
         if self.mode != Mode::VisualBlock {
@@ -8606,7 +8745,7 @@ impl Editor {
 
         let (top, left, bottom, right) = self
             .visual
-            .get_block_range(self.cursor.line, self.cursor.col);
+            .get_block_range(self.cursor.line, self.visual_block_effective_col());
         let insert_col = if append {
             right.saturating_add(1)
         } else {
@@ -8617,25 +8756,40 @@ impl Editor {
                 .len_lines()
                 .saturating_sub(1),
         );
-        let primary_col =
-            insert_col.min(self.buffers[self.current_buffer_idx].line_len(primary_line));
+        let append_at_each_line_end = append && self.visual_block_dollar_curswant();
+        let pad_short_lines = append && !append_at_each_line_end;
 
         self.save_last_visual_selection();
         self.pending_visual_block_edit = Some(VisualBlockEdit {
             top,
             bottom,
+            left_col: left,
             insert_col,
             primary_line,
             replay_lines: None,
+            pad_short_lines,
+            append_at_each_line_end,
         });
 
         self.mode = Mode::Insert;
         self.render_damage.mark_full();
         self.begin_insert_session();
         self.cursor.line = primary_line;
+        let primary_line_len = self.buffers[self.current_buffer_idx].line_len(primary_line);
+        let primary_col = if pad_short_lines {
+            insert_col.min(primary_line_len)
+        } else if append_at_each_line_end {
+            primary_line_len
+        } else {
+            insert_col.min(primary_line_len)
+        };
         self.cursor.col = primary_col;
         self.last_insert_position = Some((self.cursor.line, self.cursor.col));
         self.begin_change();
+        if pad_short_lines {
+            self.visual_block_pad_line_to_column(primary_line, insert_col);
+            self.cursor.col = insert_col;
+        }
         self.scroll_to_cursor();
     }
 
@@ -9098,9 +9252,12 @@ impl Editor {
         self.pending_visual_block_edit = Some(VisualBlockEdit {
             top,
             bottom,
+            left_col: left,
             insert_col: left,
             primary_line,
             replay_lines: Some(replay_lines),
+            pad_short_lines: false,
+            append_at_each_line_end: false,
         });
         self.enter_insert_mode_at_change(primary_line, primary_col);
     }
@@ -13275,7 +13432,7 @@ mod tests {
     mod special_marks;
     mod viewport_scroll;
 
-    use super::{Editor, JumpList, Mode, SearchDirection, SplitLayout};
+    use super::{Editor, JumpList, JumpLocation, Mode, SearchDirection, SplitLayout};
     use crate::input::Motion;
     use crate::lsp::types::{
         CodeActionItem, CompletionItem, CompletionKind, Diagnostic, DiagnosticSeverity, TextEdit,
@@ -13624,7 +13781,7 @@ mod tests {
         editor.search.input = "foo".to_string();
         editor.execute_search();
         assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
-        assert!(editor.jump_back());
+        assert!(editor.jump_back(1));
         assert_eq!((editor.cursor.line, editor.cursor.col), (0, 1));
 
         editor.cursor.line = 2;
@@ -13633,14 +13790,14 @@ mod tests {
         editor.search.input = "foo".to_string();
         editor.execute_search();
         assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
-        assert!(editor.jump_back());
+        assert!(editor.jump_back(1));
         assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
 
         editor.cursor.line = 1;
         editor.cursor.col = 0;
         editor.search_word_forward();
         assert_eq!((editor.cursor.line, editor.cursor.col), (2, 4));
-        assert!(editor.jump_back());
+        assert!(editor.jump_back(1));
         assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
     }
 
@@ -13656,7 +13813,7 @@ mod tests {
 
         editor.search_next(1);
         editor.search_prev(1);
-        assert!(editor.jump_back());
+        assert!(editor.jump_back(1));
         assert_eq!((editor.cursor.line, editor.cursor.col), (0, 0));
 
         // A count that wraps back to the start does not move either.
@@ -13670,7 +13827,7 @@ mod tests {
         // A counted `n` that moves records one jump, from before the move.
         editor.search_next(3);
         assert_eq!((editor.cursor.line, editor.cursor.col), (3, 0));
-        assert!(editor.jump_back());
+        assert!(editor.jump_back(1));
         assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
     }
 
@@ -13698,7 +13855,7 @@ six
         editor.search.input = "zzz".to_string();
         editor.execute_search();
         assert_eq!(editor.cursor.line, 2);
-        assert!(editor.jump_back());
+        assert!(editor.jump_back(1));
         assert_eq!((editor.cursor.line, editor.cursor.col), (0, 0));
     }
 
@@ -15143,6 +15300,59 @@ six
 
         let second = jumps.go_back(path.clone(), 40, 0).expect("second back");
         assert_eq!(second.line, 20);
+    }
+
+    #[test]
+    fn counted_jump_back_across_files_opens_only_final_buffer() {
+        let tmp = unique_temp_dir("nevi_counted_jump_files");
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        let a = tmp.join("a.txt");
+        let b = tmp.join("b.txt");
+        let c = tmp.join("c.txt");
+        let d = tmp.join("d.txt");
+        std::fs::write(&a, "aaa\n").expect("write a");
+        std::fs::write(&b, "bbb\n").expect("write b");
+        std::fs::write(&c, "ccc\n").expect("write c");
+        std::fs::write(&d, "ddd\n").expect("write d");
+
+        let mut editor = Editor::default();
+        editor.open_file(a.clone()).expect("open a");
+        editor.open_file(b.clone()).expect("open b");
+        editor.open_file(c.clone()).expect("open c");
+        editor.jump_list.restore(vec![
+            JumpLocation {
+                path: Some(a.clone()),
+                line: 0,
+                col: 0,
+            },
+            JumpLocation {
+                path: Some(b.clone()),
+                line: 0,
+                col: 0,
+            },
+            JumpLocation {
+                path: Some(c.clone()),
+                line: 0,
+                col: 0,
+            },
+        ]);
+        editor.open_file(d.clone()).expect("open d");
+        assert_eq!(editor.buffer().path.as_ref(), Some(&d));
+
+        assert!(
+            editor.jump_back(2),
+            "counted Ctrl+o should reach the second-oldest jump"
+        );
+        assert_eq!(editor.buffer().path.as_ref(), Some(&b));
+
+        editor.switch_to_alternate_buffer();
+        assert_eq!(
+            editor.buffer().path.as_ref(),
+            Some(&d),
+            "Ctrl+^ should return to the file before the jump, not an intermediate hop"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
