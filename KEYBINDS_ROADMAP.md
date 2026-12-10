@@ -4,7 +4,7 @@ Nevi aims for full vim/neovim keybind compatibility. Defaults follow Neovim, and
 keybinds are configurable — sensible defaults out of the box, overridable to your
 own taste.
 
-**Status: 408 keybinds implemented, 119 planned Vim/Neovim parity defaults.**
+**Status: 411 keybinds implemented, 116 planned Vim/Neovim parity defaults.**
 
 The Status line above is the hand-maintained source that the parity report
 reads to build [PARITY.md](PARITY.md). When a planned keybind lands, remove it
@@ -107,11 +107,6 @@ immediately. The ones most hands reach for first:
 | `:b {n}` | Go to buffer `n`, or to the buffer whose name matches |
 
 ### LSP
-
-| Keybind | Planned behavior |
-|---------|------------------|
-| `[D` / `]D` | Jump to the first / last diagnostic in the buffer (Neovim default) |
-| `Ctrl+w d` | Show the diagnostics under the cursor in a float (Neovim default, same as `:DiagnosticFloat`) |
 
 LSP features that are not keybinds, such as server commands and restarting a
 server, are tracked as issues under the

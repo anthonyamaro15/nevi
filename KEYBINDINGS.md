@@ -596,6 +596,7 @@ Language Server Protocol features for code intelligence.
 | `gl` | Show diagnostic in floating window |
 | `]d` | Go to next diagnostic |
 | `[d` | Go to previous diagnostic |
+| `[D` / `]D` | Go to the first / last diagnostic in the buffer |
 
 **Via Leader:**
 | Key | Action |
@@ -664,6 +665,7 @@ Split and navigate between windows.
 | `Ctrl+w q` | Close current window |
 | `Ctrl+w c` | Close current window, but never the last one |
 | `Ctrl+w o` | Close all other windows |
+| `Ctrl+w d` | Show the diagnostics for the cursor line in a floating window, same as `gl` (`Ctrl+w Ctrl+d` does the same) |
 | `Ctrl+w w` | Move to next window |
 | `Ctrl+w W` | Move to previous window |
 | `Ctrl+w p` | Move to the previously used window |

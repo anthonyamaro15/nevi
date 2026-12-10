@@ -3284,6 +3284,44 @@ impl Editor {
         }
     }
 
+    /// Go to the first diagnostic in the buffer, if it starts before the cursor.
+    /// Like Neovim's `[D`, this never wraps, so it never moves forward.
+    /// Returns false if the cursor did not move
+    pub fn goto_first_diagnostic(&mut self) -> bool {
+        let cursor = (self.cursor.line, self.cursor.col);
+        let target = self
+            .current_diagnostics()
+            .iter()
+            .map(|d| (d.line, d.col_start))
+            .min()
+            .filter(|&pos| pos < cursor);
+        self.goto_diagnostic_position(target)
+    }
+
+    /// Go to the last diagnostic in the buffer, if it starts after the cursor.
+    /// Like Neovim's `]D`, this never wraps, so it never moves back.
+    /// Returns false if the cursor did not move
+    pub fn goto_last_diagnostic(&mut self) -> bool {
+        let cursor = (self.cursor.line, self.cursor.col);
+        let target = self
+            .current_diagnostics()
+            .iter()
+            .map(|d| (d.line, d.col_start))
+            .max()
+            .filter(|&pos| pos > cursor);
+        self.goto_diagnostic_position(target)
+    }
+
+    fn goto_diagnostic_position(&mut self, target: Option<(usize, usize)>) -> bool {
+        let Some((line, col)) = target else {
+            return false;
+        };
+        self.cursor.line = line;
+        self.cursor.col = col;
+        self.scroll_to_cursor();
+        true
+    }
+
     // ============================================
     // Git Integration
     // ============================================
