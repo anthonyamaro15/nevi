@@ -4889,6 +4889,7 @@ impl Terminal {
 
         // Inner width = popup_width - 2 (for left and right borders)
         let inner_width = (popup_width - 2) as usize;
+        let tab_width = editor.settings.editor.tab_width;
 
         // Draw top border with title
         execute!(self.stdout, cursor::MoveTo(popup_x, popup_y))?;
@@ -4923,10 +4924,11 @@ impl Terminal {
         terminal_print!(self, " > ");
         execute!(self.stdout, SetForegroundColor(text_color))?;
         let query_max = inner_width.saturating_sub(3); // " > " prefix
-        let query_display: String = picker.query.chars().take(query_max).collect();
+        let query_display = take_display_width(&picker.query, 0, query_max, tab_width);
         terminal_print!(self, "{}", query_display);
         // Padding to fill rest of line
-        let query_padding = inner_width.saturating_sub(3 + query_display.len());
+        let query_padding =
+            inner_width.saturating_sub(3 + text_display_width(&query_display, tab_width));
         terminal_print!(self, "{:width$}", "", width = query_padding);
         execute!(self.stdout, SetForegroundColor(border_color))?;
         terminal_print!(self, "│");
@@ -4967,11 +4969,8 @@ impl Terminal {
 
                 // Available space for name
                 let name_max = inner_width.saturating_sub(prefix.len() + suffix.len() + 1); // +1 for trailing space
-                let display_name: String = if name.len() > name_max {
-                    name.chars()
-                        .take(name_max.saturating_sub(1))
-                        .collect::<String>()
-                        + "…"
+                let display_name: String = if text_display_width(name, tab_width) > name_max {
+                    take_display_width(name, 0, name_max.saturating_sub(1), tab_width) + "…"
                 } else {
                     name.clone()
                 };
@@ -5017,11 +5016,14 @@ impl Terminal {
                 // User indicator or padding
                 if !*is_bundled {
                     execute!(self.stdout, SetForegroundColor(user_color))?;
-                    let padding = inner_width
-                        .saturating_sub(prefix.len() + display_name.len() + suffix.len());
+                    let padding = inner_width.saturating_sub(
+                        prefix.len() + text_display_width(&display_name, tab_width) + suffix.len(),
+                    );
                     terminal_print!(self, "{:width$}{}", "", suffix, width = padding);
                 } else {
-                    let padding = inner_width.saturating_sub(prefix.len() + display_name.len());
+                    let padding = inner_width.saturating_sub(
+                        prefix.len() + text_display_width(&display_name, tab_width),
+                    );
                     terminal_print!(self, "{:width$}", "", width = padding);
                 }
             } else {
@@ -12999,6 +13001,53 @@ mod tests {
         let rendered = render_editor_to_string(&editor);
         let shown = "\u{130}".repeat(10) + &hit + "b" + &text + &"é".repeat(35) + "…";
         assert!(rendered.contains(&shown), "output={rendered:?}");
+    }
+
+    /// Column of a row's right border, decoded from the ANSI stream.
+    fn theme_picker_right_border_col(rendered: &str, row: usize) -> usize {
+        let text = screen_row_text(rendered, row);
+        let mut left_seen = false;
+        for (col, ch) in text.chars().enumerate() {
+            if ch == '│' {
+                if left_seen {
+                    return col;
+                }
+                left_seen = true;
+            }
+        }
+        panic!("row {row} has no right border: {text:?}");
+    }
+
+    #[test]
+    fn theme_picker_truncated_ascii_name_keeps_right_border_aligned() {
+        let long = "a".repeat(80);
+        let editor = theme_picker_editor(&[(&long, true), ("short", true)], "");
+        let rendered = render_editor_to_string(&editor);
+        assert!(rendered.contains('…'), "name is cut off");
+        assert_eq!(
+            theme_picker_right_border_col(&rendered, 10),
+            theme_picker_right_border_col(&rendered, 11),
+        );
+    }
+
+    #[test]
+    fn theme_picker_non_ascii_name_keeps_right_border_aligned() {
+        let editor = theme_picker_editor(&[("café", true), ("plain", true)], "");
+        let rendered = render_editor_to_string(&editor);
+        assert_eq!(
+            theme_picker_right_border_col(&rendered, 10),
+            theme_picker_right_border_col(&rendered, 11),
+        );
+    }
+
+    #[test]
+    fn theme_picker_non_ascii_query_keeps_right_border_aligned() {
+        let editor = theme_picker_editor(&[("café-dark", true), ("plain", true)], "café");
+        let rendered = render_editor_to_string(&editor);
+        assert_eq!(
+            theme_picker_right_border_col(&rendered, 9),
+            theme_picker_right_border_col(&rendered, 10),
+        );
     }
 
     #[test]
