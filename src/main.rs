@@ -1894,10 +1894,15 @@ fn main() -> anyhow::Result<()> {
                                 continue;
                             }
 
-                            // Store signature help for rendering
-                            editor.signature_help_trigger = help
-                                .is_some()
-                                .then(|| (request_line as usize, request_character as usize));
+                            // Store signature help for rendering. The trigger column
+                            // counts chars (like the cursor), not UTF-16 units.
+                            let trigger_col = signature_help_trigger_col(
+                                &editor,
+                                request_line as usize,
+                                request_character,
+                            );
+                            editor.signature_help_trigger =
+                                help.is_some().then(|| (request_line as usize, trigger_col));
                             editor.signature_help = help;
                             needs_redraw = true;
                         }
@@ -2666,6 +2671,15 @@ fn should_trigger_signature_help(editor: &Editor) -> bool {
     false
 }
 
+/// The signature-help request column as a char count, matching `Editor.cursor.col`.
+fn signature_help_trigger_col(editor: &Editor, line: usize, utf16_col: u32) -> usize {
+    let Some(line_text) = editor.buffer().line(line).map(|line| line.to_string()) else {
+        return utf16_col as usize;
+    };
+    let line_text = line_text.trim_end_matches('\n');
+    utf16_to_utf8_col(line_text, utf16_col)
+}
+
 /// True once the cursor leaves the call the signature help was opened for.
 fn should_dismiss_signature_help_at(
     cursor_line: usize,
@@ -2916,7 +2930,7 @@ mod tests {
         lsp_completion_response_matches_current_cursor, lsp_response_matches_current_buffer,
         open_rename_prompt_if_current, pick_mode_action_for_key, profile_enabled_from_value,
         project_root_for_file, should_dismiss_signature_help, should_dismiss_signature_help_at,
-        startup_action_from_args, terminal_output_target_for_pick_mode,
+        signature_help_trigger_col, startup_action_from_args, terminal_output_target_for_pick_mode,
     };
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use nevi::lsp::types::{Diagnostic, DiagnosticSeverity};
@@ -3380,6 +3394,18 @@ mod tests {
         assert!(should_dismiss_signature_help_at(0, 2, 0, 3));
         // cursor moved to a different line entirely: dismiss
         assert!(should_dismiss_signature_help_at(1, 3, 0, 3));
+    }
+
+    #[test]
+    fn signature_help_trigger_col_counts_chars_not_utf16_units() {
+        let mut editor = test_editor();
+        editor
+            .buffer_mut()
+            .insert_str(0, 0, "let s = \"\u{1f600}\"; foo(\n");
+        // Just after '(' the cursor is at char 17; in UTF-16 units it is 18
+        // because the emoji is one char but two UTF-16 units.
+        assert_eq!(signature_help_trigger_col(&editor, 0, 18), 17);
+        assert!(!should_dismiss_signature_help_at(0, 17, 0, 17));
     }
 
     #[test]
