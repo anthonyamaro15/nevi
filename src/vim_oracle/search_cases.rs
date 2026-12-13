@@ -3,7 +3,8 @@ use super::OracleCase;
 /// Search-family cases: `/`, `?`, `n`, `N`, `*`, `#`, `gn`, `gN`, and the
 /// search prompt editing keys, verified against real Neovim. Both editors
 /// default to case-sensitive search with wrapscan on, so plain-text patterns
-/// compare directly. Nevi's search is a literal substring match (no regex),
+/// compare directly; the 'ignorecase' and 'smartcase' cases turn the options
+/// on with `:set`. Nevi's search is a literal substring match (no regex),
 /// so every pattern here is literal on both sides.
 pub(super) const SEARCH_CASES: &[OracleCase] = &[
     // Forward search basics.
@@ -401,6 +402,88 @@ six
         name: "ctrl-o after n that wraps back to its start adds no jump",
         initial_text: "a\nfoo\nc\nfoo\ne\n",
         keys: "/foo<CR>G?foo<CR>2n<C-o>",
+    },
+    // 'ignorecase' and 'smartcase' (#515). `:set` goes through the command
+    // line on both sides; both editors start with the two options off.
+    OracleCase {
+        name: "ignorecase search matches any case",
+        initial_text: "foo\nFoo\nFOO\n",
+        keys: ":set ignorecase<CR>/FOO<CR>",
+    },
+    OracleCase {
+        name: "smartcase search with uppercase matches case",
+        initial_text: "foo\nFoo\nFOO\n",
+        keys: ":set ignorecase smartcase<CR>/FOO<CR>",
+    },
+    OracleCase {
+        name: "smartcase search in lowercase ignores case",
+        initial_text: "foo\nFoo\nFOO\n",
+        keys: ":set ignorecase smartcase<CR>/foo<CR>",
+    },
+    // `*` and `#` follow 'ignorecase' but never 'smartcase'.
+    OracleCase {
+        name: "star ignores smartcase",
+        initial_text: "Foo\nfoo\nFoo\n",
+        keys: ":set ignorecase smartcase<CR>*",
+    },
+    OracleCase {
+        name: "smartcase alone keeps search case sensitive",
+        initial_text: "foo\nFoo\nFOO\n",
+        keys: ":set smartcase<CR>/foo<CR>",
+    },
+    OracleCase {
+        name: "noignorecase makes search case sensitive again",
+        initial_text: "foo\nFoo\nFOO\n",
+        keys: ":set ic<CR>:set noic<CR>/FOO<CR>",
+    },
+    OracleCase {
+        name: "ignorecase backward search matches any case",
+        initial_text: "foo\nFoo\nFOO\n",
+        keys: ":set ic<CR>G?foo<CR>",
+    },
+    OracleCase {
+        name: "n and N follow ignorecase",
+        initial_text: "foo\nFoo\nx\nFOO\n",
+        keys: ":set ic<CR>/foo<CR>nN",
+    },
+    OracleCase {
+        name: "hash ignores smartcase",
+        initial_text: "Foo\nfoo\nFoo\n",
+        keys: ":set ic scs<CR>#",
+    },
+    // `n` keeps ignoring case after `*`, and a typed search of the same
+    // text matches case again.
+    OracleCase {
+        name: "n after star still ignores smartcase",
+        initial_text: "Foo\nfoo\nx\nFoo\n",
+        keys: ":set ic scs<CR>*n",
+    },
+    OracleCase {
+        name: "typed search after star uses smartcase again",
+        initial_text: "Foo\nfoo\nx\nFoo\n",
+        keys: ":set ic scs<CR>*gg/Foo<CR>",
+    },
+    OracleCase {
+        name: "empty search after star still ignores smartcase",
+        initial_text: "Foo\nfoo\nx\nFoo\n",
+        keys: ":set ic scs<CR>*gg/<CR>",
+    },
+    // Visual `*` searches for the selection as if it were typed, so
+    // 'smartcase' applies to it.
+    OracleCase {
+        name: "visual star uses smartcase",
+        initial_text: "Foo\nfoo\nFoo\n",
+        keys: ":set ic scs<CR>viw*",
+    },
+    OracleCase {
+        name: "substitute follows ignorecase",
+        initial_text: "Foo foo FOO\n",
+        keys: ":set ic<CR>:s/foo/x/g<CR>",
+    },
+    OracleCase {
+        name: "substitute follows smartcase",
+        initial_text: "foo Foo FOO\n",
+        keys: ":set ic scs<CR>:s/Foo/x/g<CR>",
     },
 ];
 
