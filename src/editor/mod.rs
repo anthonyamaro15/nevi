@@ -393,6 +393,9 @@ pub struct SearchState {
     pub last_pattern: Option<String>,
     /// Last search direction
     pub last_direction: SearchDirection,
+    /// The last pattern came from `*`, `#`, `g*` or `g#`, which `smartcase`
+    /// does not apply to (`:h 'smartcase'`).
+    pub no_smartcase: bool,
     /// Previously executed non-empty search patterns.
     pub history: Vec<String>,
     /// Current index while navigating search history.
@@ -659,6 +662,7 @@ impl SearchState {
             let pattern = self.input.clone();
             self.record_history(pattern.clone());
             self.last_pattern = Some(pattern.clone());
+            self.no_smartcase = false;
             Some(pattern)
         }
     }
@@ -7809,12 +7813,29 @@ impl Editor {
         }
     }
 
+    /// Parse a search pattern and apply `ignorecase` and `smartcase` to it,
+    /// so the jump, the highlights and the counter match the same text.
+    fn search_pattern<'a>(&self, pattern: &'a str) -> SearchPattern<'a> {
+        // While the prompt is open the pattern is the one being typed, not
+        // the one `*` or `#` stored.
+        let typed = self.mode == Mode::Search || !self.search.no_smartcase;
+        self.with_search_case(SearchPattern::parse(pattern), typed)
+    }
+
+    /// `ignorecase` makes a pattern match any case. `smartcase` takes that
+    /// back for a typed pattern that has an uppercase letter.
+    fn with_search_case<'a>(&self, pattern: SearchPattern<'a>, typed: bool) -> SearchPattern<'a> {
+        let settings = &self.settings.editor;
+        let match_case = settings.smart_case && typed && pattern.has_uppercase();
+        pattern.ignoring_case(settings.ignore_case && !match_case)
+    }
+
     /// Recompute the `[current/total]` statusline counter after a search jump.
     /// Event-driven only (/, ?, n, N, *, #) — never called from render, and
     /// skipped in large-file mode so search stays a single buffer pass there.
     fn update_search_match_stats(&mut self, pattern: &str) {
         self.search.match_stats = None;
-        let pattern = SearchPattern::parse(pattern);
+        let pattern = self.search_pattern(pattern);
         if pattern.is_empty() || self.current_buffer_large_file_mode_active() {
             return;
         }
@@ -7836,7 +7857,7 @@ impl Editor {
                 {
                     current = Some(total);
                 }
-                search_from = match_byte_start + pattern.text.len();
+                search_from = pattern.match_end(&line_str, match_byte_start);
             }
         }
 
@@ -7852,7 +7873,7 @@ impl Editor {
         self.search_matches.clear();
         self.render_damage.mark_full();
 
-        let pattern = SearchPattern::parse(pattern);
+        let pattern = self.search_pattern(pattern);
         if pattern.is_empty() {
             return;
         }
@@ -7873,7 +7894,7 @@ impl Editor {
                 let mut search_from = 0;
                 while search_from < line_str.len() {
                     if let Some(match_byte_start) = pattern.find(&line_str, search_from) {
-                        let match_byte_end = match_byte_start + pattern.text.len();
+                        let match_byte_end = pattern.match_end(&line_str, match_byte_start);
 
                         // Convert byte positions to char positions
                         let start_col = Self::byte_to_char_idx(&line_str, match_byte_start);
@@ -7895,7 +7916,7 @@ impl Editor {
         self.search_matches.clear();
         self.render_damage.mark_full();
 
-        let pattern = SearchPattern::parse(pattern);
+        let pattern = self.search_pattern(pattern);
         if pattern.is_empty() {
             return;
         }
@@ -7918,7 +7939,7 @@ impl Editor {
 
                 while search_from < line_str.len() {
                     if let Some(match_byte_start) = pattern.find(&line_str, search_from) {
-                        let match_byte_end = match_byte_start + pattern.text.len();
+                        let match_byte_end = pattern.match_end(&line_str, match_byte_start);
                         let start_col = Self::byte_to_char_idx(&line_str, match_byte_start);
                         let end_col = start_col + pattern_len;
 
@@ -7984,6 +8005,7 @@ impl Editor {
         self.search.record_history(pattern.clone());
         self.search.last_pattern = Some(pattern.clone());
         self.search.last_direction = direction;
+        self.search.no_smartcase = true;
         let (origin_line, origin_col) = (self.cursor.line, self.cursor.col);
         if self.do_search(&pattern, direction, true, false) {
             // `*` and `#` are jump motions too, like `n` and `/`.
@@ -8043,6 +8065,7 @@ impl Editor {
         self.search.record_history(pattern.clone());
         self.search.last_pattern = Some(pattern);
         self.search.last_direction = direction;
+        self.search.no_smartcase = false;
         if direction == SearchDirection::Backward {
             self.cursor.line = start_line;
             self.cursor.col = start_col;
@@ -8430,7 +8453,7 @@ impl Editor {
 
         let mut total_replacements = 0;
         let mut last_changed_line = None;
-        let pattern_len = pattern.len();
+        let pattern = self.with_search_case(SearchPattern::plain(pattern), true);
 
         for line_idx in start_line..end_line {
             if let Some(line) = self.buffers[self.current_buffer_idx].line(line_idx) {
@@ -8442,9 +8465,8 @@ impl Editor {
 
                 // Find all matches in this line
                 while search_from < line_str.len() {
-                    if let Some(byte_pos) = line_str[search_from..].find(pattern) {
-                        let match_start = search_from + byte_pos;
-                        let match_end = match_start + pattern_len;
+                    if let Some(match_start) = pattern.find(&line_str, search_from) {
+                        let match_end = pattern.match_end(&line_str, match_start);
 
                         // Copy text before match
                         new_line.push_str(&line_str[last_end..match_start]);
@@ -8543,7 +8565,7 @@ impl Editor {
         inclusive: bool,
     ) -> Option<(usize, usize, bool)> {
         let total_lines = self.buffers[self.current_buffer_idx].len_lines();
-        let pattern = SearchPattern::parse(pattern);
+        let pattern = self.search_pattern(pattern);
         if total_lines == 0 || pattern.is_empty() {
             return None;
         }
@@ -8601,7 +8623,7 @@ impl Editor {
                             let end_byte = Self::char_to_byte_idx(&line_str, end_col);
                             if let Some(pos) = pattern
                                 .find(&line_str, 0)
-                                .filter(|pos| pos + pattern.text.len() <= end_byte)
+                                .filter(|&pos| pattern.match_end(&line_str, pos) <= end_byte)
                             {
                                 return Some((
                                     line_idx,

@@ -4,7 +4,7 @@ Nevi aims for full vim/neovim keybind compatibility. Defaults follow Neovim, and
 keybinds are configurable — sensible defaults out of the box, overridable to your
 own taste.
 
-**Status: 411 keybinds implemented, 116 planned Vim/Neovim parity defaults.**
+**Status: 413 keybinds implemented, 114 planned Vim/Neovim parity defaults.**
 
 The Status line above is the hand-maintained source that the parity report
 reads to build [PARITY.md](PARITY.md). When a planned keybind lands, remove it
@@ -165,8 +165,6 @@ Options that can be changed at runtime with `:set`.
 | Option | Planned behavior |
 |--------|------------------|
 | `:set bufferline` / `:set nobufferline` | Show or hide the bufferline for the session ([#357](https://github.com/anthonyamaro15/nevi/issues/357)) |
-| `:set ignorecase` / `:set ic` | Ignore case in search patterns |
-| `:set smartcase` / `:set scs` | With `ignorecase`, match case when the pattern has an uppercase letter |
 
 ### Larger Feature Areas
 

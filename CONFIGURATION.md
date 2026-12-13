@@ -47,6 +47,8 @@ until you set it. Every key below is optional.
 | `fillchars` | unset | Vim's `fillchars`, only the `eob` item: the character drawn at the left edge of each window on rows past the end of the file. Unset, rich mode leaves those rows blank and minimal mode draws `~`. `"eob:~"` gives Vim's look in either style, and `"eob: "` (a plain space, no backslash) blanks it. Nvim's other items, such as `vert:|`, are accepted so a copied value still loads, but only `eob` is drawn. |
 | `cursor_line` | `false` | Highlight the cursor row |
 | `scroll_off` | `8` | Lines kept visible above and below the cursor |
+| `ignore_case` | `false` | Vim's `ignorecase`: `/`, `?`, `n`, `N`, `*`, `#` and `:s` match letters in any case. `:set ignorecase` and `:set noignorecase` switch it for the session. |
+| `smart_case` | `false` | Vim's `smartcase`: with `ignore_case` on, a typed pattern that has an uppercase letter matches case. It does nothing on its own, and `*` and `#` are not affected. `:set smartcase` switches it for the session. |
 | `auto_indent` | `true` | Smart indentation on new lines |
 | `wrap` | `false` | Soft wrap |
 | `wrap_width` | `80` | Column to wrap at |
@@ -60,7 +62,7 @@ until you set it. Every key below is optional.
 `:set` changes some of these until you quit, with Vim's option names:
 `number` (`nu`), `relativenumber` (`rnu`), `wrap`, `cursorline` (`cul`),
 `tabstop` (`ts`), `scrolloff` (`so`), `signcolumn` (`scl`), `fillchars`
-(`fcs`), `mouse`, and `bufferline`. For example `:set nonu`, `:set wrap!`,
+(`fcs`), `mouse`, `bufferline`, `ignorecase` (`ic`), and `smartcase` (`scs`). For example `:set nonu`, `:set wrap!`,
 `:set ts=2`, `:set fcs=eob:~`, or `:set so?` to see a value. Like Vim, a
 backslash keeps a space in a value: `:set fcs=eob:\ ` blanks the filler.
 `:set tabstop` also changes the width `languages.toml` gives the current

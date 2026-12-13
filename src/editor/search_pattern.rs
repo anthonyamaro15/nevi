@@ -8,6 +8,10 @@
 //! without a separate flag that could drift from the stored pattern.
 //! A leading `\V` marks the rest as fully literal, so `{Visual}*` can
 //! store a selection that itself starts with `\<` or ends with `\>`.
+//!
+//! Matching is case sensitive unless the caller turns that off for the
+//! `ignorecase` option. A match then has as many chars as the pattern but
+//! not always as many bytes, so callers ask `match_end` where it stops.
 
 use super::Editor;
 
@@ -16,6 +20,7 @@ pub struct SearchPattern<'a> {
     pub text: &'a str,
     word_start: bool,
     word_end: bool,
+    ignore_case: bool,
 }
 
 impl<'a> SearchPattern<'a> {
@@ -25,6 +30,7 @@ impl<'a> SearchPattern<'a> {
                 text,
                 word_start: false,
                 word_end: false,
+                ignore_case: false,
             };
         }
         let (text, word_start) = match pattern.strip_prefix("\\<") {
@@ -39,7 +45,76 @@ impl<'a> SearchPattern<'a> {
             text,
             word_start,
             word_end,
+            ignore_case: false,
         }
+    }
+
+    /// A pattern matched as is, with no atoms: the pattern of `:s`.
+    pub fn plain(text: &'a str) -> Self {
+        Self {
+            text,
+            word_start: false,
+            word_end: false,
+            ignore_case: false,
+        }
+    }
+
+    /// Match letters without regard to case, as under `ignorecase`.
+    pub fn ignoring_case(mut self, ignore_case: bool) -> Self {
+        self.ignore_case = ignore_case;
+        self
+    }
+
+    /// Whether the text has an uppercase letter, which is what makes
+    /// `smartcase` match case.
+    pub fn has_uppercase(&self) -> bool {
+        self.text.chars().any(char::is_uppercase)
+    }
+
+    /// Byte offset just past the match that starts at `pos`.
+    pub fn match_end(&self, haystack: &str, pos: usize) -> usize {
+        let len = if self.ignore_case {
+            self.folded_prefix_len(&haystack[pos..])
+        } else {
+            None
+        };
+        pos + len.unwrap_or(self.text.len())
+    }
+
+    /// Byte length of the start of `rest` that equals the text when case is
+    /// ignored.
+    fn folded_prefix_len(&self, rest: &str) -> Option<usize> {
+        let mut found = rest.chars();
+        let mut len = 0;
+        for wanted in self.text.chars() {
+            let ch = found.next()?;
+            if ch != wanted && !ch.to_lowercase().eq(wanted.to_lowercase()) {
+                return None;
+            }
+            len += ch.len_utf8();
+        }
+        Some(len)
+    }
+
+    fn find_text(&self, haystack: &str) -> Option<usize> {
+        if !self.ignore_case {
+            return haystack.find(self.text);
+        }
+        haystack
+            .char_indices()
+            .map(|(pos, _)| pos)
+            .find(|&pos| self.folded_prefix_len(&haystack[pos..]).is_some())
+    }
+
+    fn rfind_text(&self, haystack: &str) -> Option<usize> {
+        if !self.ignore_case {
+            return haystack.rfind(self.text);
+        }
+        haystack
+            .char_indices()
+            .map(|(pos, _)| pos)
+            .rev()
+            .find(|&pos| self.folded_prefix_len(&haystack[pos..]).is_some())
     }
 
     /// The pattern `*` and `#` record for a keyword under the cursor.
@@ -61,7 +136,7 @@ impl<'a> SearchPattern<'a> {
     pub fn find(&self, haystack: &str, from: usize) -> Option<usize> {
         let mut from = from;
         while from <= haystack.len() {
-            let pos = from + haystack[from..].find(self.text)?;
+            let pos = from + self.find_text(&haystack[from..])?;
             if self.bounded(haystack, pos) {
                 return Some(pos);
             }
@@ -76,15 +151,19 @@ impl<'a> SearchPattern<'a> {
     pub fn rfind(&self, haystack: &str, end: usize) -> Option<usize> {
         let mut end = end;
         loop {
-            let pos = haystack[..end].rfind(self.text)?;
+            let pos = self.rfind_text(&haystack[..end])?;
             if self.bounded(haystack, pos) {
                 return Some(pos);
             }
             // Retry with the window ending inside the rejected match so an
             // overlapping earlier occurrence is still considered. The last
-            // char's start is a char boundary; `pos + len - 1` may not be.
-            let last_char_len = self.text.chars().next_back().map_or(1, char::len_utf8);
-            end = pos + self.text.len() - last_char_len;
+            // char's start is a char boundary; `match_end - 1` may not be.
+            let match_end = self.match_end(haystack, pos);
+            let last_char_len = haystack[..match_end]
+                .chars()
+                .next_back()
+                .map_or(1, char::len_utf8);
+            end = match_end - last_char_len;
         }
     }
 
@@ -92,7 +171,7 @@ impl<'a> SearchPattern<'a> {
     /// it; `\>` needs a keyword char at the match end and none after it.
     fn bounded(&self, haystack: &str, pos: usize) -> bool {
         let is_word = |ch: char| Editor::is_word_char(ch);
-        let match_end = pos + self.text.len();
+        let match_end = self.match_end(haystack, pos);
         let start_ok = !self.word_start
             || (self.text.chars().next().is_some_and(is_word)
                 && !haystack[..pos].chars().next_back().is_some_and(is_word));
@@ -115,6 +194,46 @@ mod tests {
         assert_eq!(pat.text, "\\<foo\\>");
         assert_eq!(pat.find("foo \\<foo\\>", 0), Some(4));
         assert_eq!(SearchPattern::parse("\\Vfoo").find("xfoox", 0), Some(1));
+    }
+
+    #[test]
+    fn ignoring_case_matches_any_case_in_both_directions() {
+        let pat = SearchPattern::parse("FoO").ignoring_case(true);
+        assert_eq!(pat.find("x foo FOO", 0), Some(2));
+        assert_eq!(pat.find("x foo FOO", 3), Some(6));
+        assert_eq!(pat.rfind("x foo FOO", 9), Some(6));
+        assert_eq!(pat.rfind("x foo FOO", 8), Some(2));
+        assert_eq!(pat.find("x fo", 0), None);
+        // Without the option the same pattern only matches itself.
+        assert_eq!(SearchPattern::parse("FoO").find("x foo FOO", 0), None);
+    }
+
+    #[test]
+    fn ignoring_case_keeps_word_boundaries() {
+        let pat = SearchPattern::parse("\\<foo\\>").ignoring_case(true);
+        assert_eq!(pat.find("Foobar xFOO Foo", 0), Some(12));
+        assert_eq!(pat.rfind("FOO Foobar", 10), Some(0));
+    }
+
+    #[test]
+    fn ignoring_case_measures_the_match_in_the_text() {
+        // `É` and `é` are two bytes each, `E` is one; the match is as long
+        // as what it found, not as the pattern.
+        let pat = SearchPattern::parse("é").ignoring_case(true);
+        assert_eq!(pat.find("aÉb", 0), Some(1));
+        assert_eq!(pat.match_end("aÉb", 1), 3);
+        // The Kelvin sign is three bytes and lowercases to `k`.
+        let pat = SearchPattern::parse("k").ignoring_case(true);
+        assert_eq!(pat.find("\u{212A}k", 0), Some(0));
+        assert_eq!(pat.match_end("\u{212A}k", 0), 3);
+        assert_eq!(pat.rfind("\u{212A}k", 4), Some(3));
+    }
+
+    #[test]
+    fn uppercase_is_looked_for_in_the_text_not_the_atoms() {
+        assert!(SearchPattern::parse("\\<Foo\\>").has_uppercase());
+        assert!(!SearchPattern::parse("\\Vfoo").has_uppercase());
+        assert!(!SearchPattern::parse("foo1_").has_uppercase());
     }
 
     #[test]
