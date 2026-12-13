@@ -502,7 +502,22 @@ fn absolute_path_for_arg(path: &Path) -> PathBuf {
     }
 }
 
+/// `?` for the event loop: an error ends the loop and takes the normal
+/// shutdown path, then `main` returns it.
+macro_rules! or_shut_down {
+    ($loop:lifetime, $error:ident, $result:expr) => {
+        match $result {
+            Ok(value) => value,
+            Err(err) => {
+                $error = Some(anyhow::Error::from(err));
+                break $loop;
+            }
+        }
+    };
+}
+
 fn main() -> anyhow::Result<()> {
+    nevi::terminal::install_panic_hook();
     let process_start = Instant::now();
     let (arg_path, read_only_view, diff_paths, pick_root) =
         match startup_action_from_args(env::args().skip(1)) {
@@ -887,9 +902,20 @@ fn main() -> anyhow::Result<()> {
         process_start.elapsed().as_millis()
     );
 
+    nevi::terminal::install_shutdown_signals();
+    let mut loop_error: Option<anyhow::Error> = None;
+
     // Main event loop
     let mut loop_start = Instant::now();
     'main_loop: loop {
+        // SIGTERM and SIGHUP shut down like :qa!
+        if let Some(signal) = nevi::terminal::take_shutdown_signal() {
+            if signal == nevi::terminal::ShutdownSignal::HangUp {
+                terminal.forget_lost_tty();
+            }
+            break 'main_loop;
+        }
+
         // Track loop cycle time
         let cycle_time = loop_start.elapsed();
         if cycle_time.as_millis() > 100 {
@@ -903,14 +929,14 @@ fn main() -> anyhow::Result<()> {
         }
         loop_start = Instant::now();
 
-        if terminal.poll_key(poll_timeout)? {
+        if or_shut_down!('main_loop, loop_error, terminal.poll_key(poll_timeout)) {
             let mut events_processed = 0usize;
             loop {
                 if events_processed >= max_key_events_per_frame {
                     break;
                 }
                 let prev_version = editor.buffer().version();
-                if let Some(event) = terminal.read_event()? {
+                if let Some(event) = or_shut_down!('main_loop, loop_error, terminal.read_event()) {
                     // Handle focus gained for autoread
                     let key = match event {
                         EditorEvent::FocusGained => {
@@ -966,11 +992,12 @@ fn main() -> anyhow::Result<()> {
                                     last_input_at = Some(Instant::now());
                                 }
                             }
-                            if !finish_input_batch_event(
+                            let more_input = finish_input_batch_event(
                                 &terminal,
                                 &mut events_processed,
                                 max_key_events_per_frame,
-                            )? {
+                            );
+                            if !or_shut_down!('main_loop, loop_error, more_input) {
                                 break;
                             }
                             continue;
@@ -981,11 +1008,12 @@ fn main() -> anyhow::Result<()> {
                                     last_input_at = Some(Instant::now());
                                     terminal_redraw_pending = true;
                                 }
-                                if !finish_input_batch_event(
+                                let more_input = finish_input_batch_event(
                                     &terminal,
                                     &mut events_processed,
                                     max_key_events_per_frame,
-                                )? {
+                                );
+                                if !or_shut_down!('main_loop, loop_error, more_input) {
                                     break;
                                 }
                                 continue;
@@ -1010,11 +1038,12 @@ fn main() -> anyhow::Result<()> {
                             last_input_at = Some(Instant::now());
                             needs_redraw = true;
                             redraw_from_input = true;
-                            if !finish_input_batch_event(
+                            let more_input = finish_input_batch_event(
                                 &terminal,
                                 &mut events_processed,
                                 max_key_events_per_frame,
-                            )? {
+                            );
+                            if !or_shut_down!('main_loop, loop_error, more_input) {
                                 break;
                             }
                             continue;
@@ -1038,11 +1067,12 @@ fn main() -> anyhow::Result<()> {
                             if editor.floating_terminal.handle_search_key(key) {
                                 last_input_at = Some(Instant::now());
                                 terminal_redraw_pending = true;
-                                if !finish_input_batch_event(
+                                let more_input = finish_input_batch_event(
                                     &terminal,
                                     &mut events_processed,
                                     max_key_events_per_frame,
-                                )? {
+                                );
+                                if !or_shut_down!('main_loop, loop_error, more_input) {
                                     break;
                                 }
                                 continue;
@@ -1063,11 +1093,12 @@ fn main() -> anyhow::Result<()> {
                                 last_input_at = Some(Instant::now());
                                 needs_redraw = true;
                                 redraw_from_input = true;
-                                if !finish_input_batch_event(
+                                let more_input = finish_input_batch_event(
                                     &terminal,
                                     &mut events_processed,
                                     max_key_events_per_frame,
-                                )? {
+                                );
+                                if !or_shut_down!('main_loop, loop_error, more_input) {
                                     break;
                                 }
                                 continue;
@@ -1077,11 +1108,12 @@ fn main() -> anyhow::Result<()> {
                                 editor.floating_terminal.clear_selection();
                                 last_input_at = Some(Instant::now());
                                 terminal_redraw_pending = true;
-                                if !finish_input_batch_event(
+                                let more_input = finish_input_batch_event(
                                     &terminal,
                                     &mut events_processed,
                                     max_key_events_per_frame,
-                                )? {
+                                );
+                                if !or_shut_down!('main_loop, loop_error, more_input) {
                                     break;
                                 }
                                 continue;
@@ -1137,11 +1169,12 @@ fn main() -> anyhow::Result<()> {
                         last_input_at = Some(Instant::now());
 
                         if key_went_to_terminal {
-                            if !finish_input_batch_event(
+                            let more_input = finish_input_batch_event(
                                 &terminal,
                                 &mut events_processed,
                                 max_key_events_per_frame,
-                            )? {
+                            );
+                            if !or_shut_down!('main_loop, loop_error, more_input) {
                                 break;
                             }
                             continue;
@@ -1517,11 +1550,12 @@ fn main() -> anyhow::Result<()> {
                 if editor.pending_suspend {
                     break;
                 }
-                if !finish_input_batch_event(
+                let more_input = finish_input_batch_event(
                     &terminal,
                     &mut events_processed,
                     max_key_events_per_frame,
-                )? {
+                );
+                if !or_shut_down!('main_loop, loop_error, more_input) {
                     break;
                 }
             }
@@ -1628,7 +1662,8 @@ fn main() -> anyhow::Result<()> {
             }
         }
 
-        let input_pending = terminal.poll_key(Duration::from_millis(0))?;
+        let input_pending = terminal.poll_key(Duration::from_millis(0));
+        let input_pending = or_shut_down!('main_loop, loop_error, input_pending);
         let typing_recently = last_input_at.map_or(false, |t| t.elapsed() < typing_pause);
         let skip_notifications = input_pending || typing_recently;
 
@@ -2462,7 +2497,7 @@ fn main() -> anyhow::Result<()> {
                 // The renderer draws the active window from the pane mirror;
                 // keys sync it in handle_key, this covers every other path.
                 editor.sync_active_pane_view();
-                terminal.render(&editor)?;
+                or_shut_down!('main_loop, loop_error, terminal.render(&editor));
                 record_metric!(
                     editor,
                     profile_stats,
@@ -2493,7 +2528,7 @@ fn main() -> anyhow::Result<()> {
             if now.duration_since(last_render) >= render_interval {
                 editor.sync_floating_terminal_size();
                 let t_render = Instant::now();
-                terminal.render_terminal_only(&editor)?;
+                or_shut_down!('main_loop, loop_error, terminal.render_terminal_only(&editor));
                 record_metric!(
                     editor,
                     profile_stats,
@@ -2533,8 +2568,25 @@ fn main() -> anyhow::Result<()> {
         }
     }
 
+    shut_down(&mut editor, multi_lsp, &nevi::shada::state_file_path());
+
+    drop(terminal);
+
+    if let Some(error) = loop_error {
+        return Err(error);
+    }
+
+    if let Some(path) = pick_result {
+        println!("{}", path.display());
+    }
+
+    Ok(())
+}
+
+/// Everything that must happen on the way out, however the event loop ended.
+fn shut_down(editor: &mut Editor, multi_lsp: Option<MultiLspManager>, shada_path: &Path) {
     // Persist session state; losing it should never block shutdown.
-    let _ = nevi::shada::save(&editor.export_shada());
+    let _ = nevi::shada::save_to(shada_path, &editor.export_shada());
 
     // Shutdown all LSP servers gracefully
     if let Some(mut mlsp) = multi_lsp {
@@ -2543,14 +2595,6 @@ fn main() -> anyhow::Result<()> {
 
     // Recent-files opens are recorded in memory only; persist them once here.
     editor.recent_files.save();
-
-    drop(terminal);
-
-    if let Some(path) = pick_result {
-        println!("{}", path.display());
-    }
-
-    Ok(())
 }
 
 /// Check if we should auto-trigger completion based on the character just typed
@@ -3373,13 +3417,51 @@ mod tests {
     }
 
     #[test]
+    fn shut_down_saves_the_session_state_and_recent_files() {
+        let dir = unique_temp_dir("nevi_shut_down");
+        std::fs::create_dir_all(&dir).unwrap();
+        let opened = dir.join("opened.txt");
+        std::fs::write(&opened, "x\n").unwrap();
+        let mut editor = test_editor();
+        editor.recent_files = nevi::recent_files::RecentFiles::load_from(dir.join("recent.json"));
+        editor.recent_files.record(&opened);
+
+        super::shut_down(&mut editor, None, &dir.join("state.json"));
+
+        assert!(dir.join("state.json").is_file());
+        assert!(dir.join("recent.json").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_way_out_of_the_event_loop_runs_the_shutdown() {
+        // The loop has no test seam. A `?` inside it would return from main
+        // past the shutdown, so loop errors go through or_shut_down! instead,
+        // and the shutdown signals are checked on every pass.
+        let main = include_str!("main.rs");
+        let code = &main[..main.find(concat!("#[cfg(test)]\nmod ", "tests {")).unwrap()];
+        let start = code.find(concat!("'main_loop: ", "loop {")).unwrap();
+        let end = start + code[start..].find("shut_down(&mut editor").unwrap();
+        let event_loop = &code[start..end];
+        assert!(event_loop.contains(concat!("take_shutdown_", "signal()")));
+        let early_returns: Vec<&str> = event_loop
+            .lines()
+            .filter(|line| line.contains(")?") && !line.trim_start().starts_with("//"))
+            // Opening a jump target is tracked separately in #534.
+            .filter(|line| !line.contains(concat!("editor.open_file(", "path)?")))
+            .collect();
+        assert!(early_returns.is_empty(), "{early_returns:#?}");
+        assert!(!event_loop.contains(concat!("return ", "Err")));
+    }
+
+    #[test]
     fn lsp_open_check_also_runs_on_loop_passes_without_a_key() {
         // The loop itself has no test seam. The check must also run after
         // render, outside the key branch, or the file given on the command
         // line waits for a key before its server starts.
         let main = include_str!("main.rs");
         let code = &main[..main.find(concat!("#[cfg(test)]\nmod ", "tests {")).unwrap()];
-        let render = code.find("terminal.render(&editor)?;").unwrap();
+        let render = code.find("terminal.render(&editor))").unwrap();
         assert!(
             code[render..].contains(concat!("sync_lsp_open_file", "(")),
             "sync_lsp_open_file must also be called after render"

@@ -19,7 +19,11 @@ mod lsp_pickers;
 mod save_commands;
 mod session;
 pub use hover::scroll_hover;
-pub use session::SuspendOutcome;
+use session::{HangupProbe, ScreenTarget};
+pub use session::{
+    ShutdownSignal, SuspendOutcome, install_panic_hook, install_shutdown_signals,
+    take_shutdown_signal,
+};
 
 macro_rules! terminal_print {
     ($terminal:expr, $($arg:tt)*) => {{
@@ -1291,6 +1295,9 @@ pub struct Terminal {
     /// False for test terminals: they write to a buffer, so they must never
     /// switch the real tty's raw mode or restore it on drop.
     owns_tty: bool,
+    screen: ScreenTarget,
+    /// Watches the tty for a hangup, which crossterm cannot survive.
+    hangup_probe: Option<HangupProbe>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1302,7 +1309,7 @@ enum PartialRenderKind {
 
 impl Terminal {
     pub fn new() -> anyhow::Result<Self> {
-        Self::new_with_writer(Box::new(io::stdout()))
+        Self::new_with_writer(Box::new(io::stdout()), ScreenTarget::Stdout)
     }
 
     pub fn new_tty() -> anyhow::Result<Self> {
@@ -1310,10 +1317,10 @@ impl Terminal {
             .read(true)
             .write(true)
             .open("/dev/tty")?;
-        Self::new_with_writer(Box::new(tty))
+        Self::new_with_writer(Box::new(tty), ScreenTarget::Tty)
     }
 
-    fn new_with_writer(stdout: Box<dyn Write>) -> anyhow::Result<Self> {
+    fn new_with_writer(stdout: Box<dyn Write>, screen: ScreenTarget) -> anyhow::Result<Self> {
         let mut terminal = Self {
             stdout: ChromeWriter(stdout),
             mouse_capture_enabled: false,
@@ -1321,6 +1328,8 @@ impl Terminal {
             leader_popup_rect: None,
             overlay_background_drawn: false,
             owns_tty: true,
+            screen,
+            hangup_probe: HangupProbe::for_controlling_tty(),
         };
         terminal.enter_editor_screen()?;
         Ok(terminal)
@@ -1335,6 +1344,8 @@ impl Terminal {
             leader_popup_rect: None,
             overlay_background_drawn: false,
             owns_tty: false,
+            screen: ScreenTarget::Stdout,
+            hangup_probe: None,
         }
     }
 
@@ -6094,7 +6105,23 @@ impl Terminal {
     /// Check if a key is available (non-blocking)
     #[allow(dead_code)]
     pub fn poll_key(&self, timeout: std::time::Duration) -> anyhow::Result<bool> {
-        Ok(event::poll(timeout)?)
+        let Some(probe) = self.hangup_probe.as_ref() else {
+            return Ok(event::poll(timeout)?);
+        };
+        // Once the tty hangs up, crossterm's read loop spins forever instead
+        // of returning, so it is only asked once the tty is known to be alive.
+        probe.check(std::time::Duration::ZERO)?;
+        if !probe.usable() {
+            return Ok(event::poll(timeout)?);
+        }
+        if event::poll(std::time::Duration::ZERO)? {
+            return Ok(true);
+        }
+        if timeout.is_zero() {
+            return Ok(false);
+        }
+        probe.check(timeout)?;
+        Ok(event::poll(std::time::Duration::ZERO)?)
     }
 }
 
@@ -10957,6 +10984,7 @@ mod tests {
     mod remap;
     mod replay;
     mod set_options;
+    mod shutdown;
     mod split_buffers;
     mod suspend;
     mod viewport_rendering;
