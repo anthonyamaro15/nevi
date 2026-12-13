@@ -1487,7 +1487,7 @@ fn main() -> anyhow::Result<()> {
                                                 &source,
                                                 &lang_id,
                                                 &relative_path,
-                                                4,    // tab_size
+                                                editor.get_effective_tab_width() as u32,
                                                 true, // insert_spaces
                                             );
                                             copilot_last_request = Some(now);

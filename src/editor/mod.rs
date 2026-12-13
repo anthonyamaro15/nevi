@@ -2071,14 +2071,21 @@ impl Editor {
     /// Get the effective tab width for the current buffer
     /// Returns language-specific override or falls back to editor default
     pub fn get_effective_tab_width(&self) -> usize {
-        if let Some(path) = self.buffer().path.as_ref() {
-            if let Some(language) = Self::config_language_for_path(path) {
-                if let Some(tab_width) = self.languages_config.get_tab_width(&language) {
-                    return tab_width;
-                }
-            }
-        }
-        self.settings.editor.tab_width
+        self.tab_width_for_path(self.buffer().path.as_deref())
+    }
+
+    /// Tab width for the buffer at `buffer_idx`, so a pane that is not
+    /// focused still uses its own file's language override.
+    pub fn tab_width_for_buffer(&self, buffer_idx: usize) -> usize {
+        self.tab_width_for_path(self.buffer_at(buffer_idx).and_then(|b| b.path.as_deref()))
+    }
+
+    /// Tab width for a file at `path`: its language override from
+    /// languages.toml, or the editor default.
+    pub fn tab_width_for_path(&self, path: Option<&std::path::Path>) -> usize {
+        path.and_then(Self::config_language_for_path)
+            .and_then(|language| self.languages_config.get_tab_width(&language))
+            .unwrap_or(self.settings.editor.tab_width)
     }
 
     fn config_language_for_path(path: &std::path::Path) -> Option<String> {
@@ -5821,7 +5828,7 @@ impl Editor {
         after: bool,
     ) {
         if let Some(content) = self.register_content_for_paste(register) {
-            let tab_width = self.settings.editor.tab_width;
+            let tab_width = self.get_effective_tab_width();
             let current = self.buffer().get_line_indent(self.cursor.line);
             let target = crate::indent::indent_width(&current, tab_width);
             let content = match content {
@@ -6520,7 +6527,7 @@ impl Editor {
 
     /// Insert newline with smart indentation using tree-sitter when available
     fn insert_newline_with_indent(&mut self) {
-        let tab_width = self.settings.editor.tab_width;
+        let tab_width = self.get_effective_tab_width();
         let language = self.syntax.language_name().map(|s| s.to_string());
 
         // Check if cursor is between matching brackets like {|} or [|] or (|)
@@ -6621,7 +6628,7 @@ impl Editor {
         let buffer = &self.buffers[self.current_buffer_idx];
         let base_indent = buffer.get_line_indent(self.cursor.line);
         let ends_with_brace = buffer.line_ends_with(self.cursor.line, '{');
-        let tab_width = self.settings.editor.tab_width;
+        let tab_width = self.get_effective_tab_width();
 
         // Calculate the full indent for the new line
         let mut indent = base_indent.clone();
@@ -6674,7 +6681,7 @@ impl Editor {
     ///
     /// Handles }, ], and ) characters with tree-sitter based dedent detection
     fn insert_closing_bracket(&mut self, bracket: char) {
-        let tab_width = self.settings.editor.tab_width;
+        let tab_width = self.get_effective_tab_width();
         let language = self.syntax.language_name().map(|s| s.to_string());
 
         // Try tree-sitter based dedent for supported languages
@@ -7009,7 +7016,7 @@ impl Editor {
             let buffer = &self.buffers[self.current_buffer_idx];
             let base_indent = buffer.get_line_indent(self.cursor.line);
             let ends_with_brace = buffer.line_ends_with(self.cursor.line, '{');
-            let tab_width = self.settings.editor.tab_width;
+            let tab_width = self.get_effective_tab_width();
 
             let mut indent = base_indent;
             if ends_with_brace {
@@ -10795,7 +10802,7 @@ impl Editor {
 
     /// Indent a range of lines by one level
     pub fn indent_lines(&mut self, start_line: usize, end_line: usize) {
-        let indent_str = " ".repeat(self.settings.editor.tab_width);
+        let indent_str = " ".repeat(self.get_effective_tab_width());
         let buffer = &self.buffers[self.current_buffer_idx];
         let max_line = buffer.len_lines().saturating_sub(1);
         let end_line = end_line.min(max_line);
@@ -10833,7 +10840,7 @@ impl Editor {
 
     /// Dedent a range of lines by one level
     pub fn dedent_lines(&mut self, start_line: usize, end_line: usize) {
-        let tab_width = self.settings.editor.tab_width;
+        let tab_width = self.get_effective_tab_width();
         let buffer = &self.buffers[self.current_buffer_idx];
         let max_line = buffer.len_lines().saturating_sub(1);
         let end_line = end_line.min(max_line);
@@ -10971,7 +10978,7 @@ impl Editor {
     }
 
     fn expected_auto_indent_for_line(&mut self, line_num: usize) -> usize {
-        let tab_width = self.settings.editor.tab_width;
+        let tab_width = self.get_effective_tab_width();
         if tab_width == 0 {
             return 0;
         }
@@ -11027,7 +11034,7 @@ impl Editor {
     }
 
     fn delimiter_auto_indent_for_line(&self, line_num: usize) -> usize {
-        let tab_width = self.settings.editor.tab_width;
+        let tab_width = self.get_effective_tab_width();
         let mut level = 0usize;
 
         for prev_line in 0..line_num {
@@ -11100,7 +11107,7 @@ impl Editor {
 
     /// Increase indentation of the current line while preserving insert position.
     pub fn indent_current_line_in_insert_mode(&mut self) {
-        let tab_width = self.settings.editor.tab_width;
+        let tab_width = self.get_effective_tab_width();
         if tab_width == 0 {
             return;
         }
@@ -11126,7 +11133,7 @@ impl Editor {
 
     /// Decrease indentation of the current line while preserving insert position.
     pub fn dedent_current_line_in_insert_mode(&mut self) {
-        let tab_width = self.settings.editor.tab_width;
+        let tab_width = self.get_effective_tab_width();
         if tab_width == 0 {
             return;
         }
