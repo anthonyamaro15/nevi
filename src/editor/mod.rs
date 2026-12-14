@@ -393,6 +393,9 @@ pub struct SearchState {
     pub last_pattern: Option<String>,
     /// Last search direction
     pub last_direction: SearchDirection,
+    /// The last pattern came from `*`, `#`, `g*` or `g#`, which `smartcase`
+    /// does not apply to (`:h 'smartcase'`).
+    pub no_smartcase: bool,
     /// Previously executed non-empty search patterns.
     pub history: Vec<String>,
     /// Current index while navigating search history.
@@ -659,6 +662,7 @@ impl SearchState {
             let pattern = self.input.clone();
             self.record_history(pattern.clone());
             self.last_pattern = Some(pattern.clone());
+            self.no_smartcase = false;
             Some(pattern)
         }
     }
@@ -2071,14 +2075,21 @@ impl Editor {
     /// Get the effective tab width for the current buffer
     /// Returns language-specific override or falls back to editor default
     pub fn get_effective_tab_width(&self) -> usize {
-        if let Some(path) = self.buffer().path.as_ref() {
-            if let Some(language) = Self::config_language_for_path(path) {
-                if let Some(tab_width) = self.languages_config.get_tab_width(&language) {
-                    return tab_width;
-                }
-            }
-        }
-        self.settings.editor.tab_width
+        self.tab_width_for_path(self.buffer().path.as_deref())
+    }
+
+    /// Tab width for the buffer at `buffer_idx`, so a pane that is not
+    /// focused still uses its own file's language override.
+    pub fn tab_width_for_buffer(&self, buffer_idx: usize) -> usize {
+        self.tab_width_for_path(self.buffer_at(buffer_idx).and_then(|b| b.path.as_deref()))
+    }
+
+    /// Tab width for a file at `path`: its language override from
+    /// languages.toml, or the editor default.
+    pub fn tab_width_for_path(&self, path: Option<&std::path::Path>) -> usize {
+        path.and_then(Self::config_language_for_path)
+            .and_then(|language| self.languages_config.get_tab_width(&language))
+            .unwrap_or(self.settings.editor.tab_width)
     }
 
     fn config_language_for_path(path: &std::path::Path) -> Option<String> {
@@ -5821,7 +5832,7 @@ impl Editor {
         after: bool,
     ) {
         if let Some(content) = self.register_content_for_paste(register) {
-            let tab_width = self.settings.editor.tab_width;
+            let tab_width = self.get_effective_tab_width();
             let current = self.buffer().get_line_indent(self.cursor.line);
             let target = crate::indent::indent_width(&current, tab_width);
             let content = match content {
@@ -6520,7 +6531,7 @@ impl Editor {
 
     /// Insert newline with smart indentation using tree-sitter when available
     fn insert_newline_with_indent(&mut self) {
-        let tab_width = self.settings.editor.tab_width;
+        let tab_width = self.get_effective_tab_width();
         let language = self.syntax.language_name().map(|s| s.to_string());
 
         // Check if cursor is between matching brackets like {|} or [|] or (|)
@@ -6621,7 +6632,7 @@ impl Editor {
         let buffer = &self.buffers[self.current_buffer_idx];
         let base_indent = buffer.get_line_indent(self.cursor.line);
         let ends_with_brace = buffer.line_ends_with(self.cursor.line, '{');
-        let tab_width = self.settings.editor.tab_width;
+        let tab_width = self.get_effective_tab_width();
 
         // Calculate the full indent for the new line
         let mut indent = base_indent.clone();
@@ -6674,7 +6685,7 @@ impl Editor {
     ///
     /// Handles }, ], and ) characters with tree-sitter based dedent detection
     fn insert_closing_bracket(&mut self, bracket: char) {
-        let tab_width = self.settings.editor.tab_width;
+        let tab_width = self.get_effective_tab_width();
         let language = self.syntax.language_name().map(|s| s.to_string());
 
         // Try tree-sitter based dedent for supported languages
@@ -7009,7 +7020,7 @@ impl Editor {
             let buffer = &self.buffers[self.current_buffer_idx];
             let base_indent = buffer.get_line_indent(self.cursor.line);
             let ends_with_brace = buffer.line_ends_with(self.cursor.line, '{');
-            let tab_width = self.settings.editor.tab_width;
+            let tab_width = self.get_effective_tab_width();
 
             let mut indent = base_indent;
             if ends_with_brace {
@@ -7809,12 +7820,29 @@ impl Editor {
         }
     }
 
+    /// Parse a search pattern and apply `ignorecase` and `smartcase` to it,
+    /// so the jump, the highlights and the counter match the same text.
+    fn search_pattern<'a>(&self, pattern: &'a str) -> SearchPattern<'a> {
+        // While the prompt is open the pattern is the one being typed, not
+        // the one `*` or `#` stored.
+        let typed = self.mode == Mode::Search || !self.search.no_smartcase;
+        self.with_search_case(SearchPattern::parse(pattern), typed)
+    }
+
+    /// `ignorecase` makes a pattern match any case. `smartcase` takes that
+    /// back for a typed pattern that has an uppercase letter.
+    fn with_search_case<'a>(&self, pattern: SearchPattern<'a>, typed: bool) -> SearchPattern<'a> {
+        let settings = &self.settings.editor;
+        let match_case = settings.smart_case && typed && pattern.has_uppercase();
+        pattern.ignoring_case(settings.ignore_case && !match_case)
+    }
+
     /// Recompute the `[current/total]` statusline counter after a search jump.
     /// Event-driven only (/, ?, n, N, *, #) — never called from render, and
     /// skipped in large-file mode so search stays a single buffer pass there.
     fn update_search_match_stats(&mut self, pattern: &str) {
         self.search.match_stats = None;
-        let pattern = SearchPattern::parse(pattern);
+        let pattern = self.search_pattern(pattern);
         if pattern.is_empty() || self.current_buffer_large_file_mode_active() {
             return;
         }
@@ -7836,7 +7864,7 @@ impl Editor {
                 {
                     current = Some(total);
                 }
-                search_from = match_byte_start + pattern.text.len();
+                search_from = pattern.match_end(&line_str, match_byte_start);
             }
         }
 
@@ -7852,7 +7880,7 @@ impl Editor {
         self.search_matches.clear();
         self.render_damage.mark_full();
 
-        let pattern = SearchPattern::parse(pattern);
+        let pattern = self.search_pattern(pattern);
         if pattern.is_empty() {
             return;
         }
@@ -7873,7 +7901,7 @@ impl Editor {
                 let mut search_from = 0;
                 while search_from < line_str.len() {
                     if let Some(match_byte_start) = pattern.find(&line_str, search_from) {
-                        let match_byte_end = match_byte_start + pattern.text.len();
+                        let match_byte_end = pattern.match_end(&line_str, match_byte_start);
 
                         // Convert byte positions to char positions
                         let start_col = Self::byte_to_char_idx(&line_str, match_byte_start);
@@ -7895,7 +7923,7 @@ impl Editor {
         self.search_matches.clear();
         self.render_damage.mark_full();
 
-        let pattern = SearchPattern::parse(pattern);
+        let pattern = self.search_pattern(pattern);
         if pattern.is_empty() {
             return;
         }
@@ -7918,7 +7946,7 @@ impl Editor {
 
                 while search_from < line_str.len() {
                     if let Some(match_byte_start) = pattern.find(&line_str, search_from) {
-                        let match_byte_end = match_byte_start + pattern.text.len();
+                        let match_byte_end = pattern.match_end(&line_str, match_byte_start);
                         let start_col = Self::byte_to_char_idx(&line_str, match_byte_start);
                         let end_col = start_col + pattern_len;
 
@@ -7984,6 +8012,7 @@ impl Editor {
         self.search.record_history(pattern.clone());
         self.search.last_pattern = Some(pattern.clone());
         self.search.last_direction = direction;
+        self.search.no_smartcase = true;
         let (origin_line, origin_col) = (self.cursor.line, self.cursor.col);
         if self.do_search(&pattern, direction, true, false) {
             // `*` and `#` are jump motions too, like `n` and `/`.
@@ -8043,6 +8072,7 @@ impl Editor {
         self.search.record_history(pattern.clone());
         self.search.last_pattern = Some(pattern);
         self.search.last_direction = direction;
+        self.search.no_smartcase = false;
         if direction == SearchDirection::Backward {
             self.cursor.line = start_line;
             self.cursor.col = start_col;
@@ -8430,7 +8460,7 @@ impl Editor {
 
         let mut total_replacements = 0;
         let mut last_changed_line = None;
-        let pattern_len = pattern.len();
+        let pattern = self.with_search_case(SearchPattern::plain(pattern), true);
 
         for line_idx in start_line..end_line {
             if let Some(line) = self.buffers[self.current_buffer_idx].line(line_idx) {
@@ -8442,9 +8472,8 @@ impl Editor {
 
                 // Find all matches in this line
                 while search_from < line_str.len() {
-                    if let Some(byte_pos) = line_str[search_from..].find(pattern) {
-                        let match_start = search_from + byte_pos;
-                        let match_end = match_start + pattern_len;
+                    if let Some(match_start) = pattern.find(&line_str, search_from) {
+                        let match_end = pattern.match_end(&line_str, match_start);
 
                         // Copy text before match
                         new_line.push_str(&line_str[last_end..match_start]);
@@ -8543,7 +8572,7 @@ impl Editor {
         inclusive: bool,
     ) -> Option<(usize, usize, bool)> {
         let total_lines = self.buffers[self.current_buffer_idx].len_lines();
-        let pattern = SearchPattern::parse(pattern);
+        let pattern = self.search_pattern(pattern);
         if total_lines == 0 || pattern.is_empty() {
             return None;
         }
@@ -8601,7 +8630,7 @@ impl Editor {
                             let end_byte = Self::char_to_byte_idx(&line_str, end_col);
                             if let Some(pos) = pattern
                                 .find(&line_str, 0)
-                                .filter(|pos| pos + pattern.text.len() <= end_byte)
+                                .filter(|&pos| pattern.match_end(&line_str, pos) <= end_byte)
                             {
                                 return Some((
                                     line_idx,
@@ -10795,7 +10824,7 @@ impl Editor {
 
     /// Indent a range of lines by one level
     pub fn indent_lines(&mut self, start_line: usize, end_line: usize) {
-        let indent_str = " ".repeat(self.settings.editor.tab_width);
+        let indent_str = " ".repeat(self.get_effective_tab_width());
         let buffer = &self.buffers[self.current_buffer_idx];
         let max_line = buffer.len_lines().saturating_sub(1);
         let end_line = end_line.min(max_line);
@@ -10833,7 +10862,7 @@ impl Editor {
 
     /// Dedent a range of lines by one level
     pub fn dedent_lines(&mut self, start_line: usize, end_line: usize) {
-        let tab_width = self.settings.editor.tab_width;
+        let tab_width = self.get_effective_tab_width();
         let buffer = &self.buffers[self.current_buffer_idx];
         let max_line = buffer.len_lines().saturating_sub(1);
         let end_line = end_line.min(max_line);
@@ -10971,7 +11000,7 @@ impl Editor {
     }
 
     fn expected_auto_indent_for_line(&mut self, line_num: usize) -> usize {
-        let tab_width = self.settings.editor.tab_width;
+        let tab_width = self.get_effective_tab_width();
         if tab_width == 0 {
             return 0;
         }
@@ -11027,7 +11056,7 @@ impl Editor {
     }
 
     fn delimiter_auto_indent_for_line(&self, line_num: usize) -> usize {
-        let tab_width = self.settings.editor.tab_width;
+        let tab_width = self.get_effective_tab_width();
         let mut level = 0usize;
 
         for prev_line in 0..line_num {
@@ -11100,7 +11129,7 @@ impl Editor {
 
     /// Increase indentation of the current line while preserving insert position.
     pub fn indent_current_line_in_insert_mode(&mut self) {
-        let tab_width = self.settings.editor.tab_width;
+        let tab_width = self.get_effective_tab_width();
         if tab_width == 0 {
             return;
         }
@@ -11126,7 +11155,7 @@ impl Editor {
 
     /// Decrease indentation of the current line while preserving insert position.
     pub fn dedent_current_line_in_insert_mode(&mut self) {
-        let tab_width = self.settings.editor.tab_width;
+        let tab_width = self.get_effective_tab_width();
         if tab_width == 0 {
             return;
         }

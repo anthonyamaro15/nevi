@@ -2238,7 +2238,7 @@ impl Terminal {
         let cursor_line_bg = theme.ui.cursor_line;
         let editor_bg = theme.ui.background;
         let editor_fg = pane_text_color(theme, is_active);
-        let tab_width = editor.get_effective_tab_width();
+        let tab_width = editor.tab_width_for_buffer(pane.buffer_idx);
         let line_count = buffer.addressable_line_count();
         let mut line_context_factory =
             RenderLineContextFactory::new(editor, visual_range, tab_width);
@@ -2515,7 +2515,7 @@ impl Terminal {
         let cursor_line_bg = theme.ui.cursor_line;
         let editor_bg = theme.ui.background;
         let editor_fg = pane_text_color(theme, is_active);
-        let tab_width = editor.get_effective_tab_width();
+        let tab_width = editor.tab_width_for_buffer(pane.buffer_idx);
         let line_count = buffer.addressable_line_count();
         let mut line_context_factory =
             RenderLineContextFactory::new(editor, visual_range, tab_width);
@@ -8183,8 +8183,8 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
 
         // Tab
         (KeyModifiers::NONE, KeyCode::Tab) => {
-            // Insert spaces based on configured tab width
-            for _ in 0..editor.settings.editor.tab_width {
+            // Insert spaces based on the buffer's effective tab width
+            for _ in 0..editor.get_effective_tab_width() {
                 editor.insert_char(' ');
             }
         }
@@ -23123,5 +23123,97 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// An editor whose `.ts` files use `tab_width = 2` from languages.toml
+    /// while the global `tab_width` stays 4.
+    fn two_space_typescript_editor() -> Editor {
+        use crate::config::{LanguageConfig, LanguagesConfig};
+        let mut editor = Editor::default();
+        editor.settings.editor.tab_width = 4;
+        editor.languages_config = LanguagesConfig {
+            languages: std::collections::HashMap::from([(
+                "typescript".to_string(),
+                LanguageConfig {
+                    formatter: None,
+                    tab_width: Some(2),
+                },
+            )]),
+        };
+        editor
+    }
+
+    #[test]
+    fn language_tab_width_drives_insert_tab_and_shift_operators() {
+        let mut editor = two_space_typescript_editor();
+        editor.set_buffer_path(PathBuf::from("/tmp/nevi_lang_tab/main.ts"));
+        editor.replace_buffer_content("x\n");
+
+        handle_key(&mut editor, key('i'));
+        handle_key(&mut editor, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        handle_key(&mut editor, esc_key());
+        assert_eq!(editor.buffer().content(), "  x\n", "insert-mode Tab");
+
+        handle_key(&mut editor, key('>'));
+        handle_key(&mut editor, key('>'));
+        assert_eq!(editor.buffer().content(), "    x\n", ">>");
+
+        handle_key(&mut editor, key('<'));
+        handle_key(&mut editor, key('<'));
+        assert_eq!(editor.buffer().content(), "  x\n", "<<");
+    }
+
+    #[test]
+    fn language_tab_width_drives_open_line_after_brace() {
+        let mut editor = two_space_typescript_editor();
+        editor.set_buffer_path(PathBuf::from("/tmp/nevi_lang_tab/main.ts"));
+        editor.replace_buffer_content("if (x) {\n}\n");
+
+        handle_key(&mut editor, key('o'));
+        handle_key(&mut editor, key('y'));
+        handle_key(&mut editor, esc_key());
+
+        assert_eq!(editor.buffer().content(), "if (x) {\n  y\n}\n");
+    }
+
+    #[test]
+    fn split_panes_draw_tabs_with_their_own_language_width() {
+        for wrap in [false, true] {
+            let tmp = unique_temp_dir("nevi_split_lang_tab");
+            std::fs::create_dir_all(&tmp).expect("create temp dir");
+            let ts = tmp.join("a.ts");
+            let rs = tmp.join("b.rs");
+            std::fs::write(&ts, "\tTSX\n").expect("write ts");
+            std::fs::write(&rs, "\tRSX\n").expect("write rs");
+
+            let mut editor = two_space_typescript_editor();
+            editor.settings.editor.wrap = wrap;
+            editor.set_size(80, 12);
+            editor.open_file(ts).expect("open ts");
+            editor.vsplit(Some(rs)).expect("vsplit rs");
+
+            let rendered = render_editor_to_string(&editor);
+            let row = (0..12)
+                .map(|r| screen_row_text(&rendered, r))
+                .find(|row| row.contains("TSX") && row.contains("RSX"))
+                .unwrap_or_else(|| panic!("both panes on one row (wrap={wrap})"));
+            let indent = |marker: &str| {
+                let at = row.find(marker).unwrap();
+                let before = &row[..at];
+                before.len() - before.trim_end().len()
+            };
+            assert_eq!(
+                indent("TSX"),
+                2 + 1,
+                "ts pane tab width (wrap={wrap}): {row:?}"
+            );
+            assert_eq!(
+                indent("RSX"),
+                4 + 1,
+                "rs pane tab width (wrap={wrap}): {row:?}"
+            );
+
+            let _ = std::fs::remove_dir_all(&tmp);
+        }
     }
 }
