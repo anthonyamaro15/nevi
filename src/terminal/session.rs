@@ -10,7 +10,8 @@ use crossterm::{
     },
     execute, terminal,
 };
-use std::io;
+use std::io::{self, Write};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 /// What came of a request to suspend the editor
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +30,9 @@ impl Terminal {
     /// stays on whatever the mouse setting is; without it a paste arrives as
     /// typed keys and cannot be kept from running as commands.
     pub(super) fn enter_editor_screen(&mut self) -> io::Result<()> {
+        if self.owns_tty {
+            RAISED_SCREEN.store(self.screen as u8, Ordering::SeqCst);
+        }
         self.set_raw_mode(true)?;
         execute!(
             self.stdout,
@@ -50,6 +54,11 @@ impl Terminal {
     /// Give the terminal back the way the shell expects it. Mouse capture is
     /// switched off here and comes back with the next render.
     pub(super) fn leave_editor_screen(&mut self) -> io::Result<()> {
+        // The panic hook may already have handed the screen back. Leaving the
+        // alternate screen twice moves the cursor back over the panic message.
+        if self.owns_tty && RAISED_SCREEN.swap(NO_SCREEN, Ordering::SeqCst) == NO_SCREEN {
+            return Ok(());
+        }
         // only pop what enter_editor_screen actually pushed
         if self.keyboard_enhancement_pushed {
             execute!(self.stdout, PopKeyboardEnhancementFlags)?;
@@ -77,6 +86,14 @@ impl Terminal {
         // is worse than a stray escape code.
         let cooked = self.set_raw_mode(false);
         mouse.and(written).and(cooked)
+    }
+
+    /// After SIGHUP the terminal is gone: nothing is written to it on exit.
+    pub fn forget_lost_tty(&mut self) {
+        if self.owns_tty {
+            RAISED_SCREEN.store(NO_SCREEN, Ordering::SeqCst);
+            self.owns_tty = false;
+        }
     }
 
     fn set_raw_mode(&self, enabled: bool) -> io::Result<()> {
@@ -117,6 +134,259 @@ impl Terminal {
         self.enter_editor_screen()?;
         stopped?;
         Ok(SuspendOutcome::Resumed)
+    }
+}
+
+/// Where the editor screen is drawn, so the panic hook can reach it without
+/// the `Terminal`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(super) enum ScreenTarget {
+    Stdout = 1,
+    Tty = 2,
+}
+
+pub(super) const NO_SCREEN: u8 = 0;
+
+/// The screen a real `Terminal` has up, or `NO_SCREEN`.
+pub(super) static RAISED_SCREEN: AtomicU8 = AtomicU8::new(NO_SCREEN);
+
+/// Restore the terminal before a panic on the editor thread is reported, so
+/// the message lands on the normal screen instead of being wiped with the
+/// alternate one. Panics on other threads leave the editor running and are
+/// reported as before.
+pub fn install_panic_hook() {
+    let report = std::panic::take_hook();
+    let editor_thread = std::thread::current().id();
+    std::panic::set_hook(Box::new(move |info| {
+        on_panic(
+            std::thread::current().id() == editor_thread,
+            &RAISED_SCREEN,
+            open_screen,
+            || report(info),
+        );
+    }));
+}
+
+pub(super) fn on_panic(
+    on_editor_thread: bool,
+    raised: &AtomicU8,
+    open: impl FnOnce(ScreenTarget) -> io::Result<Box<dyn Write>>,
+    report: impl FnOnce(),
+) {
+    if on_editor_thread {
+        restore_screen_after_panic(raised, open);
+    }
+    report();
+}
+
+fn open_screen(target: ScreenTarget) -> io::Result<Box<dyn Write>> {
+    Ok(match target {
+        ScreenTarget::Stdout => Box::new(io::stdout()),
+        ScreenTarget::Tty => Box::new(std::fs::OpenOptions::new().write(true).open("/dev/tty")?),
+    })
+}
+
+fn restore_screen_after_panic(
+    raised: &AtomicU8,
+    open: impl FnOnce(ScreenTarget) -> io::Result<Box<dyn Write>>,
+) {
+    let target = match raised.swap(NO_SCREEN, Ordering::SeqCst) {
+        1 => ScreenTarget::Stdout,
+        2 => ScreenTarget::Tty,
+        _ => return,
+    };
+    if let Ok(mut out) = open(target) {
+        // Each step on its own: one refused escape code must not stop the rest.
+        let _ = execute!(out, PopKeyboardEnhancementFlags);
+        // On Windows this changes the console mode and panics if capture was
+        // never on; a panic inside the hook aborts.
+        #[cfg(not(windows))]
+        let _ = execute!(out, event::DisableMouseCapture);
+        let _ = execute!(
+            out,
+            event::DisableFocusChange,
+            DisableBracketedPaste,
+            cursor::SetCursorStyle::DefaultUserShape,
+            cursor::Show,
+            terminal::LeaveAlternateScreen
+        );
+    }
+    let _ = terminal::disable_raw_mode();
+}
+
+/// A request from outside to end the editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShutdownSignal {
+    /// SIGTERM, as sent by `kill`.
+    Terminate,
+    /// SIGHUP: the terminal window or tmux pane was closed.
+    HangUp,
+}
+
+/// Catch SIGTERM and SIGHUP so the event loop can shut down like `:qa!`
+/// instead of the process ending on the spot. A second signal of the same
+/// kind gets the default action, so a hung shutdown can still be killed.
+pub fn install_shutdown_signals() {
+    shutdown_signals::install();
+}
+
+/// The shutdown signal received since the last call, if any.
+pub fn take_shutdown_signal() -> Option<ShutdownSignal> {
+    shutdown_signals::take()
+}
+
+#[cfg(unix)]
+pub(super) mod shutdown_signals {
+    use super::ShutdownSignal;
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    static PENDING: AtomicI32 = AtomicI32::new(0);
+
+    extern "C" fn record(signal: libc::c_int) {
+        // An atomic store is async-signal-safe.
+        PENDING.store(signal, Ordering::SeqCst);
+    }
+
+    pub fn install() {
+        for signal in [libc::SIGTERM, libc::SIGHUP] {
+            // SAFETY: sigaction is plain data; `record` only does an atomic store.
+            unsafe {
+                let mut current: libc::sigaction = std::mem::zeroed();
+                if libc::sigaction(signal, std::ptr::null(), &mut current) != 0 {
+                    continue;
+                }
+                // Started under nohup, or with SIGTERM ignored: keep ignoring.
+                if current.sa_sigaction == libc::SIG_IGN {
+                    continue;
+                }
+                let mut action: libc::sigaction = std::mem::zeroed();
+                action.sa_sigaction = record as extern "C" fn(libc::c_int) as libc::sighandler_t;
+                action.sa_flags = libc::SA_RESTART | libc::SA_RESETHAND;
+                libc::sigemptyset(&mut action.sa_mask);
+                libc::sigaction(signal, &action, std::ptr::null_mut());
+            }
+        }
+    }
+
+    pub fn take() -> Option<ShutdownSignal> {
+        match PENDING.swap(0, Ordering::SeqCst) {
+            libc::SIGTERM => Some(ShutdownSignal::Terminate),
+            libc::SIGHUP => Some(ShutdownSignal::HangUp),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(not(unix))]
+mod shutdown_signals {
+    pub fn install() {}
+
+    pub fn take() -> Option<super::ShutdownSignal> {
+        None
+    }
+}
+
+pub(super) use hangup::HangupProbe;
+
+#[cfg(unix)]
+mod hangup {
+    use std::cell::Cell;
+    use std::fs::File;
+    use std::io;
+    use std::os::fd::{AsRawFd, RawFd};
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::time::Duration;
+
+    /// Polls the tty crossterm reads from without reading it, to find out
+    /// whether the terminal hung up before crossterm is asked for input.
+    pub struct HangupProbe {
+        fd: RawFd,
+        /// Keeps `fd` open when it is not stdin.
+        _file: Option<File>,
+        /// Some systems cannot poll this tty at all; then there is no probe.
+        usable: Cell<bool>,
+    }
+
+    impl HangupProbe {
+        /// A probe on the same tty crossterm reads: stdin if it is a tty,
+        /// otherwise `/dev/tty`.
+        pub fn for_controlling_tty() -> Option<Self> {
+            // SAFETY: isatty only inspects the descriptor.
+            if unsafe { libc::isatty(libc::STDIN_FILENO) } == 1 {
+                return Some(Self::new(libc::STDIN_FILENO, None));
+            }
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open("/dev/tty")
+                .ok()?;
+            Some(Self::new(file.as_raw_fd(), Some(file)))
+        }
+
+        pub(in crate::terminal) fn new(fd: RawFd, file: Option<File>) -> Self {
+            Self {
+                fd,
+                _file: file,
+                usable: Cell::new(true),
+            }
+        }
+
+        pub fn usable(&self) -> bool {
+            self.usable.get()
+        }
+
+        /// Wait up to `timeout` for input, a signal or a hangup. Only the
+        /// hangup is reported, as an error.
+        pub fn check(&self, timeout: Duration) -> io::Result<()> {
+            if !self.usable() {
+                return Ok(());
+            }
+            let mut poll_fd = libc::pollfd {
+                fd: self.fd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let millis = timeout.as_millis().min(libc::c_int::MAX as u128) as libc::c_int;
+            // SAFETY: one valid pollfd, and the count says so.
+            if unsafe { libc::poll(&mut poll_fd, 1, millis) } <= 0 {
+                // Timeout, or a signal such as SIGWINCH or SIGHUP arrived.
+                return Ok(());
+            }
+            if poll_fd.revents & libc::POLLNVAL != 0 {
+                self.usable.set(false);
+                return Ok(());
+            }
+            if poll_fd.revents & (libc::POLLHUP | libc::POLLERR) != 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "the terminal hung up",
+                ));
+            }
+            Ok(())
+        }
+    }
+}
+
+#[cfg(not(unix))]
+mod hangup {
+    use std::io;
+    use std::time::Duration;
+
+    pub struct HangupProbe;
+
+    impl HangupProbe {
+        pub fn for_controlling_tty() -> Option<Self> {
+            None
+        }
+
+        pub fn usable(&self) -> bool {
+            false
+        }
+
+        pub fn check(&self, _timeout: Duration) -> io::Result<()> {
+            Ok(())
+        }
     }
 }
 
