@@ -2,8 +2,9 @@
 //!
 //! Runs external formatters (biome, prettier, black, etc.) via stdin/stdout
 
-use std::io::Write;
+use std::io::{self, Read, Write};
 use std::process::{Command, Stdio};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::config::FormatterConfig;
@@ -107,48 +108,105 @@ impl ExternalFormatter {
                 }
             })?;
 
-        // Write content to stdin
-        if let Some(mut stdin) = child.stdin.take() {
-            match stdin.write_all(content.as_bytes()) {
-                Ok(()) => {}
-                // The command stopped reading: it exited early or never
-                // wanted the input. That is not a failure by itself. Its exit
-                // status and output below say how it went, and a command that
-                // failed gets to report its own error instead of this one.
-                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
-                Err(e) => return Err(FormatterError::StdinWriteFailed(e)),
+        let started = Instant::now();
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        let content = content.as_bytes().to_vec();
+        let writer = thread::spawn(move || {
+            match stdin.write_all(&content) {
+                // A formatter may close stdin early. Its status and output
+                // still determine whether formatting succeeded.
+                Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+                result => result,
             }
-            // stdin is dropped here, closing it so the formatter knows input is complete
-        }
+        });
+        let stdout = read_pipe(
+            child.stdout.take().expect("piped stdout"),
+            started,
+            self.timeout,
+        );
+        let stderr = read_pipe(
+            child.stderr.take().expect("piped stderr"),
+            started,
+            self.timeout,
+        );
 
-        let deadline = Instant::now() + self.timeout;
-        loop {
+        // Even after the child exits, its descendants may still hold pipes
+        // open. Never join a worker that is still waiting for I/O.
+        let status = loop {
+            let remaining = self.timeout.saturating_sub(started.elapsed());
+            if remaining.is_zero() {
+                break Err(FormatterError::Timeout);
+            }
             match child.try_wait() {
-                Ok(Some(_)) => break,
-                Ok(None) if Instant::now() >= deadline => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(FormatterError::Timeout);
+                Ok(Some(status))
+                    if writer.is_finished() && stdout.is_finished() && stderr.is_finished() =>
+                {
+                    break Ok(status);
                 }
-                Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-                Err(e) => return Err(FormatterError::SpawnFailed(e)),
+                Ok(_) => thread::sleep(remaining.min(Duration::from_millis(10))),
+                Err(e) => break Err(FormatterError::SpawnFailed(e)),
             }
         }
+        .inspect_err(|_| {
+            if child.kill().is_ok() {
+                let _ = child.wait();
+            } else {
+                let _ = child.try_wait();
+            }
+        })?;
 
-        let output = child
-            .wait_with_output()
-            .map_err(FormatterError::SpawnFailed)?;
+        join_io(writer).map_err(FormatterError::StdinWriteFailed)?;
+        let stdout = collect_output(stdout)?;
+        let stderr = collect_output(stderr)?;
 
-        if output.status.success() {
-            String::from_utf8(output.stdout).map_err(|_| FormatterError::InvalidUtf8)
+        if status.success() {
+            String::from_utf8(stdout).map_err(|_| FormatterError::InvalidUtf8)
         } else {
-            let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+            let stderr = String::from_utf8_lossy(&stderr).into_owned();
             Err(FormatterError::CommandFailed {
                 stderr,
-                exit_code: output.status.code(),
+                exit_code: status.code(),
             })
         }
     }
+}
+
+fn read_pipe(
+    mut pipe: impl Read + Send + 'static,
+    started: Instant,
+    timeout: Duration,
+) -> JoinHandle<io::Result<Vec<u8>>> {
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let mut buffer = [0; 8192];
+        // A descendant can keep writing after the formatter exits. Stop
+        // collecting its output even when the pipe never reaches EOF.
+        while started.elapsed() < timeout {
+            match pipe.read(&mut buffer) {
+                Ok(0) => return Ok(bytes),
+                Ok(n) => bytes.extend_from_slice(&buffer[..n]),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(io::ErrorKind::TimedOut.into())
+    })
+}
+
+fn collect_output(worker: JoinHandle<io::Result<Vec<u8>>>) -> Result<Vec<u8>, FormatterError> {
+    join_io(worker).map_err(|e| {
+        if e.kind() == io::ErrorKind::TimedOut {
+            FormatterError::Timeout
+        } else {
+            FormatterError::SpawnFailed(e)
+        }
+    })
+}
+
+fn join_io<T>(worker: JoinHandle<io::Result<T>>) -> io::Result<T> {
+    worker
+        .join()
+        .map_err(|_| io::Error::other("formatter I/O thread panicked"))?
 }
 
 /// The configured command, spawned as written.
@@ -224,6 +282,86 @@ mod tests {
 
     fn shell(script: &str) -> ExternalFormatter {
         ExternalFormatter::new("sh".to_string(), vec!["-c".to_string(), script.to_string()])
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn formatter_drains_stdout_while_sending_input() {
+        let input = large_input();
+        let output = shell("head -c 1048576 /dev/zero; cat")
+            .format(&input, "/tmp/input.txt")
+            .expect("formatter should finish exchanging data");
+
+        assert_eq!(output.len(), input.len() * 2);
+        assert!(output.as_bytes()[..input.len()].iter().all(|&b| b == 0));
+        assert_eq!(&output[input.len()..], input);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn formatter_drains_stderr_and_preserves_failure_status() {
+        let result = shell("head -c 1048576 /dev/zero >&2; printf 'bad config' >&2; exit 3")
+            .format("input", "/tmp/input.txt");
+
+        match result {
+            Err(FormatterError::CommandFailed { stderr, exit_code }) => {
+                assert_eq!(exit_code, Some(3));
+                assert_eq!(stderr.len(), 1048576 + "bad config".len());
+                assert!(stderr.ends_with("bad config"));
+            }
+            other => panic!("expected the command's own failure, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn formatter_returns_timeout_when_input_pipe_is_blocked() {
+        let mut formatter = shell("exec sleep 8");
+        formatter.timeout = Duration::from_secs(1);
+
+        let started = Instant::now();
+        let result = formatter.format(&large_input(), "/tmp/input.txt");
+
+        assert!(matches!(result, Err(FormatterError::Timeout)));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn formatter_returns_timeout_when_stdout_stays_open_after_exit() {
+        let mut formatter = shell("sleep 8 </dev/null 2>/dev/null &");
+        formatter.timeout = Duration::from_secs(1);
+
+        let started = Instant::now();
+        let result = formatter.format("input", "/tmp/input.txt");
+
+        assert!(matches!(result, Err(FormatterError::Timeout)));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn output_worker_times_out_while_the_stream_keeps_producing_data() {
+        struct SlowChunks(u8);
+
+        impl Read for SlowChunks {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                if self.0 == 0 {
+                    return Ok(0);
+                }
+                self.0 -= 1;
+                thread::sleep(Duration::from_millis(50));
+                buf[0] = b'x';
+                Ok(1)
+            }
+        }
+
+        let started = Instant::now();
+        let worker = read_pipe(SlowChunks(20), started, Duration::from_millis(100));
+
+        assert!(matches!(
+            collect_output(worker),
+            Err(FormatterError::Timeout)
+        ));
     }
 
     #[test]
