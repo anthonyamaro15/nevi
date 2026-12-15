@@ -238,6 +238,28 @@ installed, Nevi starts without it and says nothing; `:CopilotStatus` shows
 what is missing. Setting `enabled = true`, `server_path`, or `node_path` here
 makes Nevi report a missing install at startup.
 
+### [openers]
+
+```toml
+[openers]
+pdf = "zathura"
+mp4 = "mpv"
+```
+
+When you pick a file in the explorer or the finder and its extension is in
+this table, Nevi starts the program with the file instead of opening it as
+text. Write the extension without the dot, in any case: `pdf`, `PDF` and
+`.pdf` are the same key. The program is run as written, with the file's full
+path as its only argument and no shell, so it cannot take extra arguments of
+its own. If it can't be started, Nevi shows an error and opens nothing.
+
+This only applies to those two pickers. A grep result in the finder, `:e`,
+`gf` and the other ways in still open the file as text, so `:e` is how you
+edit a file whose extension you mapped here.
+
+To use the system's default app, set the program to `open` on macOS or
+`xdg-open` on Linux.
+
 ## languages.toml
 
 One section per language. `formatter` runs an external command with the buffer

@@ -9337,18 +9337,7 @@ fn handle_finder_mode(editor: &mut Editor, key: KeyEvent) {
                 {
                     editor.set_status("File was deleted");
                 } else {
-                    // Open the selected file
-                    let target_line = item.line;
-                    let target_col = item.col;
-                    if let Err(e) = editor.open_file(item.path) {
-                        editor.set_error(format!("Couldn't open the file: {}", e));
-                    } else if let Some(line_num) = target_line {
-                        // Jump to the line (for grep results)
-                        editor.cursor.line = line_num.saturating_sub(1);
-                        editor.cursor.col = target_col.unwrap_or(0);
-                        editor.clamp_cursor();
-                        editor.scroll_to_cursor();
-                    }
+                    open_finder_file_with(editor, item, crate::file_opener::launch);
                 }
             }
         }
@@ -9616,6 +9605,28 @@ fn handle_finder_mode(editor: &mut Editor, key: KeyEvent) {
         t_start.elapsed(),
         key.code
     ));
+}
+
+/// Open a file picked in the finder. A grep result always opens as text at
+/// its line, even when its extension has an `[openers]` program.
+fn open_finder_file_with<F>(editor: &mut Editor, item: crate::finder::FinderItem, launch: F)
+where
+    F: FnOnce(&str, &std::path::Path) -> Result<(), String>,
+{
+    if item.line.is_none() && crate::file_opener::try_open_with(editor, &item.path, launch) {
+        return;
+    }
+    let target_line = item.line;
+    let target_col = item.col;
+    if let Err(e) = editor.open_file(item.path) {
+        editor.set_error(format!("Couldn't open the file: {}", e));
+    } else if let Some(line_num) = target_line {
+        // Jump to the line (for grep results)
+        editor.cursor.line = line_num.saturating_sub(1);
+        editor.cursor.col = target_col.unwrap_or(0);
+        editor.clamp_cursor();
+        editor.scroll_to_cursor();
+    }
 }
 
 fn explorer_visible_rows(editor: &Editor) -> usize {
@@ -9904,12 +9915,7 @@ fn toggle_or_open_explorer_selection(editor: &mut Editor) {
         if path.is_dir() {
             editor.explorer.toggle_expand();
         } else {
-            let path_clone = path.clone();
-            if let Err(e) = editor.open_file(path_clone) {
-                editor.set_error(format!("Couldn't open the file: {}", e));
-            } else {
-                editor.mode = Mode::Normal;
-            }
+            open_explorer_file_with(editor, path, crate::file_opener::launch);
         }
     }
 }
@@ -9919,13 +9925,24 @@ fn expand_or_open_explorer_selection(editor: &mut Editor) {
         if path.is_dir() {
             editor.explorer.expand();
         } else {
-            let path_clone = path.clone();
-            if let Err(e) = editor.open_file(path_clone) {
-                editor.set_error(format!("Couldn't open the file: {}", e));
-            } else {
-                editor.mode = Mode::Normal;
-            }
+            open_explorer_file_with(editor, path, crate::file_opener::launch);
         }
+    }
+}
+
+/// Open a file picked in the explorer. A file handed to an `[openers]`
+/// program leaves focus in the explorer, since no buffer was opened.
+fn open_explorer_file_with<F>(editor: &mut Editor, path: std::path::PathBuf, launch: F)
+where
+    F: FnOnce(&str, &std::path::Path) -> Result<(), String>,
+{
+    if crate::file_opener::try_open_with(editor, &path, launch) {
+        return;
+    }
+    if let Err(e) = editor.open_file(path) {
+        editor.set_error(format!("Couldn't open the file: {}", e));
+    } else {
+        editor.mode = Mode::Normal;
     }
 }
 
@@ -10975,6 +10992,7 @@ pub fn execute_leader_action(editor: &mut Editor, action: &LeaderAction) {
 #[cfg(test)]
 mod tests {
     mod control_chars;
+    mod file_openers;
     mod final_newline;
     mod finder;
     mod hover;
