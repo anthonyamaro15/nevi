@@ -7,6 +7,7 @@ pub mod keymap;
 pub mod languages;
 
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::explorer::DEFAULT_EXPLORER_WIDTH;
@@ -27,6 +28,17 @@ pub struct Settings {
     pub lsp: LspSettings,
     pub copilot: CopilotSettings,
     pub ui: UiSettings,
+    /// `[openers]`: file extension to the program that opens it when the file
+    /// is picked in the explorer or the finder. Keys are normalized on load.
+    #[serde(deserialize_with = "deserialize_openers")]
+    pub openers: HashMap<String, String>,
+}
+
+fn deserialize_openers<'de, D>(deserializer: D) -> Result<HashMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    HashMap::<String, String>::deserialize(deserializer).map(crate::file_opener::normalize)
 }
 
 impl Default for Settings {
@@ -41,6 +53,7 @@ impl Default for Settings {
             lsp: LspSettings::default(),
             copilot: CopilotSettings::default(),
             ui: UiSettings::default(),
+            openers: HashMap::new(),
         }
     }
 }
@@ -1280,6 +1293,15 @@ fn default_config_template() -> &'static str {
 #
 
 # ============================================================================
+# OPENERS (Files picked in the explorer or finder)
+# ============================================================================
+# Open these extensions with a program instead of as text. The file's path is
+# the only argument; no shell is used.
+# [openers]
+# pdf = "zathura"
+# mp4 = "mpv"
+
+# ============================================================================
 # KEYMAP CUSTOMIZATION
 # ============================================================================
 # All standard vim keybindings work by default.
@@ -1946,6 +1968,23 @@ fn merge_explorer_mappings(user_mappings: &[ExplorerModeMapping]) -> Vec<Explore
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn openers_default_empty_and_parse_with_normalized_keys() {
+        let s: Settings = toml::from_str("").expect("parse empty");
+        assert!(s.openers.is_empty());
+        assert!(Settings::default().openers.is_empty());
+
+        let s: Settings = toml::from_str(
+            "[openers]\nPDF = \"zathura\"\n\".Mp4\" = \"mpv\"\npng = \"  \"\njpg = \"\"\n",
+        )
+        .expect("parse [openers]");
+        let expected: HashMap<String, String> = [("pdf", "zathura"), ("mp4", "mpv")]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        assert_eq!(s.openers, expected);
+    }
 
     #[test]
     fn mouse_defaults_on_and_toml_can_disable() {
