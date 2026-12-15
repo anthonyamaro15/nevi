@@ -4,6 +4,8 @@
 
 use std::io::{self, Read, Write};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -11,6 +13,7 @@ use crate::config::FormatterConfig;
 
 /// Default timeout for formatters (5 seconds)
 const DEFAULT_TIMEOUT_SECS: u64 = 5;
+const MAX_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
 
 /// Errors that can occur during formatting
 #[derive(Debug)]
@@ -28,6 +31,8 @@ pub enum FormatterError {
     InvalidUtf8,
     /// Formatter timed out
     Timeout,
+    /// Combined stdout and stderr exceeded the capture limit
+    OutputLimitExceeded,
     /// Failed to write to stdin
     StdinWriteFailed(std::io::Error),
 }
@@ -46,6 +51,11 @@ impl std::fmt::Display for FormatterError {
             }
             FormatterError::InvalidUtf8 => write!(f, "Formatter output was not valid UTF-8"),
             FormatterError::Timeout => write!(f, "Formatter timed out"),
+            FormatterError::OutputLimitExceeded => write!(
+                f,
+                "Formatter output exceeded the {} MiB limit",
+                MAX_OUTPUT_BYTES / (1024 * 1024)
+            ),
             FormatterError::StdinWriteFailed(e) => {
                 write!(f, "Failed to send content to formatter: {}", e)
             }
@@ -119,20 +129,26 @@ impl ExternalFormatter {
                 result => result,
             }
         });
+        let output_bytes = Arc::new(AtomicUsize::new(0));
         let stdout = read_pipe(
             child.stdout.take().expect("piped stdout"),
             started,
             self.timeout,
+            Arc::clone(&output_bytes),
         );
         let stderr = read_pipe(
             child.stderr.take().expect("piped stderr"),
             started,
             self.timeout,
+            Arc::clone(&output_bytes),
         );
 
         // Even after the child exits, its descendants may still hold pipes
         // open. Never join a worker that is still waiting for I/O.
         let status = loop {
+            if output_bytes.load(Ordering::Relaxed) > MAX_OUTPUT_BYTES {
+                break Err(FormatterError::OutputLimitExceeded);
+            }
             let remaining = self.timeout.saturating_sub(started.elapsed());
             if remaining.is_zero() {
                 break Err(FormatterError::Timeout);
@@ -155,9 +171,17 @@ impl ExternalFormatter {
             }
         })?;
 
-        join_io(writer).map_err(FormatterError::StdinWriteFailed)?;
-        let stdout = collect_output(stdout)?;
-        let stderr = collect_output(stderr)?;
+        let stdout = collect_output(stdout);
+        let stderr = collect_output(stderr);
+        // A reader may cross the limit after the last poll but before it exits.
+        if output_bytes.load(Ordering::Relaxed) > MAX_OUTPUT_BYTES {
+            return Err(FormatterError::OutputLimitExceeded);
+        }
+        join_io(writer)
+            .and_then(|result| result)
+            .map_err(FormatterError::StdinWriteFailed)?;
+        let stdout = stdout?;
+        let stderr = stderr?;
 
         if status.success() {
             String::from_utf8(stdout).map_err(|_| FormatterError::InvalidUtf8)
@@ -175,7 +199,8 @@ fn read_pipe(
     mut pipe: impl Read + Send + 'static,
     started: Instant,
     timeout: Duration,
-) -> JoinHandle<io::Result<Vec<u8>>> {
+    output_bytes: Arc<AtomicUsize>,
+) -> JoinHandle<Result<Vec<u8>, FormatterError>> {
     thread::spawn(move || {
         let mut bytes = Vec::new();
         let mut buffer = [0; 8192];
@@ -184,29 +209,35 @@ fn read_pipe(
         while started.elapsed() < timeout {
             match pipe.read(&mut buffer) {
                 Ok(0) => return Ok(bytes),
-                Ok(n) => bytes.extend_from_slice(&buffer[..n]),
+                Ok(n) => {
+                    // Reserve space from the shared budget before retaining a chunk.
+                    let previous = output_bytes.fetch_add(n, Ordering::Relaxed);
+                    if previous + n > MAX_OUTPUT_BYTES {
+                        return Err(FormatterError::OutputLimitExceeded);
+                    }
+                    bytes.extend_from_slice(&buffer[..n]);
+                }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) => return Err(e),
+                Err(e) if e.kind() == io::ErrorKind::TimedOut => {
+                    return Err(FormatterError::Timeout);
+                }
+                Err(e) => return Err(FormatterError::SpawnFailed(e)),
             }
         }
-        Err(io::ErrorKind::TimedOut.into())
+        Err(FormatterError::Timeout)
     })
 }
 
-fn collect_output(worker: JoinHandle<io::Result<Vec<u8>>>) -> Result<Vec<u8>, FormatterError> {
-    join_io(worker).map_err(|e| {
-        if e.kind() == io::ErrorKind::TimedOut {
-            FormatterError::Timeout
-        } else {
-            FormatterError::SpawnFailed(e)
-        }
-    })
+fn collect_output(
+    worker: JoinHandle<Result<Vec<u8>, FormatterError>>,
+) -> Result<Vec<u8>, FormatterError> {
+    join_io(worker).map_err(FormatterError::SpawnFailed)?
 }
 
-fn join_io<T>(worker: JoinHandle<io::Result<T>>) -> io::Result<T> {
+fn join_io<T>(worker: JoinHandle<T>) -> io::Result<T> {
     worker
         .join()
-        .map_err(|_| io::Error::other("formatter I/O thread panicked"))?
+        .map_err(|_| io::Error::other("formatter I/O thread panicked"))
 }
 
 /// The configured command, spawned as written.
@@ -356,12 +387,88 @@ mod tests {
         }
 
         let started = Instant::now();
-        let worker = read_pipe(SlowChunks(20), started, Duration::from_millis(100));
+        let worker = read_pipe(
+            SlowChunks(20),
+            started,
+            Duration::from_millis(100),
+            Arc::new(AtomicUsize::new(0)),
+        );
 
         assert!(matches!(
             collect_output(worker),
             Err(FormatterError::Timeout)
         ));
+    }
+
+    #[test]
+    fn output_worker_accepts_eof_at_the_shared_limit() {
+        let output_bytes = Arc::new(AtomicUsize::new(MAX_OUTPUT_BYTES - 1));
+        let accepted = read_pipe(
+            &b"x"[..],
+            Instant::now(),
+            Duration::from_secs(5),
+            Arc::clone(&output_bytes),
+        );
+        assert_eq!(collect_output(accepted).unwrap(), b"x");
+
+        let over_limit = read_pipe(
+            &b"y"[..],
+            Instant::now(),
+            Duration::from_secs(5),
+            output_bytes,
+        );
+        assert!(matches!(
+            collect_output(over_limit),
+            Err(FormatterError::OutputLimitExceeded)
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn formatter_kills_and_reaps_child_when_combined_output_exceeds_limit() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "nevi-formatter-output-limit-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&dir).expect("create dir");
+        let pid_file = dir.join("formatter.pid");
+        let mut formatter = shell(
+            "printf '%s\n' \"$$\" > \"$1\"; head -c \"$2\" /dev/zero; head -c \"$3\" /dev/zero >&2; exec sleep 20",
+        );
+        let half_limit = MAX_OUTPUT_BYTES / 2;
+        formatter.args.extend([
+            "formatter".to_string(),
+            pid_file.to_string_lossy().into_owned(),
+            half_limit.to_string(),
+            (half_limit + 1).to_string(),
+        ]);
+        formatter.timeout = Duration::from_secs(10);
+
+        let started = Instant::now();
+        let result = formatter.format(&large_input(), "/tmp/input.txt");
+        let elapsed = started.elapsed();
+        let pid = std::fs::read_to_string(&pid_file);
+        let _ = std::fs::remove_dir_all(dir);
+        let pid = pid.expect("formatter wrote its PID");
+        let alive = Command::new("kill")
+            .args(["-0", pid.trim()])
+            .output()
+            .expect("check formatter PID")
+            .status
+            .success();
+
+        let error = result.expect_err("formatter exceeded the output limit");
+        assert!(matches!(error, FormatterError::OutputLimitExceeded));
+        assert_eq!(
+            error.to_string(),
+            "Formatter output exceeded the 64 MiB limit"
+        );
+        assert!(elapsed < Duration::from_secs(5));
+        assert!(!alive, "formatter PID {} was not reaped", pid.trim());
     }
 
     #[test]
