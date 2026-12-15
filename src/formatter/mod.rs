@@ -119,29 +119,47 @@ impl ExternalFormatter {
             })?;
 
         let started = Instant::now();
-        let mut stdin = child.stdin.take().expect("piped stdin");
+        let stdin = child.stdin.take().expect("piped stdin");
+        let stdout = child.stdout.take().expect("piped stdout");
+        let stderr = child.stderr.take().expect("piped stderr");
+        let timeout = self.timeout;
+        #[cfg(unix)]
+        let (stdin, stdout, stderr) = {
+            let pipes = (|| -> io::Result<_> {
+                Ok((
+                    TimedPipe::new(stdin, started, timeout)?,
+                    TimedPipe::new(stdout, started, timeout)?,
+                    TimedPipe::new(stderr, started, timeout)?,
+                ))
+            })();
+            pipes.map_err(|err| {
+                let _ = child.kill();
+                let _ = child.wait();
+                FormatterError::SpawnFailed(err)
+            })?
+        };
         let content = content.as_bytes().to_vec();
         let writer = thread::spawn(move || {
-            match stdin.write_all(&content) {
-                // A formatter may close stdin early. Its status and output
-                // still determine whether formatting succeeded.
-                Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-                result => result,
+            let mut stdin = stdin;
+            let mut remaining = content.as_slice();
+            while !remaining.is_empty() {
+                if started.elapsed() >= timeout {
+                    return Err(io::Error::from(io::ErrorKind::TimedOut));
+                }
+                match stdin.write(remaining) {
+                    Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                    Ok(n) => remaining = &remaining[n..],
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    // A formatter may close stdin early and still succeed.
+                    Err(e) if e.kind() == io::ErrorKind::BrokenPipe => break,
+                    Err(e) => return Err(e),
+                }
             }
+            Ok(())
         });
         let output_bytes = Arc::new(AtomicUsize::new(0));
-        let stdout = read_pipe(
-            child.stdout.take().expect("piped stdout"),
-            started,
-            self.timeout,
-            Arc::clone(&output_bytes),
-        );
-        let stderr = read_pipe(
-            child.stderr.take().expect("piped stderr"),
-            started,
-            self.timeout,
-            Arc::clone(&output_bytes),
-        );
+        let stdout = read_pipe(stdout, started, self.timeout, Arc::clone(&output_bytes));
+        let stderr = read_pipe(stderr, started, self.timeout, Arc::clone(&output_bytes));
 
         // Even after the child exits, its descendants may still hold pipes
         // open. Never join a worker that is still waiting for I/O.
@@ -150,15 +168,13 @@ impl ExternalFormatter {
                 break Err(FormatterError::OutputLimitExceeded);
             }
             let remaining = self.timeout.saturating_sub(started.elapsed());
-            if remaining.is_zero() {
-                break Err(FormatterError::Timeout);
-            }
             match child.try_wait() {
                 Ok(Some(status))
                     if writer.is_finished() && stdout.is_finished() && stderr.is_finished() =>
                 {
                     break Ok(status);
                 }
+                Ok(_) if remaining.is_zero() => break Err(FormatterError::Timeout),
                 Ok(_) => thread::sleep(remaining.min(Duration::from_millis(10))),
                 Err(e) => break Err(FormatterError::SpawnFailed(e)),
             }
@@ -168,6 +184,12 @@ impl ExternalFormatter {
                 let _ = child.wait();
             } else {
                 let _ = child.try_wait();
+            }
+            #[cfg(windows)]
+            {
+                cancel_pipe_io(&writer);
+                cancel_pipe_io(&stdout);
+                cancel_pipe_io(&stderr);
             }
         })?;
 
@@ -179,7 +201,10 @@ impl ExternalFormatter {
         }
         join_io(writer)
             .and_then(|result| result)
-            .map_err(FormatterError::StdinWriteFailed)?;
+            .map_err(|e| match e.kind() {
+                io::ErrorKind::TimedOut => FormatterError::Timeout,
+                _ => FormatterError::StdinWriteFailed(e),
+            })?;
         let stdout = stdout?;
         let stderr = stderr?;
 
@@ -192,6 +217,97 @@ impl ExternalFormatter {
                 exit_code: status.code(),
             })
         }
+    }
+}
+
+// A grandchild may inherit any of the three pipes. Killing the direct child
+// alone cannot wake a blocking read or write on such a pipe.
+#[cfg(unix)]
+struct TimedPipe<T> {
+    pipe: T,
+    started: Instant,
+    timeout: Duration,
+}
+
+#[cfg(unix)]
+impl<T: std::os::fd::AsRawFd> TimedPipe<T> {
+    fn new(pipe: T, started: Instant, timeout: Duration) -> io::Result<Self> {
+        let fd = pipe.as_raw_fd();
+        // SAFETY: the owned pipe keeps fd valid for both fcntl calls.
+        unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFL);
+            if flags < 0 || libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        Ok(Self {
+            pipe,
+            started,
+            timeout,
+        })
+    }
+
+    fn perform(
+        &mut self,
+        events: libc::c_short,
+        mut op: impl FnMut(&mut T) -> io::Result<usize>,
+    ) -> io::Result<usize> {
+        let mut fd = libc::pollfd {
+            fd: self.pipe.as_raw_fd(),
+            events,
+            revents: 0,
+        };
+        loop {
+            let remaining = self.timeout.saturating_sub(self.started.elapsed());
+            if remaining.is_zero() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            match op(&mut self.pipe) {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                result => return result,
+            }
+            let ms = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
+            // SAFETY: one live pollfd backed by the pipe owned by self.
+            if unsafe { libc::poll(&mut fd, 1, ms) } < 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+impl<T: Read + std::os::fd::AsRawFd> Read for TimedPipe<T> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.perform(libc::POLLIN, |pipe| pipe.read(buf))
+    }
+}
+
+#[cfg(unix)]
+impl<T: Write + std::os::fd::AsRawFd> Write for TimedPipe<T> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.perform(libc::POLLOUT, |pipe| pipe.write(buf))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.pipe.flush()
+    }
+}
+
+#[cfg(windows)]
+fn cancel_pipe_io<T>(worker: &JoinHandle<T>) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::IO::CancelSynchronousIo;
+    // A worker may be between I/O calls. Retry briefly without allowing a
+    // blocked descendant to delay the editor indefinitely.
+    for _ in 0..10 {
+        if worker.is_finished() {
+            break;
+        }
+        // SAFETY: this handle belongs to the live worker and remains owned by it.
+        unsafe {
+            CancelSynchronousIo(worker.as_raw_handle());
+        }
+        thread::sleep(Duration::from_millis(1));
     }
 }
 
@@ -368,6 +484,45 @@ mod tests {
 
         assert!(matches!(result, Err(FormatterError::Timeout)));
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inherited_stdin_reports_a_timeout_after_the_formatter_exits() {
+        let mut formatter = shell("exec 3<&0; sleep 2 <&3 >/dev/null 2>&1 &");
+        formatter.timeout = Duration::from_millis(100);
+        assert!(matches!(
+            formatter.format(&large_input(), "/tmp/input.txt"),
+            Err(FormatterError::Timeout)
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn idle_pipe_workers_stop_even_when_the_peer_stays_open() {
+        use std::os::unix::net::UnixStream;
+        let (reader, _peer) = UnixStream::pair().unwrap();
+        let started = Instant::now();
+        let timeout = Duration::from_millis(100);
+        let pipe = TimedPipe::new(reader, started, timeout).unwrap();
+        let worker = read_pipe(pipe, started, timeout, Arc::new(AtomicUsize::new(0)));
+        let (writer, _sink) = UnixStream::pair().unwrap();
+        let mut writer = TimedPipe::new(writer, started, timeout).unwrap();
+        let write = thread::spawn(move || writer.write_all(&[0; 8192].repeat(1024)));
+        while !(worker.is_finished() && write.is_finished())
+            && started.elapsed() < Duration::from_secs(3)
+        {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(worker.is_finished() && write.is_finished());
+        assert!(matches!(
+            collect_output(worker),
+            Err(FormatterError::Timeout)
+        ));
+        assert_eq!(
+            write.join().unwrap().unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
     }
 
     #[test]

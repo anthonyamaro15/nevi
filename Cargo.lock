@@ -1004,6 +1004,7 @@ dependencies = [
  "unicode-segmentation",
  "unicode-width 0.1.14",
  "walkdir",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
