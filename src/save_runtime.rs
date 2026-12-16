@@ -80,7 +80,7 @@ impl SaveRuntime {
             };
             changed = true;
             let mut temporary = false;
-            let tab_width = e.settings.editor.tab_width as u32;
+            let tab_width = e.tab_width_for_path(Some(&request.path)) as u32;
             // Ok(false): no server handles this file at all, which is the same
             // as having no formatter. A server that is still starting is a
             // real miss and keeps its "LSP not available" note.
@@ -263,6 +263,7 @@ mod tests {
         unavailable: bool,
         no_server: bool,
         fail: bool,
+        tab_widths: Vec<u32>,
     }
     impl FormatTransport for Transport {
         fn has_server(&self, _r: &FormatRequest) -> bool {
@@ -284,8 +285,9 @@ mod tests {
             ));
             Ok(true)
         }
-        fn request(&mut self, r: &FormatRequest, _tab: u32) -> anyhow::Result<()> {
+        fn request(&mut self, r: &FormatRequest, tab: u32) -> anyhow::Result<()> {
             self.events.push(format!("format:{}", r.token));
+            self.tab_widths.push(tab);
             if self.fail {
                 anyhow::bail!("dispatch failed");
             }
@@ -307,6 +309,28 @@ mod tests {
             ));
             Ok(())
         }
+    }
+    #[test]
+    fn lsp_format_sends_the_saved_files_language_tab_width() {
+        let f = Fixture::new();
+        let mut e = f.editor();
+        e.settings.editor.tab_width = 4;
+        e.languages_config.languages.insert(
+            "markdown".into(),
+            nevi::config::LanguageConfig {
+                formatter: None,
+                tab_width: Some(2),
+            },
+        );
+        e.begin_save_current(options(false)).unwrap();
+        // Focus a file of another language before the request goes out.
+        let other = f.0.join("b.rs");
+        std::fs::write(&other, "fn main() {}\n").unwrap();
+        e.open_file(other).unwrap();
+        let mut rt = SaveRuntime::default();
+        let mut t = Transport::default();
+        rt.tick(&mut e, Some(&mut t), Instant::now());
+        assert_eq!(t.tab_widths, vec![2]);
     }
     #[test]
     fn lsp_save_completes_for_original_buffer_after_focus_change() {

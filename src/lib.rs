@@ -8,6 +8,7 @@ pub mod dot_repeat;
 pub mod editor;
 pub mod explorer;
 pub mod file_diff;
+pub mod file_opener;
 pub mod finder;
 pub mod floating_terminal;
 pub mod formatter;

@@ -7,6 +7,7 @@ pub mod keymap;
 pub mod languages;
 
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::explorer::DEFAULT_EXPLORER_WIDTH;
@@ -27,6 +28,17 @@ pub struct Settings {
     pub lsp: LspSettings,
     pub copilot: CopilotSettings,
     pub ui: UiSettings,
+    /// `[openers]`: file extension to the program that opens it when the file
+    /// is picked in the explorer or the finder. Keys are normalized on load.
+    #[serde(deserialize_with = "deserialize_openers")]
+    pub openers: HashMap<String, String>,
+}
+
+fn deserialize_openers<'de, D>(deserializer: D) -> Result<HashMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    HashMap::<String, String>::deserialize(deserializer).map(crate::file_opener::normalize)
 }
 
 impl Default for Settings {
@@ -41,6 +53,7 @@ impl Default for Settings {
             lsp: LspSettings::default(),
             copilot: CopilotSettings::default(),
             ui: UiSettings::default(),
+            openers: HashMap::new(),
         }
     }
 }
@@ -226,6 +239,11 @@ pub struct EditorSettings {
     pub line_numbers: bool,
     /// Show the bufferline (default: false)
     pub bufferline: bool,
+    /// Ignore case in search patterns, Vim's `ignorecase` (default: false)
+    pub ignore_case: bool,
+    /// With `ignore_case`, match case when the pattern has an uppercase
+    /// letter, Vim's `smartcase` (default: false)
+    pub smart_case: bool,
     /// Show relative line numbers (default: false)
     pub relative_numbers: bool,
     /// Gutter sign column: "auto", "yes", or "no" (default: yes)
@@ -267,6 +285,8 @@ impl Default for EditorSettings {
             tab_width: 4,
             line_numbers: true,
             bufferline: false,
+            ignore_case: false,
+            smart_case: false,
             relative_numbers: false,
             sign_column: SignColumn::Yes,
             fillchars: FillChars::default(),
@@ -1191,6 +1211,8 @@ fn default_config_template() -> &'static str {
 # fillchars = "eob:~"        # Filler on rows past the end of the file (default: blank in rich, ~ in minimal)
 # cursor_line = false        # Highlight current line
 # scroll_off = 8             # Lines to keep visible above/below cursor
+# ignore_case = false        # Ignore case in / and ? searches, like Vim's ignorecase
+# smart_case = false         # With ignore_case, an uppercase letter in the pattern matches case
 # auto_indent = true         # Smart indentation on new lines
 # wrap = false               # Soft word wrap
 # wrap_width = 80            # Column to wrap at
@@ -1269,6 +1291,15 @@ fn default_config_template() -> &'static str {
 # [explorer]
 # width = 35                  # Sidebar width in terminal columns
 #
+
+# ============================================================================
+# OPENERS (Files picked in the explorer or finder)
+# ============================================================================
+# Open these extensions with a program instead of as text. The file's path is
+# the only argument; no shell is used.
+# [openers]
+# pdf = "zathura"
+# mp4 = "mpv"
 
 # ============================================================================
 # KEYMAP CUSTOMIZATION
@@ -1939,12 +1970,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn openers_default_empty_and_parse_with_normalized_keys() {
+        let s: Settings = toml::from_str("").expect("parse empty");
+        assert!(s.openers.is_empty());
+        assert!(Settings::default().openers.is_empty());
+
+        let s: Settings = toml::from_str(
+            "[openers]\nPDF = \"zathura\"\n\".Mp4\" = \"mpv\"\npng = \"  \"\njpg = \"\"\n",
+        )
+        .expect("parse [openers]");
+        let expected: HashMap<String, String> = [("pdf", "zathura"), ("mp4", "mpv")]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        assert_eq!(s.openers, expected);
+    }
+
+    #[test]
     fn mouse_defaults_on_and_toml_can_disable() {
         assert!(EditorSettings::default().mouse);
         let s: Settings = toml::from_str("[editor]\nmouse = false\n").expect("parse [editor]");
         assert!(!s.editor.mouse);
         let s: Settings = toml::from_str("").expect("parse empty");
         assert!(s.editor.mouse);
+    }
+
+    #[test]
+    fn search_case_options_default_off_and_parse_true() {
+        let defaults = EditorSettings::default();
+        assert!(!defaults.ignore_case && !defaults.smart_case);
+        let settings: Settings =
+            toml::from_str("[editor]\nignore_case = true\nsmart_case = true\n")
+                .expect("parse search case options");
+        assert!(settings.editor.ignore_case && settings.editor.smart_case);
+        let settings: Settings = toml::from_str("").expect("parse empty");
+        assert!(!settings.editor.ignore_case && !settings.editor.smart_case);
     }
 
     #[test]

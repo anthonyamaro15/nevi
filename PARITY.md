@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **411 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **116 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **413 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **114 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
 - **265 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
   - 224 verified against real Neovim (v0.11.3) by the Vim oracle
   - 40 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **846 oracle cases**: motions (174), editing (274), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (68), text-objects (30), undo-redo (2), viewport (16), visual (94)
+- **861 oracle cases**: motions (174), editing (274), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (83), text-objects (30), undo-redo (2), viewport (16), visual (94)
 - **0 tracked coverage gaps**
-- **284 of 510 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **284 of 512 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -328,7 +328,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>226 untracked rows</summary>
+<summary>228 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -527,6 +527,8 @@ rows may already be covered compositionally.)
 | `:set wrap` | Soft wrap, with the same `no`, `!`, and `inv` forms |
 | `:set cursorline` / `:set cul` | Highlight the cursor row, with the same `no`, `!`, and `inv` forms |
 | `:set bufferline` / `:set nobufferline` | Show or hide the bufferline for the session, with the same `!` and `inv` forms |
+| `:set ignorecase` / `:set ic` | Ignore case in `/`, `?`, `n`, `N`, `*`, `#` and `:s` patterns, with the same `no`, `!`, and `inv` forms |
+| `:set smartcase` / `:set scs` | With `ignorecase` on, a typed pattern that has an uppercase letter matches case. `*` and `#` are not affected. Same `no`, `!`, and `inv` forms |
 | `:set tabstop={n}` / `:set ts={n}` | Tab width |
 | `:set scrolloff={n}` / `:set so={n}` | Lines kept visible above and below the cursor |
 | `:set fillchars=eob:{c}` / `:set fcs=...` | Character drawn on rows past the end of the file, like `eob:~`. `eob:\ ` is a blank, and `:set fcs=` goes back to the UI style's default |

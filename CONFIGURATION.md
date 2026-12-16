@@ -47,6 +47,8 @@ until you set it. Every key below is optional.
 | `fillchars` | unset | Vim's `fillchars`, only the `eob` item: the character drawn at the left edge of each window on rows past the end of the file. Unset, rich mode leaves those rows blank and minimal mode draws `~`. `"eob:~"` gives Vim's look in either style, and `"eob: "` (a plain space, no backslash) blanks it. Nvim's other items, such as `vert:|`, are accepted so a copied value still loads, but only `eob` is drawn. |
 | `cursor_line` | `false` | Highlight the cursor row |
 | `scroll_off` | `8` | Lines kept visible above and below the cursor |
+| `ignore_case` | `false` | Vim's `ignorecase`: `/`, `?`, `n`, `N`, `*`, `#` and `:s` match letters in any case. `:set ignorecase` and `:set noignorecase` switch it for the session. |
+| `smart_case` | `false` | Vim's `smartcase`: with `ignore_case` on, a typed pattern that has an uppercase letter matches case. It does nothing on its own, and `*` and `#` are not affected. `:set smartcase` switches it for the session. |
 | `auto_indent` | `true` | Smart indentation on new lines |
 | `wrap` | `false` | Soft wrap |
 | `wrap_width` | `80` | Column to wrap at |
@@ -60,7 +62,7 @@ until you set it. Every key below is optional.
 `:set` changes some of these until you quit, with Vim's option names:
 `number` (`nu`), `relativenumber` (`rnu`), `wrap`, `cursorline` (`cul`),
 `tabstop` (`ts`), `scrolloff` (`so`), `signcolumn` (`scl`), `fillchars`
-(`fcs`), `mouse`, and `bufferline`. For example `:set nonu`, `:set wrap!`,
+(`fcs`), `mouse`, `bufferline`, `ignorecase` (`ic`), and `smartcase` (`scs`). For example `:set nonu`, `:set wrap!`,
 `:set ts=2`, `:set fcs=eob:~`, or `:set so?` to see a value. Like Vim, a
 backslash keeps a space in a value: `:set fcs=eob:\ ` blanks the filler.
 `:set tabstop` also changes the width `languages.toml` gives the current
@@ -235,6 +237,28 @@ Copilot is on by default and needs Node.js and the Copilot language server
 installed, Nevi starts without it and says nothing; `:CopilotStatus` shows
 what is missing. Setting `enabled = true`, `server_path`, or `node_path` here
 makes Nevi report a missing install at startup.
+
+### [openers]
+
+```toml
+[openers]
+pdf = "zathura"
+mp4 = "mpv"
+```
+
+When you pick a file in the explorer or the finder and its extension is in
+this table, Nevi starts the program with the file instead of opening it as
+text. Write the extension without the dot, in any case: `pdf`, `PDF` and
+`.pdf` are the same key. The program is run as written, with the file's full
+path as its only argument and no shell, so it cannot take extra arguments of
+its own. If it can't be started, Nevi shows an error and opens nothing.
+
+This only applies to those two pickers. A grep result in the finder, `:e`,
+`gf` and the other ways in still open the file as text, so `:e` is how you
+edit a file whose extension you mapped here.
+
+To use the system's default app, set the program to `open` on macOS or
+`xdg-open` on Linux.
 
 ## languages.toml
 

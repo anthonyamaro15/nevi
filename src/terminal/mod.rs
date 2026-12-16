@@ -19,7 +19,11 @@ mod lsp_pickers;
 mod save_commands;
 mod session;
 pub use hover::scroll_hover;
-pub use session::SuspendOutcome;
+use session::{HangupProbe, ScreenTarget};
+pub use session::{
+    ShutdownSignal, SuspendOutcome, install_panic_hook, install_shutdown_signals,
+    take_shutdown_signal,
+};
 
 macro_rules! terminal_print {
     ($terminal:expr, $($arg:tt)*) => {{
@@ -1291,6 +1295,9 @@ pub struct Terminal {
     /// False for test terminals: they write to a buffer, so they must never
     /// switch the real tty's raw mode or restore it on drop.
     owns_tty: bool,
+    screen: ScreenTarget,
+    /// Watches the tty for a hangup, which crossterm cannot survive.
+    hangup_probe: Option<HangupProbe>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1302,7 +1309,7 @@ enum PartialRenderKind {
 
 impl Terminal {
     pub fn new() -> anyhow::Result<Self> {
-        Self::new_with_writer(Box::new(io::stdout()))
+        Self::new_with_writer(Box::new(io::stdout()), ScreenTarget::Stdout)
     }
 
     pub fn new_tty() -> anyhow::Result<Self> {
@@ -1310,10 +1317,10 @@ impl Terminal {
             .read(true)
             .write(true)
             .open("/dev/tty")?;
-        Self::new_with_writer(Box::new(tty))
+        Self::new_with_writer(Box::new(tty), ScreenTarget::Tty)
     }
 
-    fn new_with_writer(stdout: Box<dyn Write>) -> anyhow::Result<Self> {
+    fn new_with_writer(stdout: Box<dyn Write>, screen: ScreenTarget) -> anyhow::Result<Self> {
         let mut terminal = Self {
             stdout: ChromeWriter(stdout),
             mouse_capture_enabled: false,
@@ -1321,6 +1328,8 @@ impl Terminal {
             leader_popup_rect: None,
             overlay_background_drawn: false,
             owns_tty: true,
+            screen,
+            hangup_probe: HangupProbe::for_controlling_tty(),
         };
         terminal.enter_editor_screen()?;
         Ok(terminal)
@@ -1335,6 +1344,8 @@ impl Terminal {
             leader_popup_rect: None,
             overlay_background_drawn: false,
             owns_tty: false,
+            screen: ScreenTarget::Stdout,
+            hangup_probe: None,
         }
     }
 
@@ -2227,7 +2238,7 @@ impl Terminal {
         let cursor_line_bg = theme.ui.cursor_line;
         let editor_bg = theme.ui.background;
         let editor_fg = pane_text_color(theme, is_active);
-        let tab_width = editor.get_effective_tab_width();
+        let tab_width = editor.tab_width_for_buffer(pane.buffer_idx);
         let line_count = buffer.addressable_line_count();
         let mut line_context_factory =
             RenderLineContextFactory::new(editor, visual_range, tab_width);
@@ -2504,7 +2515,7 @@ impl Terminal {
         let cursor_line_bg = theme.ui.cursor_line;
         let editor_bg = theme.ui.background;
         let editor_fg = pane_text_color(theme, is_active);
-        let tab_width = editor.get_effective_tab_width();
+        let tab_width = editor.tab_width_for_buffer(pane.buffer_idx);
         let line_count = buffer.addressable_line_count();
         let mut line_context_factory =
             RenderLineContextFactory::new(editor, visual_range, tab_width);
@@ -4889,6 +4900,7 @@ impl Terminal {
 
         // Inner width = popup_width - 2 (for left and right borders)
         let inner_width = (popup_width - 2) as usize;
+        let tab_width = editor.settings.editor.tab_width;
 
         // Draw top border with title
         execute!(self.stdout, cursor::MoveTo(popup_x, popup_y))?;
@@ -4923,10 +4935,11 @@ impl Terminal {
         terminal_print!(self, " > ");
         execute!(self.stdout, SetForegroundColor(text_color))?;
         let query_max = inner_width.saturating_sub(3); // " > " prefix
-        let query_display: String = picker.query.chars().take(query_max).collect();
+        let query_display = take_display_width(&picker.query, 0, query_max, tab_width);
         terminal_print!(self, "{}", query_display);
         // Padding to fill rest of line
-        let query_padding = inner_width.saturating_sub(3 + query_display.len());
+        let query_padding =
+            inner_width.saturating_sub(3 + text_display_width(&query_display, tab_width));
         terminal_print!(self, "{:width$}", "", width = query_padding);
         execute!(self.stdout, SetForegroundColor(border_color))?;
         terminal_print!(self, "│");
@@ -4967,11 +4980,8 @@ impl Terminal {
 
                 // Available space for name
                 let name_max = inner_width.saturating_sub(prefix.len() + suffix.len() + 1); // +1 for trailing space
-                let display_name: String = if name.len() > name_max {
-                    name.chars()
-                        .take(name_max.saturating_sub(1))
-                        .collect::<String>()
-                        + "…"
+                let display_name: String = if text_display_width(name, tab_width) > name_max {
+                    take_display_width(name, 0, name_max.saturating_sub(1), tab_width) + "…"
                 } else {
                     name.clone()
                 };
@@ -5017,11 +5027,14 @@ impl Terminal {
                 // User indicator or padding
                 if !*is_bundled {
                     execute!(self.stdout, SetForegroundColor(user_color))?;
-                    let padding = inner_width
-                        .saturating_sub(prefix.len() + display_name.len() + suffix.len());
+                    let padding = inner_width.saturating_sub(
+                        prefix.len() + text_display_width(&display_name, tab_width) + suffix.len(),
+                    );
                     terminal_print!(self, "{:width$}{}", "", suffix, width = padding);
                 } else {
-                    let padding = inner_width.saturating_sub(prefix.len() + display_name.len());
+                    let padding = inner_width.saturating_sub(
+                        prefix.len() + text_display_width(&display_name, tab_width),
+                    );
                     terminal_print!(self, "{:width$}", "", width = padding);
                 }
             } else {
@@ -6092,7 +6105,23 @@ impl Terminal {
     /// Check if a key is available (non-blocking)
     #[allow(dead_code)]
     pub fn poll_key(&self, timeout: std::time::Duration) -> anyhow::Result<bool> {
-        Ok(event::poll(timeout)?)
+        let Some(probe) = self.hangup_probe.as_ref() else {
+            return Ok(event::poll(timeout)?);
+        };
+        // Once the tty hangs up, crossterm's read loop spins forever instead
+        // of returning, so it is only asked once the tty is known to be alive.
+        probe.check(std::time::Duration::ZERO)?;
+        if !probe.usable() {
+            return Ok(event::poll(timeout)?);
+        }
+        if event::poll(std::time::Duration::ZERO)? {
+            return Ok(true);
+        }
+        if timeout.is_zero() {
+            return Ok(false);
+        }
+        probe.check(timeout)?;
+        Ok(event::poll(std::time::Duration::ZERO)?)
     }
 }
 
@@ -8154,8 +8183,8 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
 
         // Tab
         (KeyModifiers::NONE, KeyCode::Tab) => {
-            // Insert spaces based on configured tab width
-            for _ in 0..editor.settings.editor.tab_width {
+            // Insert spaces based on the buffer's effective tab width
+            for _ in 0..editor.get_effective_tab_width() {
                 editor.insert_char(' ');
             }
         }
@@ -9308,18 +9337,7 @@ fn handle_finder_mode(editor: &mut Editor, key: KeyEvent) {
                 {
                     editor.set_status("File was deleted");
                 } else {
-                    // Open the selected file
-                    let target_line = item.line;
-                    let target_col = item.col;
-                    if let Err(e) = editor.open_file(item.path) {
-                        editor.set_error(format!("Couldn't open the file: {}", e));
-                    } else if let Some(line_num) = target_line {
-                        // Jump to the line (for grep results)
-                        editor.cursor.line = line_num.saturating_sub(1);
-                        editor.cursor.col = target_col.unwrap_or(0);
-                        editor.clamp_cursor();
-                        editor.scroll_to_cursor();
-                    }
+                    open_finder_file_with(editor, item, crate::file_opener::launch);
                 }
             }
         }
@@ -9587,6 +9605,28 @@ fn handle_finder_mode(editor: &mut Editor, key: KeyEvent) {
         t_start.elapsed(),
         key.code
     ));
+}
+
+/// Open a file picked in the finder. A grep result always opens as text at
+/// its line, even when its extension has an `[openers]` program.
+fn open_finder_file_with<F>(editor: &mut Editor, item: crate::finder::FinderItem, launch: F)
+where
+    F: FnOnce(&str, &std::path::Path) -> Result<(), String>,
+{
+    if item.line.is_none() && crate::file_opener::try_open_with(editor, &item.path, launch) {
+        return;
+    }
+    let target_line = item.line;
+    let target_col = item.col;
+    if let Err(e) = editor.open_file(item.path) {
+        editor.set_error(format!("Couldn't open the file: {}", e));
+    } else if let Some(line_num) = target_line {
+        // Jump to the line (for grep results)
+        editor.cursor.line = line_num.saturating_sub(1);
+        editor.cursor.col = target_col.unwrap_or(0);
+        editor.clamp_cursor();
+        editor.scroll_to_cursor();
+    }
 }
 
 fn explorer_visible_rows(editor: &Editor) -> usize {
@@ -9875,12 +9915,7 @@ fn toggle_or_open_explorer_selection(editor: &mut Editor) {
         if path.is_dir() {
             editor.explorer.toggle_expand();
         } else {
-            let path_clone = path.clone();
-            if let Err(e) = editor.open_file(path_clone) {
-                editor.set_error(format!("Couldn't open the file: {}", e));
-            } else {
-                editor.mode = Mode::Normal;
-            }
+            open_explorer_file_with(editor, path, crate::file_opener::launch);
         }
     }
 }
@@ -9890,13 +9925,24 @@ fn expand_or_open_explorer_selection(editor: &mut Editor) {
         if path.is_dir() {
             editor.explorer.expand();
         } else {
-            let path_clone = path.clone();
-            if let Err(e) = editor.open_file(path_clone) {
-                editor.set_error(format!("Couldn't open the file: {}", e));
-            } else {
-                editor.mode = Mode::Normal;
-            }
+            open_explorer_file_with(editor, path, crate::file_opener::launch);
         }
+    }
+}
+
+/// Open a file picked in the explorer. A file handed to an `[openers]`
+/// program leaves focus in the explorer, since no buffer was opened.
+fn open_explorer_file_with<F>(editor: &mut Editor, path: std::path::PathBuf, launch: F)
+where
+    F: FnOnce(&str, &std::path::Path) -> Result<(), String>,
+{
+    if crate::file_opener::try_open_with(editor, &path, launch) {
+        return;
+    }
+    if let Err(e) = editor.open_file(path) {
+        editor.set_error(format!("Couldn't open the file: {}", e));
+    } else {
+        editor.mode = Mode::Normal;
     }
 }
 
@@ -10946,6 +10992,7 @@ pub fn execute_leader_action(editor: &mut Editor, action: &LeaderAction) {
 #[cfg(test)]
 mod tests {
     mod control_chars;
+    mod file_openers;
     mod final_newline;
     mod finder;
     mod hover;
@@ -10955,6 +11002,7 @@ mod tests {
     mod remap;
     mod replay;
     mod set_options;
+    mod shutdown;
     mod split_buffers;
     mod suspend;
     mod viewport_rendering;
@@ -12999,6 +13047,53 @@ mod tests {
         let rendered = render_editor_to_string(&editor);
         let shown = "\u{130}".repeat(10) + &hit + "b" + &text + &"é".repeat(35) + "…";
         assert!(rendered.contains(&shown), "output={rendered:?}");
+    }
+
+    /// Column of a row's right border, decoded from the ANSI stream.
+    fn theme_picker_right_border_col(rendered: &str, row: usize) -> usize {
+        let text = screen_row_text(rendered, row);
+        let mut left_seen = false;
+        for (col, ch) in text.chars().enumerate() {
+            if ch == '│' {
+                if left_seen {
+                    return col;
+                }
+                left_seen = true;
+            }
+        }
+        panic!("row {row} has no right border: {text:?}");
+    }
+
+    #[test]
+    fn theme_picker_truncated_ascii_name_keeps_right_border_aligned() {
+        let long = "a".repeat(80);
+        let editor = theme_picker_editor(&[(&long, true), ("short", true)], "");
+        let rendered = render_editor_to_string(&editor);
+        assert!(rendered.contains('…'), "name is cut off");
+        assert_eq!(
+            theme_picker_right_border_col(&rendered, 10),
+            theme_picker_right_border_col(&rendered, 11),
+        );
+    }
+
+    #[test]
+    fn theme_picker_non_ascii_name_keeps_right_border_aligned() {
+        let editor = theme_picker_editor(&[("café", true), ("plain", true)], "");
+        let rendered = render_editor_to_string(&editor);
+        assert_eq!(
+            theme_picker_right_border_col(&rendered, 10),
+            theme_picker_right_border_col(&rendered, 11),
+        );
+    }
+
+    #[test]
+    fn theme_picker_non_ascii_query_keeps_right_border_aligned() {
+        let editor = theme_picker_editor(&[("café-dark", true), ("plain", true)], "café");
+        let rendered = render_editor_to_string(&editor);
+        assert_eq!(
+            theme_picker_right_border_col(&rendered, 9),
+            theme_picker_right_border_col(&rendered, 10),
+        );
     }
 
     #[test]
@@ -23046,5 +23141,97 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// An editor whose `.ts` files use `tab_width = 2` from languages.toml
+    /// while the global `tab_width` stays 4.
+    fn two_space_typescript_editor() -> Editor {
+        use crate::config::{LanguageConfig, LanguagesConfig};
+        let mut editor = Editor::default();
+        editor.settings.editor.tab_width = 4;
+        editor.languages_config = LanguagesConfig {
+            languages: std::collections::HashMap::from([(
+                "typescript".to_string(),
+                LanguageConfig {
+                    formatter: None,
+                    tab_width: Some(2),
+                },
+            )]),
+        };
+        editor
+    }
+
+    #[test]
+    fn language_tab_width_drives_insert_tab_and_shift_operators() {
+        let mut editor = two_space_typescript_editor();
+        editor.set_buffer_path(PathBuf::from("/tmp/nevi_lang_tab/main.ts"));
+        editor.replace_buffer_content("x\n");
+
+        handle_key(&mut editor, key('i'));
+        handle_key(&mut editor, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        handle_key(&mut editor, esc_key());
+        assert_eq!(editor.buffer().content(), "  x\n", "insert-mode Tab");
+
+        handle_key(&mut editor, key('>'));
+        handle_key(&mut editor, key('>'));
+        assert_eq!(editor.buffer().content(), "    x\n", ">>");
+
+        handle_key(&mut editor, key('<'));
+        handle_key(&mut editor, key('<'));
+        assert_eq!(editor.buffer().content(), "  x\n", "<<");
+    }
+
+    #[test]
+    fn language_tab_width_drives_open_line_after_brace() {
+        let mut editor = two_space_typescript_editor();
+        editor.set_buffer_path(PathBuf::from("/tmp/nevi_lang_tab/main.ts"));
+        editor.replace_buffer_content("if (x) {\n}\n");
+
+        handle_key(&mut editor, key('o'));
+        handle_key(&mut editor, key('y'));
+        handle_key(&mut editor, esc_key());
+
+        assert_eq!(editor.buffer().content(), "if (x) {\n  y\n}\n");
+    }
+
+    #[test]
+    fn split_panes_draw_tabs_with_their_own_language_width() {
+        for wrap in [false, true] {
+            let tmp = unique_temp_dir("nevi_split_lang_tab");
+            std::fs::create_dir_all(&tmp).expect("create temp dir");
+            let ts = tmp.join("a.ts");
+            let rs = tmp.join("b.rs");
+            std::fs::write(&ts, "\tTSX\n").expect("write ts");
+            std::fs::write(&rs, "\tRSX\n").expect("write rs");
+
+            let mut editor = two_space_typescript_editor();
+            editor.settings.editor.wrap = wrap;
+            editor.set_size(80, 12);
+            editor.open_file(ts).expect("open ts");
+            editor.vsplit(Some(rs)).expect("vsplit rs");
+
+            let rendered = render_editor_to_string(&editor);
+            let row = (0..12)
+                .map(|r| screen_row_text(&rendered, r))
+                .find(|row| row.contains("TSX") && row.contains("RSX"))
+                .unwrap_or_else(|| panic!("both panes on one row (wrap={wrap})"));
+            let indent = |marker: &str| {
+                let at = row.find(marker).unwrap();
+                let before = &row[..at];
+                before.len() - before.trim_end().len()
+            };
+            assert_eq!(
+                indent("TSX"),
+                2 + 1,
+                "ts pane tab width (wrap={wrap}): {row:?}"
+            );
+            assert_eq!(
+                indent("RSX"),
+                4 + 1,
+                "rs pane tab width (wrap={wrap}): {row:?}"
+            );
+
+            let _ = std::fs::remove_dir_all(&tmp);
+        }
     }
 }

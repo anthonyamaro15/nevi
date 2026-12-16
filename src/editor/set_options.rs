@@ -21,10 +21,12 @@ pub enum SetOption {
     FillChars,
     Mouse,
     BufferLine,
+    IgnoreCase,
+    SmartCase,
 }
 
 impl SetOption {
-    pub(crate) const ALL: [SetOption; 10] = [
+    pub(crate) const ALL: [SetOption; 12] = [
         SetOption::Number,
         SetOption::RelativeNumber,
         SetOption::Wrap,
@@ -35,6 +37,8 @@ impl SetOption {
         SetOption::FillChars,
         SetOption::Mouse,
         SetOption::BufferLine,
+        SetOption::IgnoreCase,
+        SetOption::SmartCase,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -49,6 +53,8 @@ impl SetOption {
             SetOption::FillChars => "fillchars",
             SetOption::Mouse => "mouse",
             SetOption::BufferLine => "bufferline",
+            SetOption::IgnoreCase => "ignorecase",
+            SetOption::SmartCase => "smartcase",
         }
     }
 
@@ -62,6 +68,8 @@ impl SetOption {
             SetOption::ScrollOff => Some("so"),
             SetOption::SignColumn => Some("scl"),
             SetOption::FillChars => Some("fcs"),
+            SetOption::IgnoreCase => Some("ic"),
+            SetOption::SmartCase => Some("scs"),
             SetOption::Wrap | SetOption::Mouse | SetOption::BufferLine => None,
         }
     }
@@ -84,6 +92,8 @@ impl SetOption {
             SetOption::CursorLine => Some(&mut settings.cursor_line),
             SetOption::Mouse => Some(&mut settings.mouse),
             SetOption::BufferLine => Some(&mut settings.bufferline),
+            SetOption::IgnoreCase => Some(&mut settings.ignore_case),
+            SetOption::SmartCase => Some(&mut settings.smart_case),
             SetOption::TabStop
             | SetOption::ScrollOff
             | SetOption::SignColumn
@@ -115,6 +125,8 @@ impl SetOption {
             SetOption::CursorLine => on_off(settings.cursor_line),
             SetOption::Mouse => on_off(settings.mouse),
             SetOption::BufferLine => on_off(settings.bufferline),
+            SetOption::IgnoreCase => on_off(settings.ignore_case),
+            SetOption::SmartCase => on_off(settings.smart_case),
             SetOption::TabStop => editor.get_effective_tab_width().to_string(),
             SetOption::ScrollOff => settings.scroll_off.to_string(),
             SetOption::SignColumn => settings.sign_column.as_str().to_string(),
@@ -140,6 +152,8 @@ impl SetOption {
             SetOption::Wrap => flag(settings.wrap),
             SetOption::CursorLine => flag(settings.cursor_line),
             SetOption::BufferLine => flag(settings.bufferline),
+            SetOption::IgnoreCase => flag(settings.ignore_case),
+            SetOption::SmartCase => flag(settings.smart_case),
             SetOption::TabStop => format!("  {name}={}", editor.get_effective_tab_width()),
             SetOption::ScrollOff => format!("  {name}={}", settings.scroll_off),
             SetOption::SignColumn => format!("  {name}={}", settings.sign_column.as_str()),
@@ -182,6 +196,9 @@ impl Editor {
             // computed for the old layout, so repaint and rescroll.
             self.render_damage.mark_full();
             self.scroll_to_cursor();
+            // `ignorecase` and `smartcase` change what the last search
+            // matches, so redo the highlights that are showing.
+            self.refresh_visible_search_matches_for_last_pattern();
         }
 
         result?;
@@ -267,7 +284,9 @@ impl Editor {
             | SetOption::RelativeNumber
             | SetOption::Wrap
             | SetOption::CursorLine
-            | SetOption::BufferLine => return Err(format!("Invalid argument: {word}")),
+            | SetOption::BufferLine
+            | SetOption::IgnoreCase
+            | SetOption::SmartCase => return Err(format!("Invalid argument: {word}")),
         }
         Ok(())
     }
@@ -353,7 +372,7 @@ mod tests {
     #[test]
     fn flags_take_every_vim_form_under_both_names() {
         type Field = fn(&Editor) -> bool;
-        let flags: [(&str, Field); 8] = [
+        let flags: [(&str, Field); 12] = [
             ("number", |e| e.settings.editor.line_numbers),
             ("nu", |e| e.settings.editor.line_numbers),
             ("relativenumber", |e| e.settings.editor.relative_numbers),
@@ -362,6 +381,10 @@ mod tests {
             ("cursorline", |e| e.settings.editor.cursor_line),
             ("cul", |e| e.settings.editor.cursor_line),
             ("bufferline", |e| e.settings.editor.bufferline),
+            ("ignorecase", |e| e.settings.editor.ignore_case),
+            ("ic", |e| e.settings.editor.ignore_case),
+            ("smartcase", |e| e.settings.editor.smart_case),
+            ("scs", |e| e.settings.editor.smart_case),
         ];
         for (name, field) in flags {
             let mut editor = editor();
@@ -374,6 +397,79 @@ mod tests {
             set(&mut editor, &format!("inv{name}"));
             assert!(!field(&editor), ":set inv{name}");
         }
+    }
+
+    fn search(editor: &mut Editor, pattern: &str) {
+        editor.cursor.line = 0;
+        editor.cursor.col = 0;
+        editor.enter_search_forward();
+        for ch in pattern.chars() {
+            editor.search.insert_char(ch);
+        }
+        editor.execute_search();
+    }
+
+    fn highlighted_lines(editor: &Editor) -> Vec<usize> {
+        editor.search_matches.iter().map(|m| m.0).collect()
+    }
+
+    #[test]
+    fn ignorecase_and_smartcase_pick_what_a_search_matches() {
+        let mut editor = editor();
+        editor.replace_buffer_content("x\nfoo\nFoo\nFOO\n");
+
+        search(&mut editor, "Foo");
+        assert_eq!(editor.cursor.line, 2, "case sensitive by default");
+        assert_eq!(highlighted_lines(&editor), [2]);
+
+        // smartcase does nothing on its own.
+        set(&mut editor, "smartcase");
+        search(&mut editor, "foo");
+        assert_eq!(highlighted_lines(&editor), [1]);
+        set(&mut editor, "nosmartcase");
+
+        set(&mut editor, "ignorecase");
+        search(&mut editor, "Foo");
+        assert_eq!(editor.cursor.line, 1);
+        assert_eq!(highlighted_lines(&editor), [1, 2, 3]);
+
+        set(&mut editor, "smartcase");
+        search(&mut editor, "Foo");
+        assert_eq!(editor.cursor.line, 2);
+        assert_eq!(highlighted_lines(&editor), [2]);
+        search(&mut editor, "foo");
+        assert_eq!(highlighted_lines(&editor), [1, 2, 3]);
+    }
+
+    #[test]
+    fn changing_ignorecase_redoes_the_highlights_on_screen() {
+        let mut editor = editor();
+        editor.replace_buffer_content("x\nfoo\nFoo\n");
+        search(&mut editor, "foo");
+        assert_eq!(highlighted_lines(&editor), [1]);
+
+        set(&mut editor, "ignorecase");
+        assert_eq!(highlighted_lines(&editor), [1, 2]);
+        set(&mut editor, "noic");
+        assert_eq!(highlighted_lines(&editor), [1]);
+    }
+
+    #[test]
+    fn star_follows_ignorecase_but_not_smartcase() {
+        let mut editor = editor();
+        editor.replace_buffer_content("Foo\nfoo\nFoo\n");
+        set(&mut editor, "ic scs");
+
+        editor.search_word_forward();
+        assert_eq!(editor.cursor.line, 1);
+        editor.search_next(1);
+        assert_eq!(editor.cursor.line, 2);
+        editor.search_prev(1);
+        assert_eq!(editor.cursor.line, 1);
+
+        // The same text typed at the prompt matches case again.
+        search(&mut editor, "Foo");
+        assert_eq!(editor.cursor.line, 2);
     }
 
     #[test]
