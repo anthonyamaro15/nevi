@@ -86,6 +86,7 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 # Canonical paths without the verbatim \\?\ prefix (src/paths.rs)
 dunce = "1.0"
+windows-sys = { version = "0.61", features = ["Win32_System_IO"] }
 
 [profile.release]
 lto = true
