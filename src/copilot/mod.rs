@@ -654,6 +654,7 @@ impl CopilotManager {
     }
 
     /// Find Node.js executable
+    #[cfg(not(windows))]
     fn find_node(&self) -> Result<String> {
         // Check config first
         if !self.settings.node_path.is_empty() {
@@ -690,6 +691,26 @@ impl CopilotManager {
             "Node.js not found. Install Node.js >= 22.0 or set copilot.node_path in config.",
         )
         .into())
+    }
+
+    /// Find Node.js executable. The result is the full path, extension
+    /// included, because `Command::new` only tries `.exe` for a bare name.
+    #[cfg(windows)]
+    fn find_node(&self) -> Result<String> {
+        let path_var = std::env::var_os("PATH");
+        let pathext = std::env::var_os("PATHEXT");
+        windows::resolve_node(
+            &self.settings.node_path,
+            path_var.as_deref(),
+            pathext.as_deref(),
+        )
+        .and_then(|path| path.into_os_string().into_string().ok())
+        .ok_or_else(|| {
+            NotInstalled(
+                "Node.js not found. Install Node.js >= 22.0 or set copilot.node_path in config.",
+            )
+            .into()
+        })
     }
 
     /// Find Copilot language server
@@ -754,6 +775,30 @@ impl Drop for CopilotManager {
     }
 }
 
+/// Windows has no `which` outside a POSIX environment like Git Bash, and
+/// there it prints a path such as `/c/Program Files/nodejs/node` that Windows
+/// programs cannot open. `node` is looked up on `PATH` by `PATHEXT` instead,
+/// like any other command the editor starts.
+#[cfg(windows)]
+mod windows {
+    use crate::command_resolver::windows::resolve_command_path_with;
+    use std::ffi::OsStr;
+    use std::path::PathBuf;
+
+    /// A configured `node_path` the lookup can find, given as a name on
+    /// `PATH` or as a path with or without its extension. One it cannot
+    /// find falls back to `node` on `PATH`, as a missing configured path
+    /// does off Windows.
+    pub(super) fn resolve_node(
+        configured: &str,
+        path_var: Option<&OsStr>,
+        pathext: Option<&OsStr>,
+    ) -> Option<PathBuf> {
+        resolve_command_path_with(configured, path_var, pathext)
+            .or_else(|| resolve_command_path_with("node", path_var, pathext))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -796,5 +841,195 @@ mod tests {
             manager.status_string(),
             "Copilot: Error - Copilot server not found."
         );
+    }
+
+    /// Every lookup here gets `PATH` passed in and `PATHEXT` left at its
+    /// default, so no test reads or touches the process environment.
+    #[cfg(windows)]
+    mod windows_tests {
+        use super::super::windows::resolve_node;
+        use super::*;
+        use std::ffi::{OsStr, OsString};
+        use std::fs;
+        use std::io::Read;
+        use std::path::Path;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        fn temp_root(test_name: &str) -> PathBuf {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system time")
+                .as_nanos();
+            std::env::temp_dir().join(format!("nevi-{test_name}-{}-{nanos}", std::process::id()))
+        }
+
+        fn write_file(path: &Path, contents: &str) {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).expect("create parent");
+            }
+            fs::write(path, contents).expect("write file");
+        }
+
+        fn touch(path: &Path) {
+            write_file(path, "");
+        }
+
+        fn path_of(dirs: &[&Path]) -> OsString {
+            std::env::join_paths(dirs).expect("join path")
+        }
+
+        fn resolve(configured: &str, path_var: &OsStr) -> Option<PathBuf> {
+            resolve_node(configured, Some(path_var), None)
+        }
+
+        #[test]
+        fn node_exe_on_path_is_found_with_its_extension() {
+            let root = temp_root("copilot-node-on-path");
+            let empty = root.join("empty");
+            let nodejs = root.join("nodejs");
+            fs::create_dir_all(&empty).expect("create empty");
+            touch(&nodejs.join("node.exe"));
+
+            let resolved = resolve("", &path_of(&[&empty, &nodejs]));
+            let blank = resolve("  ", &path_of(&[&empty, &nodejs]));
+
+            let _ = fs::remove_dir_all(&root);
+            assert_eq!(resolved, Some(nodejs.join("node.exe")));
+            assert_eq!(blank, Some(nodejs.join("node.exe")));
+        }
+
+        #[test]
+        fn extensionless_node_alone_is_not_node() {
+            let root = temp_root("copilot-node-extensionless");
+            let bin = root.join("bin");
+            // How a POSIX install names it, and how npm names the shell
+            // script it writes beside a `.cmd` shim; Windows cannot start it.
+            write_file(&bin.join("node"), "#!/bin/sh\n");
+            let configured = bin.join("node").to_string_lossy().into_owned();
+
+            let on_path = resolve("", &path_of(&[&bin]));
+            let as_configured = resolve(&configured, &path_of(&[&bin]));
+
+            let _ = fs::remove_dir_all(&root);
+            assert_eq!(on_path, None);
+            assert_eq!(as_configured, None);
+        }
+
+        #[test]
+        fn configured_path_without_extension_resolves_to_the_exe() {
+            let root = temp_root("copilot-node-configured-stem");
+            let nodejs = root.join("Program Files").join("nodejs");
+            touch(&nodejs.join("node.exe"));
+            let backslashes = nodejs.join("node").to_string_lossy().into_owned();
+            let forward_slashes = backslashes.replace('\\', "/");
+
+            let from_backslashes = resolve(&backslashes, &OsString::new());
+            let from_forward_slashes = resolve(&forward_slashes, &OsString::new());
+
+            let _ = fs::remove_dir_all(&root);
+            assert_eq!(
+                from_backslashes,
+                Some(PathBuf::from(format!("{backslashes}.exe")))
+            );
+            assert_eq!(
+                from_forward_slashes,
+                Some(PathBuf::from(format!("{forward_slashes}.exe")))
+            );
+        }
+
+        #[test]
+        fn configured_full_path_or_bare_name_is_used() {
+            let root = temp_root("copilot-node-configured-full");
+            let nodejs = root.join("nodejs");
+            touch(&nodejs.join("node.exe"));
+            let full_path = nodejs.join("node.exe").to_string_lossy().into_owned();
+
+            let by_full_path = resolve(&format!(" {full_path} "), &OsString::new());
+            let by_name = resolve("node", &path_of(&[&nodejs]));
+            let by_name_with_extension = resolve("node.exe", &path_of(&[&nodejs]));
+
+            let _ = fs::remove_dir_all(&root);
+            assert_eq!(by_full_path, Some(nodejs.join("node.exe")));
+            assert_eq!(by_name, Some(nodejs.join("node.exe")));
+            assert_eq!(by_name_with_extension, Some(nodejs.join("node.exe")));
+        }
+
+        #[test]
+        fn configured_value_that_names_nothing_falls_back_to_path() {
+            let root = temp_root("copilot-node-configured-missing");
+            let nodejs = root.join("nodejs");
+            touch(&nodejs.join("node.exe"));
+            let path_var = path_of(&[&nodejs]);
+            let missing_file = root.join("elsewhere").join("node.exe");
+
+            let missing_path = resolve(&missing_file.to_string_lossy(), &path_var);
+            // What `which node` prints in Git Bash, copied into the config.
+            let posix_path = resolve("/nevi-missing/Program Files/nodejs/node", &path_var);
+            let missing_name = resolve("nevi-missing-node", &path_var);
+
+            let _ = fs::remove_dir_all(&root);
+            assert_eq!(missing_path, Some(nodejs.join("node.exe")));
+            assert_eq!(posix_path, Some(nodejs.join("node.exe")));
+            assert_eq!(missing_name, Some(nodejs.join("node.exe")));
+        }
+
+        #[test]
+        fn configured_value_wins_over_path() {
+            let root = temp_root("copilot-node-configured-wins");
+            let configured_dir = root.join("configured");
+            let on_path_dir = root.join("on-path");
+            touch(&configured_dir.join("node.exe"));
+            touch(&on_path_dir.join("node.exe"));
+            let configured = configured_dir.join("node").to_string_lossy().into_owned();
+
+            let resolved = resolve(&configured, &path_of(&[&on_path_dir]));
+
+            let _ = fs::remove_dir_all(&root);
+            assert_eq!(resolved, Some(configured_dir.join("node.exe")));
+        }
+
+        #[test]
+        fn nothing_configured_and_nothing_on_path_is_not_found() {
+            let root = temp_root("copilot-node-nowhere");
+            let bin = root.join("bin");
+            fs::create_dir_all(&bin).expect("create bin");
+
+            let empty_dir = resolve("", &path_of(&[&bin]));
+            let missing_configured =
+                resolve(&bin.join("node").to_string_lossy(), &path_of(&[&bin]));
+            let no_path = resolve_node("", None, None);
+
+            let _ = fs::remove_dir_all(&root);
+            assert_eq!(empty_dir, None);
+            assert_eq!(missing_configured, None);
+            assert_eq!(no_path, None);
+        }
+
+        /// What the lookup returns is what `CopilotClient::spawn` starts. A
+        /// `.cmd` stands in for Node so the test runs without it installed;
+        /// std starts one through `cmd.exe` only when given its full name.
+        #[test]
+        fn node_found_on_path_is_spawned_with_the_server_and_stdio() {
+            let root = temp_root("copilot-node-spawn");
+            let bin = root.join("bin");
+            write_file(&bin.join("node.cmd"), "@echo off\r\necho [%~1] [%~2]\r\n");
+            let server = root.join("language-server.js");
+
+            let node = resolve("", &path_of(&[&bin])).expect("node.cmd is found");
+            let node = node.to_str().expect("utf-8 path").to_string();
+            let server = server.to_str().expect("utf-8 path").to_string();
+            let (mut client, _pending, _stdin) =
+                CopilotClient::spawn(&node, &server).expect("spawn starts the stand-in");
+            let mut stdout = client.take_stdout().expect("stdout is piped");
+            // EOF comes once the stand-in has exited, so dropping the client
+            // afterwards leaves no process behind.
+            let mut output = String::new();
+            stdout.read_to_string(&mut output).expect("read stdout");
+            drop(client);
+
+            let _ = fs::remove_dir_all(&root);
+            assert_eq!(node, bin.join("node.cmd").to_string_lossy());
+            assert_eq!(output.trim_end(), format!("[{server}] [--stdio]"));
+        }
     }
 }
