@@ -1,5 +1,7 @@
 //! Git integration module for displaying git signs (added/modified/deleted lines)
 
+pub mod diff_worker;
+
 use similar::{ChangeTag, TextDiff};
 use std::collections::HashMap;
 use std::io::Read;

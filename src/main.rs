@@ -2410,6 +2410,13 @@ fn main() -> anyhow::Result<()> {
             );
         }
 
+        // Live git gutter: queue a background diff when the current buffer
+        // changed, and apply any diff that finished since the last pass.
+        editor.request_git_diff();
+        if editor.poll_git_diffs() {
+            needs_redraw = true;
+        }
+
         // Apply a finished background git status scan (explorer markers).
         // The scan no longer blocks startup, saves, or opening the explorer.
         if editor.poll_git_state() {

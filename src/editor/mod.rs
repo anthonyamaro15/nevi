@@ -1412,6 +1412,17 @@ pub struct Editor {
     git_status_receiver: Option<std::sync::mpsc::Receiver<GitStatusScan>>,
     /// Generation guard so stale background scans are discarded on arrival
     git_status_generation: u64,
+    /// Background thread computing live gutter diffs; spawned on first use
+    git_diff_worker: Option<crate::git::diff_worker::DiffWorker>,
+    /// HEAD text per path (None = untracked/binary). Only changes with git
+    /// state, so it is cached instead of hitting git2 on every keystroke.
+    git_head_cache: HashMap<String, Option<std::sync::Arc<str>>>,
+    /// Buffer version whose diff was last requested (or computed) per path;
+    /// results for any other version are stale and dropped on arrival.
+    git_diff_requested: HashMap<String, u64>,
+    /// Bumped whenever HEAD may have changed; in-flight diffs computed
+    /// against the old HEAD are dropped.
+    git_diff_epoch: u64,
     /// Dirty regions recorded for future partial-rendering passes.
     pub render_damage: crate::render_damage::RenderDamage,
     /// Last project-wide replace preview, pending explicit apply.
@@ -2000,6 +2011,10 @@ impl Editor {
             flight_recorder: crate::perf::FlightRecorder::default(),
             git_status_receiver: None,
             git_status_generation: 0,
+            git_diff_worker: None,
+            git_head_cache: HashMap::new(),
+            git_diff_requested: HashMap::new(),
+            git_diff_epoch: 0,
             render_damage: crate::render_damage::RenderDamage::full(),
             project_replace_preview: None,
             labeled_jump: None,
@@ -3381,6 +3396,7 @@ impl Editor {
         if let Some(root) = &self.project_root {
             self.git_repo = crate::git::GitRepo::open(root);
         }
+        self.invalidate_git_head_cache();
         self.git_branch = self.git_repo.as_ref().and_then(|r| r.branch_name());
         self.refresh_explorer_git_statuses();
     }
@@ -3427,11 +3443,16 @@ impl Editor {
         diff.status_for_line(line)
     }
 
-    /// Update git diff for the current buffer
+    /// Update git diff for the current buffer, synchronously. Edits go
+    /// through request_git_diff instead, which diffs on a background thread.
     pub fn update_git_diff(&mut self) {
         let Some(repo) = &self.git_repo else { return };
 
         if let Some((path, diff)) = Self::git_diff_for_buffer(repo, self.buffer()) {
+            // Mark this version as done so the main loop does not diff it
+            // again, and so older in-flight results are dropped.
+            let version = self.buffer().version();
+            self.git_diff_requested.insert(path.clone(), version);
             self.set_git_diff(path, diff);
         } else if let Some(path) = self.buffer().path.as_ref() {
             // File not tracked by git or new file - clear any existing diff
@@ -3445,6 +3466,8 @@ impl Editor {
 
     /// Update git diffs for every open buffer.
     pub fn update_all_git_diffs(&mut self) {
+        // Called when git state may have changed (commit, checkout, ...).
+        self.invalidate_git_head_cache();
         let Some(repo) = &self.git_repo else {
             self.git_diffs.clear();
             return;
@@ -3453,6 +3476,8 @@ impl Editor {
         let mut git_diffs = HashMap::new();
         for buffer in &self.buffers {
             if let Some((path, diff)) = Self::git_diff_for_buffer(repo, buffer) {
+                self.git_diff_requested
+                    .insert(path.clone(), buffer.version());
                 git_diffs.insert(path, diff);
             }
         }
@@ -3467,6 +3492,80 @@ impl Editor {
         if changed {
             self.sign_column_width_changed();
         }
+    }
+
+    /// Forget cached HEAD texts and invalidate in-flight diffs computed
+    /// against them.
+    fn invalidate_git_head_cache(&mut self) {
+        self.git_head_cache.clear();
+        self.git_diff_requested.clear();
+        self.git_diff_epoch = self.git_diff_epoch.wrapping_add(1);
+    }
+
+    /// Queue a background diff for the current buffer if it changed since
+    /// the last request. Called every main-loop pass; when nothing changed
+    /// it is a single map lookup.
+    pub fn request_git_diff(&mut self) {
+        let Some(repo) = self.git_repo.as_ref() else {
+            return;
+        };
+        let buffer = &self.buffers[self.current_buffer_idx];
+        let Some(path) = buffer.path.as_ref() else {
+            return;
+        };
+        let key = path.to_string_lossy().to_string();
+        let version = buffer.version();
+        if self.git_diff_requested.get(&key) == Some(&version) {
+            return;
+        }
+        self.git_diff_requested.insert(key.clone(), version);
+
+        // Disjoint field borrows: repo (git_repo) and buffer (buffers) stay
+        // borrowed while git_head_cache is borrowed mutably.
+        let head = self
+            .git_head_cache
+            .entry(key.clone())
+            .or_insert_with(|| repo.head_content(path).map(std::sync::Arc::from))
+            .clone();
+
+        let Some(head) = head else {
+            // Not in HEAD (untracked, new, binary): no signs, as before.
+            if self.git_diffs.contains_key(&key) {
+                let buffer_idx = Some(self.current_buffer_idx);
+                self.with_sign_column_repaint(buffer_idx, |editor| {
+                    editor.git_diffs.remove(&key);
+                });
+            }
+            return;
+        };
+
+        let job = crate::git::diff_worker::DiffJob {
+            path: key,
+            version,
+            epoch: self.git_diff_epoch,
+            head,
+            text: buffer.rope_snapshot(),
+        };
+        self.git_diff_worker
+            .get_or_insert_with(crate::git::diff_worker::DiffWorker::spawn)
+            .submit(job);
+    }
+
+    /// Apply finished background diffs. Returns true when a redraw is needed.
+    pub fn poll_git_diffs(&mut self) -> bool {
+        let mut changed = false;
+        // Stale results (buffer changed again, or HEAD moved after the job
+        // was sent) are dropped; a newer result is on its way or already set.
+        while let Some(result) = self.git_diff_worker.as_ref().and_then(|w| w.try_recv()) {
+            if result.epoch != self.git_diff_epoch
+                || self.git_diff_requested.get(&result.path) != Some(&result.version)
+            {
+                continue;
+            }
+            self.set_git_diff(result.path, result.diff);
+            changed = true;
+        }
+        changed
     }
 
     fn git_diff_for_buffer(
@@ -16847,6 +16946,111 @@ six
 
         // Only the newest generation applies; polling again finds nothing.
         assert!(!editor.poll_git_state());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Poll until a background git diff lands, like the main loop does.
+    fn wait_for_git_diff(editor: &mut Editor) {
+        for _ in 0..200 {
+            if editor.poll_git_diffs() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("background git diff did not finish");
+    }
+
+    fn open_committed_file(prefix: &str, content: &str) -> (PathBuf, PathBuf, Editor) {
+        let tmp = unique_temp_dir(prefix);
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        // crate::paths::canonicalize, not std's: on Windows std returns the
+        // verbatim \\?\C:\... form, which never matches git2's workdir, so
+        // head_content would treat the committed file as untracked.
+        let root = crate::paths::canonicalize(&tmp).expect("canonical temp dir");
+        let path = root.join("a.rs");
+        std::fs::write(&path, content).expect("write");
+        let repo = git2::Repository::init(&root).expect("init repo");
+        commit_file(&repo, Path::new("a.rs"), "initial");
+
+        let mut editor = Editor::default();
+        editor.set_project_root(root.clone());
+        editor.init_git();
+        editor.open_file(path.clone()).expect("open file");
+        (tmp, path, editor)
+    }
+
+    #[test]
+    fn edit_updates_git_signs_in_the_background() {
+        let (tmp, path, mut editor) = open_committed_file("nevi_live_git_diff", "one\ntwo\n");
+        assert_eq!(editor.git_status_for_line(2), None);
+
+        // Opening diffed this version synchronously: nothing to queue.
+        editor.request_git_diff();
+        assert!(editor.git_diff_worker.is_none());
+
+        editor.buffer_mut().insert_str(2, 0, "three\n");
+        editor.request_git_diff();
+        wait_for_git_diff(&mut editor);
+        assert_eq!(
+            editor.git_status_for_line_in_file(&path, 2),
+            Some(crate::git::GitLineStatus::Added)
+        );
+
+        // Same version again: no second request, nothing more to apply.
+        editor.request_git_diff();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(!editor.poll_git_diffs());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn stale_background_git_diff_is_discarded() {
+        let (tmp, path, mut editor) = open_committed_file("nevi_stale_git_diff", "one\ntwo\n");
+
+        // v1 adds a line; v2 restores the committed text. Results arrive in
+        // order, so if v1 were applied, the first successful poll would
+        // show its Added sign.
+        editor.buffer_mut().insert_str(2, 0, "three\n");
+        editor.request_git_diff();
+        editor.buffer_mut().set_content("one\ntwo\n");
+        editor.request_git_diff();
+        wait_for_git_diff(&mut editor);
+
+        assert_eq!(editor.git_status_for_line_in_file(&path, 2), None);
+        assert_eq!(editor.current_git_diff_totals(), Some((0, 0)));
+
+        // A HEAD change (epoch bump) also invalidates in-flight diffs.
+        editor.buffer_mut().insert_str(0, 0, "zero\n");
+        editor.request_git_diff();
+        editor.update_all_git_diffs();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(!editor.poll_git_diffs());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn undo_back_to_the_committed_text_clears_the_sign() {
+        let (tmp, path, mut editor) = open_committed_file("nevi_undo_git_diff", "one\ntwo\n");
+
+        // An undoable edit moves the buffer away from HEAD: a line is added.
+        editor.replace_buffer_content_with_undo("one\ntwo\nthree\n");
+        editor.request_git_diff();
+        wait_for_git_diff(&mut editor);
+        assert_eq!(
+            editor.git_status_for_line_in_file(&path, 2),
+            Some(crate::git::GitLineStatus::Added)
+        );
+
+        // Undo restores the committed text, so the next background diff is
+        // empty and the sign must disappear.
+        editor.undo();
+        editor.request_git_diff();
+        wait_for_git_diff(&mut editor);
+        assert_eq!(editor.git_status_for_line_in_file(&path, 2), None);
+        assert_eq!(editor.current_git_diff_totals(), Some((0, 0)));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
