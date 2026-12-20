@@ -198,8 +198,8 @@ keymap action, and formatter setting is documented in
 `:theme <name>` sets a theme and `<Space>ft` opens a live picker. Bundled:
 `onedark`, `onedark-darker`, `dracula`, `gruvbox`, `nord`, `tokyonight`,
 `catppuccin-mocha`, `rose-pine`, `solarized-dark`, `kanagawa`, `monokai`,
-`everforest`, `github-dark`, `github-light`, `ayu-dark`, `palenight`,
-`nightfox`.
+`everforest`, `github-dark`, `ayu-dark`, `palenight`, `nightfox`,
+`github-light`.
 
 Drop a `.toml` file into `~/.config/nevi/themes/` and the filename becomes the
 theme name. See [Custom themes](CONFIGURATION.md#custom-themes) in
