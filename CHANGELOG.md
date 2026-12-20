@@ -33,6 +33,7 @@
 - The end-of-buffer marker now starts at the left edge of each window, even with line numbers or the sign column enabled. (#415)
 - An `[openers]` table in `config.toml` names a program for a file extension, such as `pdf = "zathura"`. Picking a file with that extension in the explorer or the finder starts the program with the file instead of failing to open it as text, and the status line says so. The program gets the file's path as its only argument and runs without a shell. Extensions you don't list, grep results and `:e` open as text as before. (#547)
 - In a horizontal split, the separator between windows now has a row of its own. Before, it was drawn over the first line of each window below it, so after `:sp` the lower window seemed to start at line 2 and the cursor could sit on the separator. (#517)
+- The theme picker (`:Themes`, `<Space>ft`) now opens in a Normal mode, like the finder: `j` and `k` move the selection, and `g` and `G` jump to the first and last theme. `i` or `/` starts filtering, as does typing any other letter, and `Esc` stops filtering without closing the picker. The hint at the bottom now matches the mode and stays inside the popup in a narrow window. Before, it said `j/k nav` while `j` and `k` were typed into the filter. `github-light` is now last in the list, so stepping through the dark themes no longer flashes a light one. (#554)
 
 ### Fixed
 

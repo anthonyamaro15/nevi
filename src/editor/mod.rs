@@ -36,7 +36,7 @@ use search_pattern::SearchPattern;
 use crate::commands::CommandLine;
 use crate::config::{KeymapLookup, LeaderAction, LeaderHint, Settings};
 use crate::explorer::FileExplorer;
-use crate::finder::FuzzyFinder;
+use crate::finder::{FinderInputMode, FuzzyFinder};
 use crate::frecency::FrecencyDb;
 use crate::input::{
     CaseOperator, InputState, Motion, TextObject, TextObjectModifier, TextObjectType, apply_motion,
@@ -1589,6 +1589,9 @@ pub struct ThemePicker {
     pub selected: usize,
     /// Search query for filtering themes
     pub query: String,
+    /// Normal mode: j/k move, i or / start filtering. Insert mode: typing
+    /// filters. Opens in Normal mode.
+    pub input_mode: FinderInputMode,
 }
 
 impl ThemePicker {
@@ -1601,7 +1604,28 @@ impl ThemePicker {
             filtered,
             selected: 0,
             query: String::new(),
+            input_mode: FinderInputMode::Normal,
         }
+    }
+
+    pub fn is_normal_mode(&self) -> bool {
+        self.input_mode == FinderInputMode::Normal
+    }
+
+    pub fn enter_normal_mode(&mut self) {
+        self.input_mode = FinderInputMode::Normal;
+    }
+
+    pub fn enter_insert_mode(&mut self) {
+        self.input_mode = FinderInputMode::Insert;
+    }
+
+    pub fn select_first(&mut self) {
+        self.selected = 0;
+    }
+
+    pub fn select_last(&mut self) {
+        self.selected = self.filtered.len().saturating_sub(1);
     }
 
     pub fn move_up(&mut self) {
@@ -1632,9 +1656,19 @@ impl ThemePicker {
             .collect()
     }
 
-    /// Add a character to the search query and update filter
+    /// Add a character to the search query and update filter. Typing
+    /// always leaves the picker in Insert mode, as in the finder.
     pub fn add_char(&mut self, c: char) {
+        self.input_mode = FinderInputMode::Insert;
         self.query.push(c);
+        self.update_filter();
+    }
+
+    /// Add pasted text to the search query; ends in Insert mode even when
+    /// the text is empty, as in the finder.
+    pub fn insert_text(&mut self, text: &str) {
+        self.input_mode = FinderInputMode::Insert;
+        self.query.push_str(text);
         self.update_filter();
     }
 

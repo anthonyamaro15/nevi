@@ -118,10 +118,12 @@ pub fn bundled_theme_names() -> Vec<&'static str> {
         "monokai",
         "everforest",
         "github-dark",
-        "github-light",
         "ayu-dark",
         "palenight",
         "nightfox",
+        // The only light theme goes last, so stepping through the picker
+        // with j does not flash it between the dark ones.
+        "github-light",
     ]
 }
 
@@ -192,6 +194,40 @@ section_bg = "#24283b"
                 g: 0x28,
                 b: 0x3b
             }
+        );
+    }
+
+    #[test]
+    fn github_light_is_the_last_bundled_theme() {
+        // The picker lists bundled themes in this order; the only light
+        // theme goes last so stepping through the dark ones stays dark.
+        let names = bundled_theme_names();
+        assert_eq!(names.last(), Some(&"github-light"));
+        let rest: Vec<&str> = names
+            .iter()
+            .copied()
+            .filter(|name| *name != "github-light")
+            .collect();
+        assert_eq!(
+            rest,
+            [
+                "onedark",
+                "onedark-darker",
+                "dracula",
+                "gruvbox",
+                "nord",
+                "tokyonight",
+                "catppuccin-mocha",
+                "rose-pine",
+                "solarized-dark",
+                "kanagawa",
+                "monokai",
+                "everforest",
+                "github-dark",
+                "ayu-dark",
+                "palenight",
+                "nightfox",
+            ]
         );
     }
 
