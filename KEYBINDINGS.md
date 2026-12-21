@@ -999,6 +999,7 @@ for example `:ProjectReplace#/api/v1#/api/v2#g`.
 | `:rn [name]` / `:lsprename [name]` | Rename symbol |
 | `:codeaction` / `:ca` | Show code actions |
 | `:ToolInstall` / `:LspInstall` | Open read-only `[tool-installer]` report with missing LSP/tool install commands |
+| `:LspRestart` / `:lsprestart` | Restart the current file's language server |
 
 ### Other
 

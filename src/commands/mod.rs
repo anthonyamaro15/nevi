@@ -172,6 +172,8 @@ pub enum Command {
     CheckHealth,
     /// :ToolInstall - Open missing tool install plan
     ToolInstall,
+    /// :LspRestart - Restart the current file's language server
+    LspRestart,
     /// :FlightRecorder - Open recent performance timing report
     FlightRecorder,
     /// :Jump - Start labeled jump navigation for visible text
@@ -705,6 +707,12 @@ const COMMAND_SPECS: &[CommandSpec] = &[
             "lspinstall",
         ],
         description: "Open missing LSP/tool install plan",
+        takes_args: false,
+    },
+    CommandSpec {
+        command: "LspRestart",
+        aliases: &["lsprestart"],
+        description: "Restart the current file's language server",
         takes_args: false,
     },
     CommandSpec {
@@ -1324,6 +1332,13 @@ pub fn parse_command(input: &str) -> Command {
         "checkhealth" | "CheckHealth" | "Health" | "health" => Command::CheckHealth,
         "ToolInstall" | "toolinstall" | "ToolsInstall" | "toolsinstall" | "LspInstall"
         | "lspinstall" => Command::ToolInstall,
+        "LspRestart" | "lsprestart" => {
+            if args.is_some() {
+                Command::Unknown("LspRestart: no arguments expected".to_string())
+            } else {
+                Command::LspRestart
+            }
+        }
         "FlightRecorder" | "flightrecorder" | "flight" | "WhySlow" | "whyslow" => {
             Command::FlightRecorder
         }
@@ -2349,6 +2364,21 @@ mod tests {
         assert!(
             rows.iter().any(|(name, _)| name == ":checkhealth"),
             "expected :checkhealth in command cheatsheet rows"
+        );
+    }
+
+    #[test]
+    fn lsp_restart_is_parseable_and_suggested() {
+        assert!(matches!(parse_command("LspRestart"), Command::LspRestart));
+        assert!(matches!(parse_command("lsprestart"), Command::LspRestart));
+        assert!(matches!(
+            parse_command("LspRestart rust"),
+            Command::Unknown(_)
+        ));
+        assert!(
+            command_suggestions("lspres", 12)
+                .iter()
+                .any(|item| item.command == "LspRestart")
         );
     }
 

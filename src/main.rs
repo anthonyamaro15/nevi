@@ -1195,16 +1195,31 @@ fn main() -> anyhow::Result<()> {
                         last_resolved_completion = None;
                     }
 
-                    // Handle pending LSP actions (gd, K) - only if LSP is ready
+                    // Restart is the one action that must work even after a failed start.
                     if let Some(action) = editor.pending_lsp_action.take() {
                         if let Some(ref mut mlsp) = multi_lsp {
                             if let Some(path) = editor.buffer().path.clone() {
-                                if !mlsp.is_ready_for_file(&path) {
+                                if action != LspAction::Restart && !mlsp.is_ready_for_file(&path) {
                                     drop_lsp_request_until_ready(&mut editor, mlsp, &path);
                                 } else {
                                     let line = editor.cursor.line as u32;
                                     let col = editor_lsp_cursor_col(&editor);
                                     match action {
+                                        LspAction::Restart => {
+                                            match mlsp.restart_server_for_file(&path) {
+                                                Ok(restarted) => {
+                                                    if restarted {
+                                                        lsp_current_file = None;
+                                                        lsp_synced_version = None;
+                                                    }
+                                                    editor.set_lsp_state(
+                                                        mlsp.status_and_lifecycle(Some(&path)),
+                                                    );
+                                                }
+                                                Err(e) => editor
+                                                    .set_error(format!("LSP restart failed: {e}")),
+                                            }
+                                        }
                                         LspAction::GotoDefinition => {
                                             let _ = mlsp.goto_definition(&path, line, col);
                                         }
@@ -3353,6 +3368,44 @@ mod tests {
         assert_eq!(editor.lsp_status.as_deref(), Some("untouched"));
         assert_eq!(open_check.current, None);
         assert_eq!(stand_in.spawn_count_settles_at(1), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lsp_restart_opens_the_file_after_a_failed_start() {
+        let stand_in = StandInLsp::new(
+            "nevi_lsp_restart",
+            r#"[ -f "$0.ready" ] || exit 1
+read -r header || exit 1
+reply='{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}'
+printf 'Content-Length: %s\r\n\r\n%s' "${#reply}" "$reply"
+while read -r line; do :; done"#,
+        );
+        let mut open_check = OpenCheck::new(&stand_in);
+        let mut editor = stand_in.editor();
+        let path = &stand_in.file;
+        let wait_for = |mlsp: &mut nevi::MultiLspManager, state| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let _ = mlsp.poll_notifications();
+                if mlsp.status_and_lifecycle(Some(path)).0 == state {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "waiting for {state:?}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        open_check.mlsp.ensure_server_for_file(path).unwrap();
+        wait_for(&mut open_check.mlsp, nevi::lsp::LspStatus::Error);
+
+        std::fs::write(stand_in.dir.join("stand-in-lsp.ready"), "").unwrap();
+        assert!(open_check.mlsp.restart_server_for_file(path).unwrap());
+        assert!(!open_check.mlsp.restart_server_for_file(path).unwrap());
+        wait_for(&mut open_check.mlsp, nevi::lsp::LspStatus::Ready);
+        assert_eq!(stand_in.spawn_count_settles_at(2), 2);
+        assert!(open_check.run(&mut editor, false));
+        assert_eq!(open_check.current.as_ref(), Some(path));
+        assert_eq!(open_check.synced, Some(editor.buffer().version()));
     }
 
     #[cfg(unix)]
