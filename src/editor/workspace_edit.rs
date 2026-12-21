@@ -71,13 +71,24 @@ impl Editor {
                     Err(anyhow::anyhow!("buffer is read-only"))
                 }
                 Some(idx) => {
-                    self.apply_text_edits_to_buffer(idx, file_edits);
-                    if idx == self.current_buffer_idx {
-                        outcome.current_buffer_changed = true;
-                    } else if !other_buffers.contains(&idx) {
-                        other_buffers.push(idx);
+                    let line_count = self.buffers[idx].len_lines();
+                    let fits = |edit: &TextEdit| edit_range_fits(edit, line_count);
+                    let filtered;
+                    let edits = if file_edits.iter().all(fits) {
+                        file_edits
+                    } else {
+                        filtered = file_edits.iter().filter(|e| fits(e)).cloned().collect();
+                        &filtered
+                    };
+                    if !edits.is_empty() {
+                        self.apply_text_edits_to_buffer(idx, edits);
+                        if idx == self.current_buffer_idx {
+                            outcome.current_buffer_changed = true;
+                        } else if !other_buffers.contains(&idx) {
+                            other_buffers.push(idx);
+                        }
                     }
-                    Ok(file_edits.len())
+                    Ok(edits.len())
                 }
                 None => apply_edits_to_file(&path, file_edits),
             };
@@ -272,6 +283,12 @@ impl Editor {
     }
 }
 
+// Check the original line count and raw positions before clamping columns.
+// Otherwise a stale range can become an insertion at the end of the buffer.
+fn edit_range_fits(edit: &TextEdit, line_count: usize) -> bool {
+    edit.end_line < line_count && (edit.start_line, edit.start_col) <= (edit.end_line, edit.end_col)
+}
+
 /// Apply LSP text edits to a file that is not open: read it, apply the edits
 /// from the end backwards, and write it through the same atomic path as a
 /// save (temp file, permissions kept, a symlink's target updated).
@@ -289,11 +306,7 @@ fn apply_edits_to_file(path: &Path, edits: &[TextEdit]) -> anyhow::Result<usize>
     let line_count = text.len_lines();
     let mut applied = 0;
     for edit in &sorted_edits {
-        // Line numbers refer to the original file. An edit past its end must not
-        // become an insertion at EOF (or on a line added by another edit).
-        if edit.end_line >= line_count
-            || (edit.start_line, edit.start_col) > (edit.end_line, edit.end_col)
-        {
+        if !edit_range_fits(edit, line_count) {
             continue;
         }
         let start = utf16_position_to_rope_char(&text, edit.start_line, edit.start_col);
@@ -595,6 +608,48 @@ mod tests {
         assert_eq!(editor.buffer().content(), "one\ntwo\nthree long line\n");
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rename_skips_invalid_ranges_in_an_open_buffer() {
+        let tmp = unique_temp_dir("nevi_partial_buffer_rename");
+        let path = tmp.join("name.rs");
+        std::fs::write(&path, "old x\n").unwrap();
+        let mut editor = Editor::default();
+        editor.open_file(path.clone()).unwrap();
+        let edits = vec![edit(0, 0, 3, "new"), edit(0, 3, 1, "x"), edit(4, 0, 0, "x")];
+        let outcome = editor.apply_workspace_edit(&[(path_to_uri(&path), edits)]);
+
+        assert_eq!(editor.buffer().content(), "new x\n");
+        assert_eq!(
+            outcome.summary(),
+            "Renamed: 1 edits in 1 file(s), 2 skipped"
+        );
+        editor.undo();
+        assert_eq!(editor.buffer().content(), "old x\n");
+        editor.redo();
+        assert_eq!(editor.buffer().content(), "new x\n");
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn rename_skips_a_reversed_range_before_clamping_columns() {
+        let tmp = unique_temp_dir("nevi_skipped_buffer_rename");
+        let path = tmp.join("name.rs");
+        std::fs::write(&path, "abc\n").unwrap();
+        let mut editor = Editor::default();
+        editor.open_file(path.clone()).unwrap();
+        let outcome =
+            editor.apply_workspace_edit(&[(path_to_uri(&path), vec![edit(0, 9, 5, "x")])]);
+
+        assert_eq!(
+            outcome.summary(),
+            "Renamed: 0 edits in 0 file(s), 1 skipped"
+        );
+        assert!(!outcome.current_buffer_changed);
+        assert!(!editor.buffer().dirty);
+        assert!(!editor.undo_stack.can_undo());
+        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     #[test]
