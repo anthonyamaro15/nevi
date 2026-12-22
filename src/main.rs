@@ -869,10 +869,6 @@ fn main() -> anyhow::Result<()> {
     let typing_pause = Duration::from_millis(50);
     let mut last_input_at: Option<Instant> = None;
 
-    // Autosave state: track when the last edit occurred
-    // When autosave_pending is Some, an autosave is scheduled for that time
-    let mut autosave_pending: Option<Instant> = None;
-
     // Completion debouncing: delay completion requests to avoid flooding LSP
     // Stores (request_time, path, line, col) - request is sent after debounce period
     let completion_debounce = Duration::from_millis(50);
@@ -935,6 +931,7 @@ fn main() -> anyhow::Result<()> {
                 if events_processed >= max_key_events_per_frame {
                     break;
                 }
+                let prev_buffer = editor.buffer().id();
                 let prev_version = editor.buffer().version();
                 if let Some(event) = or_shut_down!('main_loop, loop_error, terminal.read_event()) {
                     // Handle focus gained for autoread
@@ -1396,9 +1393,12 @@ fn main() -> anyhow::Result<()> {
                     if new_version != prev_version {
                         editor.note_buffer_change();
 
-                        // Schedule autosave if enabled (AfterDelay mode)
-                        if autosave_mode == AutosaveMode::AfterDelay {
-                            autosave_pending = Some(Instant::now() + autosave_delay);
+                        // Switching buffers can change the version without an edit.
+                        if autosave_mode == AutosaveMode::AfterDelay
+                            && editor.buffer().id() == prev_buffer
+                        {
+                            save_runtime
+                                .schedule_autosave(&editor, Instant::now() + autosave_delay);
                         }
 
                         // Clone path once for reuse in LSP and Copilot notifications
@@ -2486,9 +2486,6 @@ fn main() -> anyhow::Result<()> {
         }
 
         needs_redraw |= save_runtime.poll(&mut editor, multi_lsp.as_mut(), Instant::now());
-
-        needs_redraw |=
-            save_runtime::try_autosave(&mut editor, &mut autosave_pending, Instant::now());
 
         if flush_deferred_lsp_status_redraw(
             &mut last_lsp_status_redraw_at,
