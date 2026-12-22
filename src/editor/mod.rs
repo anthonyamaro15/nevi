@@ -165,6 +165,8 @@ enum DisplayLineTarget {
 /// Pending LSP action requested by key handler
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LspAction {
+    /// Restart the server for the current file (:LspRestart)
+    Restart,
     /// Go to definition (gd)
     GotoDefinition,
     /// Go to declaration (gD)

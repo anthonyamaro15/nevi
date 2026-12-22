@@ -123,6 +123,7 @@ impl LanguageId {
 /// State for a single language server
 struct LspInstance {
     manager: LspManager,
+    started_at: Instant,
     ready: bool,
     /// Analysis readiness reported via `experimental/serverStatus`:
     /// `None`  — server doesn't report status; treat as ready once initialized.
@@ -442,6 +443,27 @@ impl MultiLspManager {
             return Ok(false);
         }
 
+        self.start_server(lang, file_path)
+    }
+
+    /// Explicitly replace just this file's server, including a failed instance.
+    pub fn restart_server_for_file(&mut self, path: &Path) -> anyhow::Result<bool> {
+        let Some(lang) = self.language_for_path(path) else {
+            return Ok(false);
+        };
+        // Don't queue another worker while the previous one can still be shutting
+        // down. A silent server must remain restartable even if it never initializes.
+        if self.instances.get(&lang).is_some_and(|instance| {
+            !instance.ready
+                && instance.last_error.is_none()
+                && instance.started_at.elapsed() < super::SHUTDOWN_TIMEOUT
+        }) {
+            return Ok(false);
+        }
+        self.start_server(lang, Some(path))
+    }
+
+    fn start_server(&mut self, lang: LanguageId, file_path: Option<&Path>) -> anyhow::Result<bool> {
         // Get config data without holding the borrow across server startup.
         let (enabled, command, args) = {
             let config = self
@@ -462,13 +484,17 @@ impl MultiLspManager {
 
         let root_path = self.resolve_server_root(lang, file_path);
 
-        // Try to start the server (using effective command/args which resolve presets)
-        match LspManager::start(&command, &args, root_path) {
+        let previous = self
+            .instances
+            .remove(&lang)
+            .map(|instance| instance.manager);
+        match LspManager::start_after(&command, &args, root_path, previous) {
             Ok(manager) => {
                 self.instances.insert(
                     lang,
                     LspInstance {
                         manager,
+                        started_at: Instant::now(),
                         ready: false,
                         analysis_ready: None,
                         last_error: None,
@@ -1122,6 +1148,7 @@ mod tests {
                     thread_handle: None,
                     status: crate::lsp::LspStatus::Ready,
                 },
+                started_at: Instant::now(),
                 ready: true,
                 analysis_ready: Some(true),
                 last_error: None,

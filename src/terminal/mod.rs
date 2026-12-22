@@ -10769,6 +10769,11 @@ fn execute_command(editor: &mut Editor, cmd: Command) {
 
         Command::Format => save_commands::execute_format(editor),
 
+        Command::LspRestart => {
+            editor.pending_lsp_action = Some(LspAction::Restart);
+            CommandResult::Ok
+        }
+
         Command::CodeAction => {
             // Trigger code actions picker
             editor.pending_lsp_action = Some(LspAction::CodeActions);

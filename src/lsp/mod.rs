@@ -24,6 +24,7 @@ pub use multi::{LanguageId, MultiLspManager};
 pub use types::*;
 
 const READER_JOIN_TIMEOUT: Duration = Duration::from_millis(300);
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(300);
 
 /// Manager for the LSP client thread
 pub struct LspManager {
@@ -40,6 +41,15 @@ pub struct LspManager {
 impl LspManager {
     /// Start the LSP manager with the given server command
     pub fn start(command: &str, args: &[String], root_path: PathBuf) -> anyhow::Result<Self> {
+        Self::start_after(command, args, root_path, None)
+    }
+
+    fn start_after(
+        command: &str,
+        args: &[String],
+        root_path: PathBuf,
+        previous: Option<Self>,
+    ) -> anyhow::Result<Self> {
         let (request_tx, request_rx) = mpsc::channel::<LspRequest>();
         let (notification_tx, notification_rx) = mpsc::channel::<LspNotification>();
 
@@ -47,6 +57,8 @@ impl LspManager {
         let args = args.to_vec();
 
         let thread_handle = thread::spawn(move || {
+            // Dropping the previous manager waits for shutdown. Keep that wait off the input loop.
+            drop(previous);
             run_lsp_thread(&command, &args, root_path, request_rx, notification_tx);
         });
 
@@ -109,7 +121,7 @@ impl LspManager {
                 let _ = done_tx.send(());
             });
             // Bounded: graceful shutdown is fast when the server isn't wedged.
-            let _ = done_rx.recv_timeout(Duration::from_millis(300));
+            let _ = done_rx.recv_timeout(SHUTDOWN_TIMEOUT);
         }
         self.status = LspStatus::Stopped;
     }

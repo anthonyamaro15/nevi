@@ -16,7 +16,7 @@ the test suite enforces, so it cannot drift from what is actually verified.
   - 1 covered as default-keymap plumbing with dedicated tests
 - **861 oracle cases**: motions (174), editing (274), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (83), text-objects (30), undo-redo (2), viewport (16), visual (94)
 - **0 tracked coverage gaps**
-- **284 of 512 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **284 of 513 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -328,7 +328,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>228 untracked rows</summary>
+<summary>229 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -517,6 +517,7 @@ rows may already be covered compositionally.)
 | `:rn [name]` / `:lsprename [name]` | Rename symbol |
 | `:codeaction` / `:ca` | Show code actions |
 | `:ToolInstall` / `:LspInstall` | Open read-only `[tool-installer]` report with missing LSP/tool install commands |
+| `:LspRestart` / `:lsprestart` | Restart the current file's language server |
 | `:Themes` | Open theme picker |
 | `:Keymaps` / `:keys` | Open the searchable keybinding cheatsheet |
 | `:MarkdownPreview` / `:mdp` | Open a rendered Markdown reader for the current `.md` file (`j`/`k`, `Ctrl+d`/`Ctrl+u`, `g`/`G`, `q`) |

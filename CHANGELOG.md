@@ -37,6 +37,7 @@
 
 ### Fixed
 
+- If a language server failed to start or stopped, `:LspRestart` lets you retry for the current file without quitting Nevi. (#462)
 - Delayed autosave now saves the file you edited even if you switch buffers or leave the explorer open. A save due while a prompt or picker has focus runs when you return to editing. (#535)
 - External formatters now read and write concurrently so large buffers and formatter error output no longer stall formatting. The configured timeout covers sending input, collecting output, and waiting for the formatter to exit. Nevi stops the formatter with an error if its combined output exceeds 64 MiB. (#543)
 - A `tab_width` set for a language in `languages.toml` now applies to editing, not only to how tabs are drawn. Tab in Insert mode, `>>`, `<<`, `Ctrl+t`, `Ctrl+d`, auto-indent, `o`, indented paste, LSP formatting and Copilot requests all used the global `tab_width` (Copilot a fixed 4). In a split, each pane now draws tabs with its own file's width instead of the focused pane's. (#536)

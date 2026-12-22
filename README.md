@@ -263,7 +263,8 @@ Full references:
   under `[editor]`. Why this is the default:
   [ADR 0001](docs/adr/0001-mouse-capture-on-by-default.md).
 - **LSP not starting?** `:checkhealth` shows what was found on PATH and
-  `:ToolInstall` shows the install commands. Note that rust-analyzer's cold
+  `:ToolInstall` shows the install commands. After installing a missing server,
+  run `:LspRestart` in the file to try again. Note that rust-analyzer's cold
   index takes minutes on a large crate and is not Nevi latency.
 - **Feels slow?** `:WhySlow` opens recent in-memory timings. For a full
   profile, `NEVI_PROFILE=1 nevi path/to/file` writes
