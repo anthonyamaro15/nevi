@@ -26,6 +26,46 @@ pub(super) const VISUAL_CASES: &[OracleCase] = &[
         initial_text: "abcdefghijklmnop\n",
         keys: "v10ld",
     },
+    OracleCase {
+        name: "visual End deletes through the line break",
+        initial_text: "abc def\nxyz\n",
+        keys: "v<End>d",
+    },
+    OracleCase {
+        name: "visual Home deletes back to the start of the line",
+        initial_text: "abc def\nxyz\n",
+        keys: "$v<Home>d",
+    },
+    OracleCase {
+        name: "visual line Home keeps the whole line selected",
+        initial_text: "abc def\nxyz\n",
+        keys: "$V<Home>d",
+    },
+    OracleCase {
+        name: "visual block End deletes to the end of each line",
+        initial_text: "abc def\nxy\n",
+        keys: "<C-v>j<End>d",
+    },
+    OracleCase {
+        name: "counted visual End includes the target line break",
+        initial_text: "abc\ndef\nghi\n",
+        keys: "v2<End>d",
+    },
+    OracleCase {
+        name: "visual End selection survives reselect after moving",
+        initial_text: "abc def\nxy\n",
+        keys: "v<End><Esc>jgvd",
+    },
+    OracleCase {
+        name: "visual block End keeps the short row as the left edge on reselect",
+        initial_text: "abc def\nxy\n",
+        keys: "3l<C-v>j<End><Esc>gg0gvd",
+    },
+    OracleCase {
+        name: "moving right at visual block End preserves the line ends",
+        initial_text: "abc def\nxy\n",
+        keys: "<C-v><End>jld",
+    },
     // Case operators.
     OracleCase {
         name: "visual lowercase charwise",

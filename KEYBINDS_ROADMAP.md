@@ -4,7 +4,7 @@ Nevi aims for full vim/neovim keybind compatibility. Defaults follow Neovim, and
 keybinds are configurable — sensible defaults out of the box, overridable to your
 own taste.
 
-**Status: 413 keybinds implemented, 114 planned Vim/Neovim parity defaults.**
+**Status: 415 keybinds implemented, 112 planned Vim/Neovim parity defaults.**
 
 The Status line above is the hand-maintained source that the parity report
 reads to build [PARITY.md](PARITY.md). When a planned keybind lands, remove it
@@ -97,7 +97,6 @@ immediately. The ones most hands reach for first:
 | `!` | Filter the selected lines through a shell command |
 | `Ctrl+a` / `Ctrl+x` | Add to or subtract from the number on each selected line |
 | `g Ctrl+a` / `g Ctrl+x` | The same, but each line gets one more than the line above (1, 2, 3) |
-| `Home` / `End` | Same as `0` / `$` |
 
 #### Buffers
 
