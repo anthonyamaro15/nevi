@@ -50,6 +50,7 @@
 - Dot repeat after an arrow-key move in Insert mode repeats the text typed after the move. Verified against real Neovim. (#371)
 
 - LSP rename now reports skipped edits to unopened files and leaves the file untouched when none of its edits apply. (#460)
+- LSP rename and code actions now skip and report edits with a reversed range or a line past the end of an open buffer. These edits could insert stray text and count toward the total. (#484)
 
 - While the `/` or `?` prompt was open, an unhandled `Ctrl` chord typed its letter into the pattern, so `Ctrl+g` and `Ctrl+t` inserted `g` and `t` instead of stepping through matches. They now step to the next and previous match without closing the prompt, as in Vim. The step survives `Enter` and further typing, and `Esc` still returns to where the prompt opened. A `Ctrl+Alt` chord, which is how some terminals send AltGr characters such as `@` and `{`, keeps typing its character. (#474)
 - `:vs file` and `:sp file` now reuse an already-open buffer instead of creating a second copy. Edits are shared between panes, including when a file is named through a relative path or symlink. (#451)
