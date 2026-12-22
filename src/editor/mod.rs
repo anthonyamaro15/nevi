@@ -6426,11 +6426,11 @@ impl Editor {
 
         self.mode = Mode::Normal;
         // Block `I`/`A` return the cursor to the block's top-left corner (:h
-        // v_b_A). Other insert exits step back one column.
+        // v_b_A). Ctrl-O keeps its column except at line end (:h i_CTRL-O).
         if let Some((line, col)) = visual_block_exit_cursor {
             self.cursor.line = line;
             self.cursor.col = col;
-        } else if self.cursor.col > 0 {
+        } else if !self.pending_insert_normal_once && self.cursor.col > 0 {
             self.cursor.col -= 1;
         }
         self.clamp_cursor();
