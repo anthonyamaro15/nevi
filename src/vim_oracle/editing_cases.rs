@@ -1232,6 +1232,66 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         keys: "i!<C-o>r#<Esc>j.",
     },
     OracleCase {
+        name: "ctrl-o at end of line resumes after the replaced last character",
+        initial_text: "original\n",
+        keys: "A!<C-o>r#Z<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o at end of line resumes at the end after typing",
+        initial_text: "original\n",
+        keys: "A!<C-o>zzZ<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o dollar resumes after the last character",
+        initial_text: "original\n",
+        keys: "i!<C-o>$Z<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o x on the last character resumes after the new last one",
+        initial_text: "original\n",
+        keys: "$i<C-o>xZ<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o delete to end resumes after the remaining text",
+        initial_text: "original\n",
+        keys: "i!<C-o>DZ<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o k from a longer line resumes after the shorter line",
+        initial_text: "original\nsecond line\n",
+        keys: "jA!<C-o>kZ<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o h at end of line resumes where the cursor moved",
+        initial_text: "original\n",
+        keys: "A!<C-o>hZ<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o zero at end of line resumes at the start",
+        initial_text: "original\n",
+        keys: "A!<C-o>0Z<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o delete to line start on the last character stays before it",
+        initial_text: "original\n",
+        keys: "A!<C-o>d0Z<Esc>",
+    },
+    OracleCase {
+        name: "j after leaving insert resumed by ctrl-o uses the new column",
+        initial_text: "ab\na much longer line\n",
+        keys: "A<C-o>yy<Esc>jiZ<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o j from the end of a line keeps the column past it",
+        initial_text: "ab\na much longer line\n",
+        keys: "A<C-o>jZ<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o yank after an earlier dollar stays before the last character",
+        initial_text: "original\n",
+        keys: "$i<C-o>yyZ<Esc>",
+    },
+    OracleCase {
         name: "dot after ctrl-o prefers text typed after the one-shot change",
         initial_text: "aaa\nbbb\nccc\n",
         keys: "i<C-o>r#zz<Esc>j0.",
