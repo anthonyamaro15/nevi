@@ -1228,8 +1228,8 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
     },
     OracleCase {
         name: "dot after ctrl-o repeats the one-shot change",
-        initial_text: "aaa\nbbb\nccc\n",
-        keys: "i<C-o>r#<Esc>j.",
+        initial_text: "original\nsecond\n",
+        keys: "i!<C-o>r#<Esc>j.",
     },
     OracleCase {
         name: "dot after ctrl-o prefers text typed after the one-shot change",
