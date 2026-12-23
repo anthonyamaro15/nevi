@@ -23027,6 +23027,29 @@ mod tests {
         assert_eq!(editor.buffer().content(), "\"hello world\"\n");
     }
 
+    #[test]
+    fn ds_and_cs_find_no_pair_in_an_empty_buffer() {
+        // A new file, and a file emptied with `dG`.
+        for (text, keys) in [
+            ("", "ds("),
+            ("", "cs(["),
+            ("a\nb\n", "dGds("),
+            ("a\nb\n", "dGcs(["),
+        ] {
+            let mut editor = Editor::default();
+            editor.replace_buffer_content(text);
+            for key in crate::input::key_notation::parse_key_sequence(keys).expect("keys") {
+                handle_key(&mut editor, key);
+            }
+            assert_eq!(editor.buffer().content(), "", "{keys}");
+            assert_eq!(
+                editor.status_message.as_deref(),
+                Some("No surrounding ( found"),
+                "{keys}"
+            );
+        }
+    }
+
     fn without_ansi(raw: &str) -> String {
         let mut plain = String::new();
         let mut it = raw.chars().peekable();
