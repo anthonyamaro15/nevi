@@ -986,6 +986,37 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         initial_text: "abc# def\n",
         keys: "cwX<Esc>",
     },
+    // t{char} under an operator covers everything before the character.
+    OracleCase {
+        name: "delete till char",
+        initial_text: "foo(bar, baz)\n",
+        keys: "dt(",
+    },
+    OracleCase {
+        name: "delete till the next char",
+        initial_text: "foo\n",
+        keys: "dto",
+    },
+    OracleCase {
+        name: "counted delete till char",
+        initial_text: "xxaxxaxx\n",
+        keys: "d2ta",
+    },
+    OracleCase {
+        name: "yank till char",
+        initial_text: "foo(bar, baz)\n",
+        keys: "yt($p",
+    },
+    OracleCase {
+        name: "dot repeats change till char",
+        initial_text: "foo(bar)\nqux(quux)\n",
+        keys: "ct(X<Esc>j0.",
+    },
+    OracleCase {
+        name: "delete to the repeated till char",
+        initial_text: "xxaxxaxx\n",
+        keys: "tad;",
+    },
     // Insert-mode <C-v> takes the next key literally (issue #281's repro
     // inserted "vy" instead of the 0x19 control byte).
     OracleCase {

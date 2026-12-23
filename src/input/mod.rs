@@ -1108,7 +1108,7 @@ impl InputState {
             // Repeat find char (; and ,)
             (_, KeyCode::Char(';')) => {
                 if let Some((find_type, target)) = self.last_find_char {
-                    let motion = self.find_type_to_motion(find_type, target);
+                    let motion = self.repeat_find_motion(find_type, target);
                     self.motion_or_operator(motion, count)
                 } else {
                     self.reset();
@@ -1124,7 +1124,7 @@ impl InputState {
                         FindCharType::TillForward => FindCharType::TillBackward,
                         FindCharType::TillBackward => FindCharType::TillForward,
                     };
-                    let motion = self.find_type_to_motion(reversed, target);
+                    let motion = self.repeat_find_motion(reversed, target);
                     self.motion_or_operator(motion, count)
                 } else {
                     self.reset();
@@ -2058,6 +2058,15 @@ impl InputState {
             FindCharType::Backward => Motion::FindCharBack(target),
             FindCharType::TillForward => Motion::TillChar(target),
             FindCharType::TillBackward => Motion::TillCharBack(target),
+        }
+    }
+
+    /// Like `find_type_to_motion`, for ; and ,
+    fn repeat_find_motion(&self, find_type: FindCharType, target: char) -> Motion {
+        match find_type {
+            FindCharType::TillForward => Motion::RepeatTillChar(target),
+            FindCharType::TillBackward => Motion::RepeatTillCharBack(target),
+            _ => self.find_type_to_motion(find_type, target),
         }
     }
 

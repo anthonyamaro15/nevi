@@ -13196,6 +13196,8 @@ impl Editor {
                 | Motion::LastNonBlank
                 | Motion::FindChar(_)
                 | Motion::FindCharBack(_)
+                | Motion::TillChar(_)
+                | Motion::RepeatTillChar(_)
                 | Motion::MatchingBracket
         )
     }
