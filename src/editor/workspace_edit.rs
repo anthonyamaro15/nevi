@@ -961,7 +961,7 @@ mod tests {
             std::fs::write(path(name), "old text\n").unwrap();
         }
         let mut editor = Editor::default();
-        editor.set_project_root(tmp.clone());
+        editor.set_project_root(crate::paths::canonicalize(&tmp).unwrap());
         editor.open_file_read_only(path("view.rs")).unwrap();
         editor.open_file(path("unsaved.rs")).unwrap();
         make_dirty(&mut editor);

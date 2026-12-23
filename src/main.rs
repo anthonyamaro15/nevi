@@ -3898,26 +3898,19 @@ until grep -q '"id":{number},"result"' "$0.sent"; do sleep 0.01; done
     #[cfg(unix)]
     #[test]
     fn an_edit_that_could_not_be_written_whole_is_answered_not_applied() {
-        use std::os::unix::fs::PermissionsExt;
         let line = r#"[{"newText":"// new\n","range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}}}]"#;
-        let locked = format!(r#"{{"changes":{{"DIR/locked/b.rs":{line}}}}}"#);
-        let both = format!(r#"{{"changes":{{"DIR/main.rs":{line},"DIR/locked/b.rs":{line}}}}}"#);
-        let mut lsp = CommandLsp::new("nevi_lsp_locked", &[&locked, &both]);
-        let dir = lsp.stand_in.dir.join("locked");
-        std::fs::create_dir(&dir).unwrap();
-        std::fs::write(dir.join("b.rs"), "fn b() {}\n").unwrap();
-        let set_mode = |mode| {
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
-        };
-        set_mode(0o555);
+        // No room is left for the suffix of the save's temp file.
+        let name = format!("{}.rs", "b".repeat(250));
+        let long = format!(r#"{{"changes":{{"DIR/{name}":{line}}}}}"#);
+        let both = format!(r#"{{"changes":{{"DIR/main.rs":{line},"DIR/{name}":{line}}}}}"#);
+        let mut lsp = CommandLsp::new("nevi_lsp_long_name", &[&long, &both]);
+        std::fs::write(lsp.stand_in.dir.join(&name), "fn b() {}\n").unwrap();
         lsp.offer();
         lsp.pick();
 
         let nothing = lsp.next_edit(0);
         let applied = lsp.editor.applied_server_edit.clone();
         let half = lsp.next_edit(1);
-        // So that the folder can be removed.
-        set_mode(0o755);
 
         let failed = "failed to edit 1 file(s): ";
         let answer =
