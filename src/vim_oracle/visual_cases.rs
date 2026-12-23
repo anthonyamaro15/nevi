@@ -66,6 +66,41 @@ pub(super) const VISUAL_CASES: &[OracleCase] = &[
         initial_text: "abc def\nxy\n",
         keys: "<C-v><End>jld",
     },
+    OracleCase {
+        name: "visual k on the first line keeps the cursor on the last character",
+        initial_text: "ab\n\ncd\n",
+        keys: "gg$vkd",
+    },
+    OracleCase {
+        name: "visual j on the last line keeps the cursor on the last character",
+        initial_text: "five\n",
+        keys: "$vjhd",
+    },
+    OracleCase {
+        name: "visual iw on the line break keeps the selection",
+        initial_text: "one two\nx\nfive\n",
+        keys: "Gv$iwd",
+    },
+    OracleCase {
+        name: "visual aW on the line break keeps the selection",
+        initial_text: "one two\nx\nfive\n",
+        keys: "Gv$aWd",
+    },
+    OracleCase {
+        name: "visual half page up on the first line keeps the cursor on the line break",
+        initial_text: "ab\n\ncd\n",
+        keys: "ggv$<C-u>hd",
+    },
+    OracleCase {
+        name: "visual half page down on the last line keeps the cursor on the line break",
+        initial_text: "ab\n\ncd\n",
+        keys: "Gv$<C-d>hd",
+    },
+    OracleCase {
+        name: "visual percent on the line break matches the bracket before it",
+        initial_text: "if (x) {\n  y\n}\nz\n",
+        keys: "V$%d",
+    },
     // Case operators.
     OracleCase {
         name: "visual lowercase charwise",

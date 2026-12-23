@@ -10367,6 +10367,16 @@ impl Editor {
 
     /// Select text object in visual mode
     pub fn select_text_object(&mut self, text_object: TextObject) {
+        // The line break is past the last word, so the selection stays as it is.
+        if self.mode.is_visual()
+            && self.cursor.col == self.buffer().line_len(self.cursor.line)
+            && matches!(
+                text_object.object_type,
+                TextObjectType::Word | TextObjectType::BigWord
+            )
+        {
+            return;
+        }
         if let Some((start_line, start_col, end_line, end_col)) =
             self.find_text_object_range(text_object)
         {
@@ -12026,6 +12036,11 @@ impl Editor {
 
         // Handle screen-relative motions specially
         match motion {
+            // Vim leaves a visual endpoint alone when there is no line to move to.
+            Motion::Up | Motion::HalfPageUp if self.mode.is_visual() && self.cursor.line == 0 => {}
+            Motion::Down | Motion::HalfPageDown
+                if self.mode.is_visual()
+                    && self.cursor.line == last_addressable_line(self.buffer()) => {}
             Motion::Right if self.mode.is_visual() => {
                 let end = self.buffer().line_len(self.cursor.line);
                 if self.cursor.col < end {
