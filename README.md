@@ -199,8 +199,8 @@ keymap action, and formatter setting is documented in
 `:theme <name>` sets a theme and `<Space>ft` opens a live picker. Bundled:
 `onedark`, `onedark-darker`, `dracula`, `gruvbox`, `nord`, `tokyonight`,
 `catppuccin-mocha`, `rose-pine`, `solarized-dark`, `kanagawa`, `monokai`,
-`everforest`, `github-dark`, `github-light`, `ayu-dark`, `palenight`,
-`nightfox`.
+`everforest`, `github-dark`, `ayu-dark`, `palenight`, `nightfox`,
+`github-light`.
 
 Drop a `.toml` file into `~/.config/nevi/themes/` and the filename becomes the
 theme name. See [Custom themes](CONFIGURATION.md#custom-themes) in
@@ -264,7 +264,8 @@ Full references:
   under `[editor]`. Why this is the default:
   [ADR 0001](docs/adr/0001-mouse-capture-on-by-default.md).
 - **LSP not starting?** `:checkhealth` shows what was found on PATH and
-  `:ToolInstall` shows the install commands. Note that rust-analyzer's cold
+  `:ToolInstall` shows the install commands. After installing a missing server,
+  run `:LspRestart` in the file to try again. Note that rust-analyzer's cold
   index takes minutes on a large crate and is not Nevi latency.
 - **Feels slow?** `:WhySlow` opens recent in-memory timings. For a full
   profile, `NEVI_PROFILE=1 nevi path/to/file` writes

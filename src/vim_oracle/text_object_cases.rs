@@ -162,4 +162,14 @@ pub(super) const TEXT_OBJECT_CASES: &[OracleCase] = &[
         initial_text: "a \"b c\" d\n",
         keys: "fbva\"d",
     },
+    OracleCase {
+        name: "ctrl-bracket cancels an inner text object",
+        initial_text: "[foo] bar\n",
+        keys: "ldi<C-[>",
+    },
+    OracleCase {
+        name: "ctrl-bracket cancels a visual text object",
+        initial_text: "[foo] bar\n",
+        keys: "lvi<C-[>",
+    },
 ];

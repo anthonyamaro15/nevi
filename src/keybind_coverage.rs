@@ -579,6 +579,16 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "reselect last visual selection",
     ),
     visual_oracle(
+        "<Home>",
+        "Extend selection to start of line",
+        "visual Home deletes back to the start of the line",
+    ),
+    visual_oracle(
+        "<End>",
+        "Extend selection to end of line",
+        "visual End deletes through the line break",
+    ),
+    visual_oracle(
         "_",
         "Extend selection to the first nonblank",
         "visual underscore deletes back to the first nonblank",

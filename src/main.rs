@@ -525,13 +525,26 @@ fn absolute_path_for_arg(path: &Path) -> PathBuf {
     }
 }
 
-fn open_startup_files(editor: &mut Editor, paths: &[PathBuf]) -> anyhow::Result<()> {
+/// Open the files named on the command line, in order, and show the first.
+/// A path that can't be opened, such as a folder matched by `nevi *`, is
+/// skipped and named in the status line.
+fn open_startup_files(editor: &mut Editor, paths: &[PathBuf]) {
+    let mut skipped = Vec::new();
     for path in paths {
-        editor.open_file(absolute_path_for_arg(path))?;
+        if editor.open_file(absolute_path_for_arg(path)).is_err() {
+            skipped.push(path.display().to_string());
+        }
     }
     // Opening a file focuses its buffer. Keep the argument order but show the first.
     editor.first_buffer();
-    Ok(())
+    if !skipped.is_empty() {
+        let mut message = format!("Couldn't open, skipped: {}", skipped.join(", "));
+        // Keep an earlier startup message, such as a config error.
+        if let Some(earlier) = editor.status_message.take() {
+            message = format!("{earlier}; {message}");
+        }
+        editor.set_warning(message);
+    }
 }
 
 /// `?` for the event loop: an error ends the loop and takes the normal
@@ -723,12 +736,15 @@ fn main() -> anyhow::Result<()> {
             // A leading directory sets the project root and opens the file picker.
             editor.set_project_root(absolute_path_for_arg(path));
             open_file_picker = true;
-            open_startup_files(&mut editor, &arg_paths[1..])?;
+            open_startup_files(&mut editor, &arg_paths[1..]);
             initial_file = editor.buffer().path.clone();
         } else if path.is_file() || !path.exists() {
-            open_startup_files(&mut editor, &arg_paths)?;
+            open_startup_files(&mut editor, &arg_paths);
             initial_file = editor.buffer().path.clone();
-            if let Some(parent) = initial_file.as_deref().and_then(Path::parent) {
+            let root_file = initial_file
+                .clone()
+                .unwrap_or_else(|| absolute_path_for_arg(path));
+            if let Some(parent) = root_file.parent() {
                 editor.set_project_root(project_root_for_file(parent));
             }
         }
@@ -901,10 +917,6 @@ fn main() -> anyhow::Result<()> {
     let typing_pause = Duration::from_millis(50);
     let mut last_input_at: Option<Instant> = None;
 
-    // Autosave state: track when the last edit occurred
-    // When autosave_pending is Some, an autosave is scheduled for that time
-    let mut autosave_pending: Option<Instant> = None;
-
     // Completion debouncing: delay completion requests to avoid flooding LSP
     // Stores (request_time, path, line, col) - request is sent after debounce period
     let completion_debounce = Duration::from_millis(50);
@@ -967,6 +979,7 @@ fn main() -> anyhow::Result<()> {
                 if events_processed >= max_key_events_per_frame {
                     break;
                 }
+                let prev_buffer = editor.buffer().id();
                 let prev_version = editor.buffer().version();
                 if let Some(event) = or_shut_down!('main_loop, loop_error, terminal.read_event()) {
                     // Handle focus gained for autoread
@@ -1227,16 +1240,31 @@ fn main() -> anyhow::Result<()> {
                         last_resolved_completion = None;
                     }
 
-                    // Handle pending LSP actions (gd, K) - only if LSP is ready
+                    // Restart is the one action that must work even after a failed start.
                     if let Some(action) = editor.pending_lsp_action.take() {
                         if let Some(ref mut mlsp) = multi_lsp {
                             if let Some(path) = editor.buffer().path.clone() {
-                                if !mlsp.is_ready_for_file(&path) {
+                                if action != LspAction::Restart && !mlsp.is_ready_for_file(&path) {
                                     drop_lsp_request_until_ready(&mut editor, mlsp, &path);
                                 } else {
                                     let line = editor.cursor.line as u32;
                                     let col = editor_lsp_cursor_col(&editor);
                                     match action {
+                                        LspAction::Restart => {
+                                            match mlsp.restart_server_for_file(&path) {
+                                                Ok(restarted) => {
+                                                    if restarted {
+                                                        lsp_current_file = None;
+                                                        lsp_synced_version = None;
+                                                    }
+                                                    editor.set_lsp_state(
+                                                        mlsp.status_and_lifecycle(Some(&path)),
+                                                    );
+                                                }
+                                                Err(e) => editor
+                                                    .set_error(format!("LSP restart failed: {e}")),
+                                            }
+                                        }
                                         LspAction::GotoDefinition => {
                                             let _ = mlsp.goto_definition(&path, line, col);
                                         }
@@ -1413,9 +1441,12 @@ fn main() -> anyhow::Result<()> {
                     if new_version != prev_version {
                         editor.note_buffer_change();
 
-                        // Schedule autosave if enabled (AfterDelay mode)
-                        if autosave_mode == AutosaveMode::AfterDelay {
-                            autosave_pending = Some(Instant::now() + autosave_delay);
+                        // Switching buffers can change the version without an edit.
+                        if autosave_mode == AutosaveMode::AfterDelay
+                            && editor.buffer().id() == prev_buffer
+                        {
+                            save_runtime
+                                .schedule_autosave(&editor, Instant::now() + autosave_delay);
                         }
 
                         // Clone path once for reuse in LSP and Copilot notifications
@@ -2504,9 +2535,6 @@ fn main() -> anyhow::Result<()> {
 
         needs_redraw |= save_runtime.poll(&mut editor, multi_lsp.as_mut(), Instant::now());
 
-        needs_redraw |=
-            save_runtime::try_autosave(&mut editor, &mut autosave_pending, Instant::now());
-
         if flush_deferred_lsp_status_redraw(
             &mut last_lsp_status_redraw_at,
             &mut deferred_lsp_status_redraw_at,
@@ -3389,6 +3417,44 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn lsp_restart_opens_the_file_after_a_failed_start() {
+        let stand_in = StandInLsp::new(
+            "nevi_lsp_restart",
+            r#"[ -f "$0.ready" ] || exit 1
+read -r header || exit 1
+reply='{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}'
+printf 'Content-Length: %s\r\n\r\n%s' "${#reply}" "$reply"
+while read -r line; do :; done"#,
+        );
+        let mut open_check = OpenCheck::new(&stand_in);
+        let mut editor = stand_in.editor();
+        let path = &stand_in.file;
+        let wait_for = |mlsp: &mut nevi::MultiLspManager, state| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let _ = mlsp.poll_notifications();
+                if mlsp.status_and_lifecycle(Some(path)).0 == state {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "waiting for {state:?}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        open_check.mlsp.ensure_server_for_file(path).unwrap();
+        wait_for(&mut open_check.mlsp, nevi::lsp::LspStatus::Error);
+
+        std::fs::write(stand_in.dir.join("stand-in-lsp.ready"), "").unwrap();
+        assert!(open_check.mlsp.restart_server_for_file(path).unwrap());
+        assert!(!open_check.mlsp.restart_server_for_file(path).unwrap());
+        wait_for(&mut open_check.mlsp, nevi::lsp::LspStatus::Ready);
+        assert_eq!(stand_in.spawn_count_settles_at(2), 2);
+        assert!(open_check.run(&mut editor, false));
+        assert_eq!(open_check.current.as_ref(), Some(path));
+        assert_eq!(open_check.synced, Some(editor.buffer().version()));
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn lsp_open_check_is_quiet_for_a_file_with_no_server() {
         let stand_in = StandInLsp::new("nevi_lsp_open_check_txt", "exec cat > /dev/null");
         let mut open_check = OpenCheck::new(&stand_in);
@@ -3626,7 +3692,7 @@ mod tests {
 
         let mut editor = test_editor();
         let paths = [first, second, new_file];
-        super::open_startup_files(&mut editor, &paths).unwrap();
+        super::open_startup_files(&mut editor, &paths);
 
         assert_eq!(editor.current_buffer_index(), 0);
         assert_eq!(editor.buffer_count(), paths.len());
@@ -3634,6 +3700,37 @@ mod tests {
             assert_eq!(buffer.path, Some(absolute_path_for_arg(path)));
         }
         assert!(!paths[2].exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cli_skips_paths_it_cannot_open_and_names_them() {
+        let dir = unique_temp_dir("nevi_cli_skip");
+        let folder = dir.join("folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        let first = dir.join("first.txt");
+        let last = dir.join("last.txt");
+        std::fs::write(&first, "first\n").unwrap();
+        std::fs::write(&last, "last\n").unwrap();
+
+        // The folder may come after the first file or before every file.
+        for paths in [
+            [first.clone(), folder.clone(), last.clone()],
+            [folder.clone(), first.clone(), last.clone()],
+        ] {
+            let mut editor = test_editor();
+            super::open_startup_files(&mut editor, &paths);
+
+            assert_eq!(editor.current_buffer_index(), 0);
+            let opened: Vec<_> = editor.buffers().iter().map(|b| b.path.clone()).collect();
+            assert_eq!(
+                opened,
+                [&first, &last].map(|path| Some(absolute_path_for_arg(path)))
+            );
+            let status = editor.status_message.clone().unwrap_or_default();
+            assert!(status.contains(&folder.display().to_string()), "{status}");
+            assert!(!status.contains("first.txt"), "{status}");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

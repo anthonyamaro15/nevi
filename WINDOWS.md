@@ -72,6 +72,16 @@ fix can un-ignore its group. They still run on macOS and Linux.
   `/D /S /C "<line>"` passed raw, so a line that starts and ends with its own
   quotes runs as typed; any other shell gets `-c <line>`. Off Windows it is
   still `sh -c <line>`, and `SHELL` is not consulted.
+- **Copilot never found Node.js.** `find_node` (`src/copilot/mod.rs`) took
+  `copilot.node_path` only when that exact file existed, then tried three
+  Unix paths and `which node`. Windows has no `which` outside Git Bash, and
+  there it prints `/c/Program Files/nodejs/node`, which Windows programs
+  cannot open. On Windows a configured `node_path` now goes through the
+  command lookup above, so `node`, `C:/Program Files/nodejs/node` and the
+  full path to `node.exe` all work. One it cannot find falls back to `node`
+  on `PATH`, looked up the same way, and an extensionless `node` file is
+  not taken for Node. The server is spawned with the path that was found,
+  extension included. Off Windows `find_node` is unchanged.
 
 ## Still open
 
@@ -83,6 +93,11 @@ fix can un-ignore its group. They still run on macOS and Linux.
   shim kills the `cmd.exe` std started, not the process it runs (`node`,
   for an npm shim), which keeps running until it exits by itself. A
   language server also gets the LSP `exit` notification first.
+- Copilot's language server auto-detection (`find_server` in
+  `src/copilot/mod.rs`) only searches the macOS and Linux Neovim and Vim
+  plugin directories under the home folder, plus `~/.vscode/extensions`.
+  Neovim on Windows keeps its plugins under `%LOCALAPPDATA%\nvim-data`, so
+  a copilot.lua or copilot.vim install needs `copilot.server_path` set.
 - Anything outside manual testing of normal/insert mode and the terminal
   hand-off above is unverified on Windows.
 

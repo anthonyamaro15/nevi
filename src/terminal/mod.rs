@@ -97,6 +97,7 @@ use crate::editor::{
 };
 use crate::input::{
     InsertPosition, KeyAction, Operator, TextObject, TextObjectModifier, TextObjectType,
+    argument_char, control_literal_char, printable_char,
 };
 use crate::lsp::types::{CompletionKind, Diagnostic, DiagnosticSeverity, DiagnosticTags};
 use crate::replay::{play_macro, repeat_last_change};
@@ -452,6 +453,7 @@ impl RenderLineContext<'_> {
 
         match self.mode {
             Mode::VisualLine => Some(line_len),
+            Mode::VisualBlock if end_col == usize::MAX => Some(line_len),
             Mode::VisualBlock => Some(end_col + 1),
             Mode::Visual => {
                 let end = if self.line_idx == end_line {
@@ -4931,15 +4933,24 @@ impl Terminal {
             SetBackgroundColor(bg_color)
         )?;
         terminal_print!(self, "│");
+        // Mode indicator, as in the finder: "[N] > " or "[I] > "
+        let (mode_str, mode_color) = if picker.is_normal_mode() {
+            ("[N]", theme.ui.statusline_mode_normal)
+        } else {
+            ("[I]", theme.ui.statusline_mode_insert)
+        };
+        execute!(self.stdout, SetForegroundColor(mode_color))?;
+        terminal_print!(self, "{}", mode_str);
         execute!(self.stdout, SetForegroundColor(prompt_color))?;
         terminal_print!(self, " > ");
         execute!(self.stdout, SetForegroundColor(text_color))?;
-        let query_max = inner_width.saturating_sub(3); // " > " prefix
+        let prompt_width = mode_str.len() + 3; // "[N]" + " > "
+        let query_max = inner_width.saturating_sub(prompt_width);
         let query_display = take_display_width(&picker.query, 0, query_max, tab_width);
         terminal_print!(self, "{}", query_display);
         // Padding to fill rest of line
-        let query_padding =
-            inner_width.saturating_sub(3 + text_display_width(&query_display, tab_width));
+        let query_padding = inner_width
+            .saturating_sub(prompt_width + text_display_width(&query_display, tab_width));
         terminal_print!(self, "{:width$}", "", width = query_padding);
         execute!(self.stdout, SetForegroundColor(border_color))?;
         terminal_print!(self, "│");
@@ -5080,9 +5091,43 @@ impl Terminal {
             SetBackgroundColor(bg_color)
         )?;
         let count_str = format!("{}/{}", filtered_count, picker.all_items.len());
-        let help = "Type to filter • j/k nav • Enter";
-        let combined = format!("{} {}", help, count_str);
-        terminal_print!(self, "{:^width$}", combined, width = inner_width);
+        let help = if picker.is_normal_mode() {
+            "j/k move • i filter • Enter select • Esc close"
+        } else {
+            "Type to filter • Ctrl-j/k move • Enter • Esc normal"
+        };
+        // Keep the count and cut the help short with "…" when the popup is
+        // narrow; `{:^width$}` would print it whole and push the border out.
+        let help_max = inner_width.saturating_sub(text_display_width(&count_str, tab_width) + 1);
+        let help_shown = if text_display_width(help, tab_width) > help_max {
+            let cut = take_display_width(help, 0, help_max.saturating_sub(1), tab_width);
+            let cut = cut.trim_end_matches([' ', '•']);
+            if cut.is_empty() {
+                String::new()
+            } else {
+                format!("{cut}…")
+            }
+        } else {
+            help.to_string()
+        };
+        let combined = if help_shown.is_empty() {
+            count_str
+        } else {
+            format!("{} {}", help_shown, count_str)
+        };
+        let combined = take_display_width(&combined, 0, inner_width, tab_width);
+        let combined_width = text_display_width(&combined, tab_width);
+        let left_pad = (inner_width - combined_width) / 2;
+        let right_pad = inner_width - combined_width - left_pad;
+        terminal_print!(
+            self,
+            "{:left$}{}{:right$}",
+            "",
+            combined,
+            "",
+            left = left_pad,
+            right = right_pad
+        );
         execute!(self.stdout, SetForegroundColor(border_color))?;
         terminal_print!(self, "│");
 
@@ -6227,85 +6272,109 @@ fn handle_code_actions_picker_key(editor: &mut Editor, key: KeyEvent) {
     }
 }
 
-/// Handle key input for the theme picker
+/// Preview the theme under the theme picker's selection.
+fn preview_selected_theme(editor: &mut Editor) {
+    let name = editor
+        .theme_picker
+        .as_ref()
+        .and_then(|picker| picker.selected_name())
+        .map(str::to_string);
+    if let Some(name) = name {
+        editor.preview_theme(&name);
+    }
+}
+
+/// Handle key input for the theme picker. It has the finder's two input
+/// modes and opens in Normal mode, where j/k move; in Insert mode every
+/// printable key goes into the filter.
 fn handle_theme_picker_key(editor: &mut Editor, key: KeyEvent) {
+    let Some(picker) = editor.theme_picker.as_mut() else {
+        return;
+    };
+    let is_normal_mode = picker.is_normal_mode();
+
     match (key.modifiers, key.code) {
-        // Close picker (cancel)
+        // Esc: Insert mode goes back to Normal mode, Normal mode cancels
         (KeyModifiers::NONE, KeyCode::Esc) | (KeyModifiers::CONTROL, KeyCode::Char('[')) => {
-            editor.close_theme_picker(false); // Cancel
+            if is_normal_mode {
+                editor.close_theme_picker(false); // Cancel
+            } else {
+                picker.enter_normal_mode();
+            }
         }
 
-        // Navigate up (Ctrl-k or Ctrl-p, since j/k are now for typing)
+        // Navigate up (both modes). The list is drawn top to bottom.
         (KeyModifiers::NONE, KeyCode::Up)
         | (KeyModifiers::CONTROL, KeyCode::Char('k'))
         | (KeyModifiers::CONTROL, KeyCode::Char('p')) => {
-            if let Some(picker) = &mut editor.theme_picker {
-                picker.move_up();
-                // Preview the theme
-                if let Some(name) = picker.selected_name() {
-                    let name = name.to_string();
-                    editor.preview_theme(&name);
-                }
-            }
+            picker.move_up();
+            preview_selected_theme(editor);
+        }
+        (KeyModifiers::NONE, KeyCode::Char('k')) if is_normal_mode => {
+            picker.move_up();
+            preview_selected_theme(editor);
         }
 
-        // Navigate down (Ctrl-j or Ctrl-n, since j/k are now for typing)
+        // Navigate down (both modes)
         (KeyModifiers::NONE, KeyCode::Down)
         | (KeyModifiers::CONTROL, KeyCode::Char('j'))
         | (KeyModifiers::CONTROL, KeyCode::Char('n')) => {
-            if let Some(picker) = &mut editor.theme_picker {
-                picker.move_down();
-                // Preview the theme
-                if let Some(name) = picker.selected_name() {
-                    let name = name.to_string();
-                    editor.preview_theme(&name);
-                }
-            }
+            picker.move_down();
+            preview_selected_theme(editor);
+        }
+        (KeyModifiers::NONE, KeyCode::Char('j')) if is_normal_mode => {
+            picker.move_down();
+            preview_selected_theme(editor);
+        }
+
+        // Normal mode: g / G jump to the first / last theme
+        (KeyModifiers::NONE, KeyCode::Char('g')) if is_normal_mode => {
+            picker.select_first();
+            preview_selected_theme(editor);
+        }
+        (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char('G')) if is_normal_mode => {
+            picker.select_last();
+            preview_selected_theme(editor);
+        }
+
+        // Normal mode: i or / start filtering without typing anything
+        (KeyModifiers::NONE, KeyCode::Char('i') | KeyCode::Char('/')) if is_normal_mode => {
+            picker.enter_insert_mode();
         }
 
         // Select theme (Enter)
         (KeyModifiers::NONE, KeyCode::Enter) => {
-            if let Some(picker) = &editor.theme_picker {
-                if picker.filtered.is_empty() {
-                    // No matches, don't close
-                    return;
-                }
-                if let Some(name) = picker.selected_name() {
-                    let name = name.to_string();
-                    editor.set_theme(&name);
-                    // Save theme to config
-                    match crate::config::save_theme(&name) {
-                        Ok(()) => editor.set_status(format!("Theme set to '{}' (saved)", name)),
-                        Err(e) => editor
-                            .set_warning(format!("Theme set to '{}' (save failed: {})", name, e)),
+            if picker.filtered.is_empty() {
+                // No matches, don't close
+                return;
+            }
+            if let Some(name) = picker.selected_name() {
+                let name = name.to_string();
+                editor.set_theme(&name);
+                // Save theme to config
+                match crate::config::save_theme(&name) {
+                    Ok(()) => editor.set_status(format!("Theme set to '{}' (saved)", name)),
+                    Err(e) => {
+                        editor.set_warning(format!("Theme set to '{}' (save failed: {})", name, e))
                     }
                 }
             }
             editor.close_theme_picker(true); // Confirm
         }
 
-        // Backspace - delete character from query
+        // Backspace - delete character from query (both modes)
         (KeyModifiers::NONE, KeyCode::Backspace) => {
-            if let Some(picker) = &mut editor.theme_picker {
-                picker.delete_char();
-                // Preview first matching theme
-                if let Some(name) = picker.selected_name() {
-                    let name = name.to_string();
-                    editor.preview_theme(&name);
-                }
-            }
+            picker.delete_char();
+            // Preview first matching theme
+            preview_selected_theme(editor);
         }
 
-        // Type character - add to query
+        // Type character - add to query. In Normal mode this also switches
+        // to Insert mode, as in the finder.
         (KeyModifiers::NONE, KeyCode::Char(c)) | (KeyModifiers::SHIFT, KeyCode::Char(c)) => {
-            if let Some(picker) = &mut editor.theme_picker {
-                picker.add_char(c);
-                // Preview first matching theme
-                if let Some(name) = picker.selected_name() {
-                    let name = name.to_string();
-                    editor.preview_theme(&name);
-                }
-            }
+            picker.add_char(c);
+            // Preview first matching theme
+            preview_selected_theme(editor);
         }
 
         _ => {}
@@ -7920,16 +7989,12 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
 
     if editor.pending_insert_register {
         editor.pending_insert_register = false;
-        match (key.modifiers, key.code) {
-            (KeyModifiers::NONE, KeyCode::Esc) | (KeyModifiers::CONTROL, KeyCode::Char('[')) => {}
-            (_, KeyCode::Char(register)) => {
-                if register == '=' {
-                    editor.start_expression_register(ExpressionRegisterTarget::Insert);
-                } else {
-                    editor.insert_register_text(register);
-                }
+        if let Some(register) = argument_char(key) {
+            if register == '=' {
+                editor.start_expression_register(ExpressionRegisterTarget::Insert);
+            } else {
+                editor.insert_register_text(register);
             }
-            _ => {}
         }
         return;
     }
@@ -8487,12 +8552,8 @@ fn handle_command_mode(editor: &mut Editor, key: KeyEvent) {
 
     if editor.command_line.pending_register {
         editor.command_line.pending_register = false;
-        match (key.modifiers, key.code) {
-            (KeyModifiers::NONE, KeyCode::Esc) | (KeyModifiers::CONTROL, KeyCode::Char('[')) => {}
-            (_, KeyCode::Char(register)) => {
-                editor.insert_register_text_into_command_line(register);
-            }
-            _ => {}
+        if let Some(register) = argument_char(key) {
+            editor.insert_register_text_into_command_line(register);
         }
         return;
     }
@@ -8639,29 +8700,6 @@ fn command_literal_char(key: KeyEvent) -> Option<char> {
     }
 }
 
-fn control_literal_char(ch: char) -> Option<char> {
-    let byte = if ch.is_ascii_alphabetic() {
-        ch.to_ascii_uppercase() as u8
-    } else if ch.is_ascii() {
-        ch as u8
-    } else {
-        return None;
-    };
-
-    let code = match byte {
-        b' ' | b'@' => 0x00,
-        b'A'..=b'Z' => byte - b'@',
-        b'[' => 0x1b,
-        b'\\' => 0x1c,
-        b']' => 0x1d,
-        b'^' => 0x1e,
-        b'_' => 0x1f,
-        b'?' => 0x7f,
-        _ => return None,
-    };
-    char::from_u32(code as u32)
-}
-
 fn vim_latin1_digraph(first: char, second: char) -> Option<char> {
     match (first, second) {
         ('A', '!') => Some('À'),
@@ -8744,14 +8782,10 @@ fn vim_latin1_digraph(first: char, second: char) -> Option<char> {
 fn handle_search_mode(editor: &mut Editor, key: KeyEvent) {
     if editor.search.pending_register {
         editor.search.pending_register = false;
-        match (key.modifiers, key.code) {
-            (KeyModifiers::NONE, KeyCode::Esc) | (KeyModifiers::CONTROL, KeyCode::Char('[')) => {}
-            (_, KeyCode::Char(register)) => {
-                if editor.insert_register_text_into_search_prompt(register) {
-                    editor.update_incremental_search();
-                }
+        if let Some(register) = argument_char(key) {
+            if editor.insert_register_text_into_search_prompt(register) {
+                editor.update_incremental_search();
             }
-            _ => {}
         }
         return;
     }
@@ -8863,7 +8897,7 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
 
     if editor.input_state.pending_visual_surround {
         editor.input_state.pending_visual_surround = false;
-        if let KeyCode::Char(c) = key.code {
+        if let Some(c) = printable_char(key) {
             editor.surround_visual_selection(c);
         }
         return;
@@ -8872,8 +8906,12 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
     // r{char}: any other key cancels, like Vim.
     if editor.input_state.pending_visual_replace {
         editor.input_state.pending_visual_replace = false;
-        if let KeyCode::Char(c) = key.code {
-            editor.replace_visual_selection(c);
+        if let Some(c) = argument_char(key) {
+            // <C-q> and <C-v> quote the next key in Vim, and <C-m> is <CR>
+            // and <C-j> a NUL. Nevi supports none of them here.
+            if !matches!(c, '\x11' | '\x16' | '\r' | '\n') {
+                editor.replace_visual_selection(c);
+            }
         }
         return;
     }
@@ -8881,6 +8919,14 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
     // Handle g-prefixed keys (after g was pressed): gc, gu, gU, g~, gJ, gg
     if editor.input_state.pending_comment {
         editor.input_state.pending_comment = false;
+        // Nevi has no command for a Ctrl key after g. Ctrl-C leaves Visual
+        // mode, and the others must not run on their own below.
+        if let Some(c) = argument_char(key).filter(|c| c.is_control()) {
+            if c == '\x03' {
+                editor.exit_visual_mode();
+            }
+            return;
+        }
         let case_op = match key.code {
             KeyCode::Char('u') => Some(crate::input::CaseOperator::Lowercase),
             KeyCode::Char('U') => Some(crate::input::CaseOperator::Uppercase),
@@ -8917,6 +8963,8 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
     // Handle text object selection (after i or a was pressed)
     if let Some(modifier) = editor.input_state.pending_text_object.take() {
         let object_type = match (key.modifiers, key.code) {
+            // Ctrl+[ is Escape, not a bracket
+            _ if printable_char(key).is_none() => None,
             (KeyModifiers::NONE, KeyCode::Char('w')) => Some(TextObjectType::Word),
             (KeyModifiers::SHIFT, KeyCode::Char('W')) => Some(TextObjectType::BigWord),
             (_, KeyCode::Char('"')) => Some(TextObjectType::DoubleQuote),
@@ -9087,7 +9135,7 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         }
 
         // Line motions
-        (KeyModifiers::NONE, KeyCode::Char('0')) => {
+        (KeyModifiers::NONE, KeyCode::Char('0') | KeyCode::Home) => {
             editor.apply_motion(Motion::LineStart, 1);
         }
         (_, KeyCode::Char('^')) => {
@@ -9096,8 +9144,12 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char('_')) => {
             editor.apply_motion(Motion::LinewiseFirstNonBlank, count);
         }
-        (_, KeyCode::Char('$')) => {
-            editor.apply_motion(Motion::LineEnd, 1);
+        (_, KeyCode::Char('$')) | (KeyModifiers::NONE, KeyCode::End) => {
+            let remaining = editor
+                .buffer()
+                .addressable_line_count()
+                .saturating_sub(editor.cursor.line);
+            editor.apply_motion(Motion::LineEnd, count.min(remaining));
         }
 
         // Paragraph motions
@@ -10702,6 +10754,11 @@ fn execute_command(editor: &mut Editor, cmd: Command) {
 
         Command::Format => save_commands::execute_format(editor),
 
+        Command::LspRestart => {
+            editor.pending_lsp_action = Some(LspAction::Restart);
+            CommandResult::Ok
+        }
+
         Command::CodeAction => {
             // Trigger code actions picker
             editor.pending_lsp_action = Some(LspAction::CodeActions);
@@ -10992,6 +11049,7 @@ pub fn execute_leader_action(editor: &mut Editor, action: &LeaderAction) {
 #[cfg(test)]
 mod tests {
     mod control_chars;
+    mod ctrl_key_arguments;
     mod file_openers;
     mod final_newline;
     mod finder;
@@ -11005,6 +11063,7 @@ mod tests {
     mod shutdown;
     mod split_buffers;
     mod suspend;
+    mod theme_picker;
     mod viewport_rendering;
     mod zero_size;
 

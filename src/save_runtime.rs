@@ -1,8 +1,9 @@
 //! Event-loop integration for targeted, nonblocking format/save requests.
 use nevi::editor::{FormatRequest, SaveProgress};
 use nevi::lsp::types::TextEdit;
-use nevi::{Editor, MultiLspManager};
+use nevi::{Editor, Mode, MultiLspManager};
 use std::{
+    collections::VecDeque,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -38,9 +39,15 @@ struct Pending {
     started: Instant,
     temporary: bool,
 }
+struct Autosave {
+    buffer_id: u64,
+    path: PathBuf,
+    deadline: Instant,
+}
 #[derive(Default)]
 pub(super) struct SaveRuntime {
     pending: Option<Pending>,
+    autosaves: VecDeque<Autosave>,
 }
 
 impl SaveRuntime {
@@ -53,7 +60,60 @@ impl SaveRuntime {
         transport: Option<&mut MultiLspManager>,
         now: Instant,
     ) -> bool {
-        self.tick(e, transport.map(|t| t as &mut dyn FormatTransport), now)
+        let changed = self.tick(e, transport.map(|t| t as &mut dyn FormatTransport), now);
+        self.try_autosave(e, now) || changed
+    }
+    pub(super) fn schedule_autosave(&mut self, e: &Editor, deadline: Instant) {
+        let buffer = e.buffer();
+        let Some(path) = &buffer.path else {
+            return;
+        };
+        // The delay is fixed for the session, so a fresh edit goes last.
+        self.autosaves.retain(|save| save.buffer_id != buffer.id());
+        self.autosaves.push_back(Autosave {
+            buffer_id: buffer.id(),
+            path: path.clone(),
+            deadline,
+        });
+    }
+    fn try_autosave(&mut self, e: &mut Editor, now: Instant) -> bool {
+        let Some(save) = self.autosaves.front() else {
+            return false;
+        };
+        if now < save.deadline
+            || matches!(
+                e.mode,
+                Mode::Command | Mode::Search | Mode::Finder | Mode::Explorer | Mode::RenamePrompt
+            )
+        {
+            return false;
+        }
+        let target = e.buffers().iter().position(|b| {
+            b.id() == save.buffer_id && b.path.as_ref() == Some(&save.path) && b.dirty
+        });
+        self.autosaves.pop_front();
+        let Some(idx) = target else {
+            return false;
+        };
+        let background = idx != e.current_buffer_index();
+        let previous = e.status_message.take();
+        let level = e.status_level;
+        match e.save_buffer(idx, false) {
+            Ok(()) if !background => e.set_status("Autosaved"),
+            Ok(()) => {
+                // A background write must not replace feedback for the active file.
+                if previous.is_some() {
+                    e.status_message = previous;
+                    e.status_level = level;
+                }
+            }
+            Err(error) if background => {
+                let name = e.buffers()[idx].display_name();
+                e.set_error(format!("Autosave failed. Switch to {name} first. {error}"));
+            }
+            Err(error) => e.set_error(format!("Autosave failed: {error}")),
+        }
+        true
     }
     fn tick(
         &mut self,
@@ -78,6 +138,11 @@ impl SaveRuntime {
             let Some(request) = e.take_format_request() else {
                 break;
             };
+            // A formatted write already covers this edit. A standalone :Format does not.
+            if e.has_pending_saves() {
+                self.autosaves
+                    .retain(|s| s.buffer_id != request.buffer_id || s.path != request.path);
+            }
             changed = true;
             let mut temporary = false;
             let tab_width = e.tab_width_for_path(Some(&request.path)) as u32;
@@ -192,23 +257,6 @@ fn report(e: &mut Editor, result: anyhow::Result<SaveProgress>) {
         Err(error) => e.set_error(format!("Couldn't save: {error}")),
     }
 }
-/// The existing background-write eligibility and raw-save path.
-pub(super) fn try_autosave(e: &mut Editor, pending: &mut Option<Instant>, now: Instant) -> bool {
-    if !pending.is_some_and(|deadline| now >= deadline) {
-        return false;
-    }
-    *pending = None;
-    let modal = e.mode == nevi::Mode::Command || e.finder.populated || e.explorer.visible;
-    if modal || !e.has_unsaved_changes() || e.buffer().path.is_none() {
-        return false;
-    }
-    match e.save() {
-        Ok(()) => e.set_status("Autosaved"),
-        Err(error) => e.set_error(format!("Autosave failed: {error}")),
-    }
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1279,7 +1327,9 @@ mod tests {
             let dest = f.0.join("dest.md");
             if cmd == "autosave" {
                 let now = Instant::now();
-                assert!(try_autosave(&mut e, &mut Some(now), now));
+                let mut rt = SaveRuntime::default();
+                rt.schedule_autosave(&e, now);
+                assert!(rt.try_autosave(&mut e, now));
             } else {
                 command(&mut e, &cmd.replace("dest.md", dest.to_str().unwrap()));
             }
@@ -1318,7 +1368,9 @@ mod tests {
             match case {
                 "autosave conflict" => {
                     let now = Instant::now();
-                    try_autosave(&mut e, &mut Some(now), now);
+                    let mut rt = SaveRuntime::default();
+                    rt.schedule_autosave(&e, now);
+                    rt.try_autosave(&mut e, now);
                 }
                 // Force skips the conflict check, so this reaches the disk write.
                 "write error" => command(&mut e, "w!"),
@@ -1336,8 +1388,11 @@ mod tests {
             e.settings.editor.format_on_save = true;
             let mut rt = SaveRuntime::default();
             let mut t = Transport::default();
+            let now = Instant::now();
+            rt.schedule_autosave(&e, now);
             command(&mut e, "w");
-            rt.tick(&mut e, Some(&mut t), Instant::now());
+            rt.tick(&mut e, Some(&mut t), now);
+            assert!(!rt.try_autosave(&mut e, now));
             assert!(e.take_written_paths().is_empty(), "still formatting");
             let r = rt.pending.as_ref().unwrap().request.clone();
             if conflict {
@@ -1345,10 +1400,58 @@ mod tests {
             }
             let uri = nevi::lsp::path_to_uri(&r.path);
             rt.complete(&mut e, &mut t, r.token, &uri, r.version, Ok(edits()));
+            assert!(!rt.try_autosave(&mut e, now));
             let expected = if conflict { vec![] } else { vec![r.path] };
             assert_eq!(e.take_written_paths(), expected, "conflict={conflict}");
         }
     }
+    #[test]
+    fn autosave_after_leaving_the_finder_or_explorer() {
+        for finder in [true, false] {
+            let f = Fixture::new();
+            let mut e = f.editor();
+            if finder {
+                e.open_finder_buffers();
+                e.close_finder();
+            } else {
+                e.explorer.visible = true;
+            }
+            let now = Instant::now();
+            let mut rt = SaveRuntime::default();
+            rt.schedule_autosave(&e, now);
+            assert!(rt.try_autosave(&mut e, now));
+            assert_eq!(std::fs::read_to_string(f.0.join("a.md")).unwrap(), "foo\n");
+        }
+    }
+
+    #[test]
+    fn autosave_waits_for_focus_and_keeps_the_edited_buffer() {
+        let f = Fixture::new();
+        let mut e = f.editor();
+        let now = Instant::now();
+        let mut rt = SaveRuntime::default();
+        rt.schedule_autosave(&e, now);
+        e.mode = Mode::Command;
+        assert!(!rt.try_autosave(&mut e, now));
+        assert_eq!(std::fs::read_to_string(f.0.join("a.md")).unwrap(), "old\n");
+
+        e.mode = Mode::Normal;
+        e.open_file(f.0.join("b.md")).unwrap();
+        e.replace_buffer_content("later\n");
+        let later = now + Duration::from_secs(1);
+        rt.schedule_autosave(&e, later);
+        assert!(rt.try_autosave(&mut e, now));
+        assert_eq!(std::fs::read_to_string(f.0.join("a.md")).unwrap(), "foo\n");
+        assert!(e.status_message.as_ref().unwrap().contains("a.md"));
+        assert!(e.buffer().dirty);
+        assert!(!f.0.join("b.md").exists());
+        assert!(rt.try_autosave(&mut e, later));
+        assert_eq!(
+            std::fs::read_to_string(f.0.join("b.md")).unwrap(),
+            "later\n"
+        );
+    }
+
     #[test]
     fn autosave_remains_unformatted() {
         for mode in 0..8 {
@@ -1375,19 +1478,20 @@ mod tests {
                 );
             }
             let now = Instant::now();
-            let mut pending = Some(now);
+            let mut rt = SaveRuntime::default();
+            rt.schedule_autosave(&e, now);
             match mode {
                 2 => e.mode = nevi::Mode::Command,
                 3 => e.buffer_mut().dirty = false,
                 4 => e.buffer_mut().path = None,
-                5 => pending = Some(now + Duration::from_secs(1)),
+                5 => rt.schedule_autosave(&e, now + Duration::from_secs(1)),
                 6 => e.buffer_mut().set_read_only(true),
                 7 => {
                     std::fs::write(f.0.join("a.md"), "external\n").unwrap();
                 }
                 _ => {}
             }
-            try_autosave(&mut e, &mut pending, now);
+            rt.try_autosave(&mut e, now);
             assert!(!marker.exists());
             assert!(e.take_format_request().is_none());
             assert_eq!(
@@ -1400,7 +1504,7 @@ mod tests {
                     "old\n"
                 }
             );
-            assert_eq!(pending.is_some(), mode == 5);
+            assert_eq!(!rt.autosaves.is_empty(), matches!(mode, 2 | 5));
         }
     }
 }

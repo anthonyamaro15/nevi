@@ -43,9 +43,7 @@ impl Editor {
             return;
         }
         if let Some(picker) = self.theme_picker.as_mut() {
-            for ch in prompt_line(text).chars() {
-                picker.add_char(ch);
-            }
+            picker.insert_text(&prompt_line(text));
             if let Some(name) = picker.selected_name().map(str::to_string) {
                 self.preview_theme(&name);
             }
