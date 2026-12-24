@@ -6429,11 +6429,11 @@ impl Editor {
 
         self.mode = Mode::Normal;
         // Block `I`/`A` return the cursor to the block's top-left corner (:h
-        // v_b_A). Other insert exits step back one column.
+        // v_b_A). Ctrl-O keeps its column except at line end (:h i_CTRL-O).
         if let Some((line, col)) = visual_block_exit_cursor {
             self.cursor.line = line;
             self.cursor.col = col;
-        } else if self.cursor.col > 0 {
+        } else if !self.pending_insert_normal_once && self.cursor.col > 0 {
             self.cursor.col -= 1;
         }
         self.clamp_cursor();
@@ -10999,6 +10999,9 @@ impl Editor {
 
         self.begin_change();
         let mut changed = false;
+        // Carried down the range so each line is counted once. Re-indenting
+        // only touches leading blanks, so the count stays right as lines change.
+        let mut next_level = self.bracket_level_before_line(start_line);
 
         for line_num in start_line..=end_line {
             let Some(line) = self.buffers[self.current_buffer_idx].line(line_num) else {
@@ -11006,6 +11009,8 @@ impl Editor {
             };
             let line_str: String = line.chars().collect();
             let line_without_newline = line_str.trim_end_matches('\n');
+            let bracket_level = next_level;
+            next_level = Self::bracket_level_after_line(bracket_level, &line_str);
 
             if line_without_newline.trim().is_empty() {
                 continue;
@@ -11016,7 +11021,8 @@ impl Editor {
                 .take_while(|ch| *ch == ' ' || *ch == '\t')
                 .count();
             let old_indent: String = line_without_newline.chars().take(old_indent_len).collect();
-            let new_indent = " ".repeat(self.expected_auto_indent_for_line(line_num));
+            let new_indent =
+                " ".repeat(self.expected_auto_indent_for_line(line_num, bracket_level));
 
             if old_indent == new_indent {
                 continue;
@@ -11053,13 +11059,14 @@ impl Editor {
         self.clamp_cursor();
     }
 
-    fn expected_auto_indent_for_line(&mut self, line_num: usize) -> usize {
+    /// `bracket_level` is the number of unclosed brackets above `line_num`.
+    fn expected_auto_indent_for_line(&mut self, line_num: usize, bracket_level: usize) -> usize {
         let tab_width = self.get_effective_tab_width();
         if tab_width == 0 {
             return 0;
         }
 
-        let fallback = self.delimiter_auto_indent_for_line(line_num);
+        let fallback = self.delimiter_auto_indent_for_line(line_num, bracket_level);
 
         if line_num == 0 {
             return if self.line_starts_with_closing_delimiter(line_num) {
@@ -11109,29 +11116,38 @@ impl Editor {
         }
     }
 
-    fn delimiter_auto_indent_for_line(&self, line_num: usize) -> usize {
-        let tab_width = self.get_effective_tab_width();
-        let mut level = 0usize;
+    fn delimiter_auto_indent_for_line(&self, line_num: usize, bracket_level: usize) -> usize {
+        // A leading closer dedents its own line only. The level carried to the
+        // next line counts that closer with the rest of the line.
+        let level = if self.line_starts_with_closing_delimiter(line_num) {
+            bracket_level.saturating_sub(1)
+        } else {
+            bracket_level
+        };
 
-        for prev_line in 0..line_num {
-            let Some(line) = self.buffers[self.current_buffer_idx].line(prev_line) else {
-                continue;
-            };
-            let line_str: String = line.chars().collect();
-            for ch in Self::code_portion_before_line_comment(&line_str).chars() {
-                match ch {
-                    '{' | '[' | '(' => level = level.saturating_add(1),
-                    '}' | ']' | ')' => level = level.saturating_sub(1),
-                    _ => {}
-                }
-            }
-        }
+        level * self.get_effective_tab_width()
+    }
 
-        if self.line_starts_with_closing_delimiter(line_num) {
-            level = level.saturating_sub(1);
-        }
+    /// Unclosed brackets in the lines above `line_num`.
+    fn bracket_level_before_line(&self, line_num: usize) -> usize {
+        let buffer = &self.buffers[self.current_buffer_idx];
+        (0..line_num)
+            .filter_map(|idx| buffer.line(idx))
+            .fold(0, |level, line| {
+                Self::bracket_level_after_line(level, &std::borrow::Cow::from(line))
+            })
+    }
 
-        level * tab_width
+    /// The bracket level below `line`, given the level above it. A closer with
+    /// nothing to close leaves the level at 0, so lines must be fed in order.
+    fn bracket_level_after_line(level: usize, line: &str) -> usize {
+        Self::code_portion_before_line_comment(line)
+            .chars()
+            .fold(level, |level, ch| match ch {
+                '{' | '[' | '(' => level.saturating_add(1),
+                '}' | ']' | ')' => level.saturating_sub(1),
+                _ => level,
+            })
     }
 
     fn line_starts_with_closing_delimiter(&self, line_num: usize) -> bool {
@@ -13535,6 +13551,7 @@ mod tests {
     mod open_line;
     mod parse_time_limit;
     mod paste_text;
+    mod reindent_range;
     mod replace;
     mod screen_position;
     mod shada;

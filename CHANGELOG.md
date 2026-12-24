@@ -2,11 +2,17 @@
 
 ## Unreleased
 
+### Performance
+
+- Re-indenting many lines with `=` no longer counts the brackets again from the top of the file for every line, which made large files slow. `gg=G` on a 2,100 line Rust file with scrambled indentation went from about 1.03 seconds to about 0.14. The resulting indentation is the same as before.
+- Syntax highlighting copies the file's text much faster before each reparse. After a one-character edit in an 18,000 line Rust file, the reparse went from about 3ms to about 0.5ms.
+
 ### Vim Compatibility
 
 - In Visual mode, `Home` and `End` extend the selection like `0` and `$`. Both `End` and `$` include the line break in a character selection and reach the end of each line in a block. (#514) Verified against real Neovim.
 - Added `:set ignorecase` (`:set ic`) and `:set smartcase` (`:set scs`), both off by default like Neovim. With `ignorecase` on, `/foo` also finds `Foo` and `FOO`, and `?`, `n`, `N`, `*`, `#`, the search highlights, the match counter and the pattern of `:s` follow it. With `smartcase` on as well, a typed pattern that has an uppercase letter matches case again, so `/Foo` finds only `Foo`; `*` and `#` keep ignoring case. `smartcase` does nothing while `ignorecase` is off. The `no`, `!`, `inv` and `?` forms work as for the other flags, and `ignore_case` and `smart_case` under `[editor]` set them in the config. (#515) Verified against real Neovim.
 - A count before `Ctrl+o` or `Ctrl+i` now moves that many positions in the jump list. If the count is larger than the list, the cursor stays where it is. (#506) Verified against real Neovim.
+- In Insert mode, `Ctrl+o` now runs the command on the character under the cursor. On `original`, `i!<C-o>r#<Esc>` gives `!#riginal` instead of `#original`. (#368) Verified against real Neovim.
 - Visual block `A` now pads short lines with spaces so appended text lines up with the block edge, and after Esc the cursor returns to the block's top-left corner; block `$A` still appends at each line's real end without padding. (#505) Verified against real Neovim.
 - `Home`, `End` and `Del` now work in the `/` and `?` search prompt. `Home` and `End` move to the start and the end of the pattern, where `Ctrl+b` and `Ctrl+e` already went, and `Del` deletes the character under the prompt cursor, so `/abc<Home>x` searches for `xabc` the way Neovim does instead of `abcx`; at the end of the pattern it deletes the character before the cursor like `Backspace`, and on an empty prompt it closes the search. The `:` command line already honoured the three keys. (#513) Verified against real Neovim.
 - `q{A-Z}` records into an uppercase register and appends the keys to the macro in the lowercase one, like Neovim: after `qa` `x` `q`, pressing `qA` `l` `q` makes `@a` delete a character and then move right. With macro `a` empty, `qA` records it from scratch, and an empty `qAq` leaves it as it was. (#490) Verified against real Neovim.
@@ -55,6 +61,7 @@
 - LSP rename and code actions now skip and report edits with a reversed range or a line past the end of an open buffer. These edits could insert stray text and count toward the total. (#484)
 
 - While the `/` or `?` prompt was open, an unhandled `Ctrl` chord typed its letter into the pattern, so `Ctrl+g` and `Ctrl+t` inserted `g` and `t` instead of stepping through matches. They now step to the next and previous match without closing the prompt, as in Vim. The step survives `Enter` and further typing, and `Esc` still returns to where the prompt opened. A `Ctrl+Alt` chord, which is how some terminals send AltGr characters such as `@` and `{`, keeps typing its character. (#474)
+- A `Ctrl` key typed where a command waits for a character was read as the plain letter, so `r` `Ctrl+z` wrote a `z`, `@` `Ctrl+a` ran macro `a` and `g` `Ctrl+c` in Visual mode commented the selection. `r`, `f`, `F`, `t` and `T` now take the control character, and a `Ctrl` key no longer names a register, mark, macro, surround or text object. `r` ignores the ones Vim gives another meaning, such as `Ctrl+v`. (#364) Verified against real Neovim.
 - `:vs file` and `:sp file` now reuse an already-open buffer instead of creating a second copy. Edits are shared between panes, including when a file is named through a relative path or symlink. (#451)
 - An LSP rename could apply every edit twice when the server sent both `changes` and `documentChanges`, which corrupted the renamed text. Nevi now reads `documentChanges` when it is present, and edits to the same file are applied together. (#450)
 - A code action had the same problem: when the server sent both `changes` and `documentChanges`, its edits were applied twice, and separate entries for one file could land on the wrong line. Code actions now read their edits the same way as rename. (#453)

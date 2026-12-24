@@ -704,11 +704,26 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         initial_text: "abcdefgh\n",
         keys: "qaxqqAq@a",
     },
+    OracleCase {
+        name: "control key does not start a recording",
+        initial_text: "abcdef\n",
+        keys: "q<C-a>qaxq@a",
+    },
+    OracleCase {
+        name: "control key plays no macro",
+        initial_text: "abcdef\n",
+        keys: "qaxq@<C-a>",
+    },
     // Registers, observed by pasting back.
     OracleCase {
         name: "named register yank and paste",
         initial_text: "alpha\nbeta\n",
         keys: "\"ayyj\"ap",
+    },
+    OracleCase {
+        name: "control key names no register",
+        initial_text: "abc\n",
+        keys: "\"ayllx\"<C-a>p",
     },
     OracleCase {
         name: "named register append",
@@ -825,6 +840,11 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         name: "insert ctrl-r pastes named register",
         initial_text: "hello\n",
         keys: "\"ayiwA <C-r>a<Esc>",
+    },
+    OracleCase {
+        name: "insert ctrl-r with a control key pastes nothing",
+        initial_text: "hello\n",
+        keys: "\"byiwi<C-r><C-b><Esc>",
     },
     OracleCase {
         name: "ctrl-bracket exits insert like escape",
@@ -1228,8 +1248,8 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
     },
     OracleCase {
         name: "dot after ctrl-o repeats the one-shot change",
-        initial_text: "aaa\nbbb\nccc\n",
-        keys: "i<C-o>r#<Esc>j.",
+        initial_text: "original\nsecond\n",
+        keys: "i!<C-o>r#<Esc>j.",
     },
     OracleCase {
         name: "dot after ctrl-o prefers text typed after the one-shot change",

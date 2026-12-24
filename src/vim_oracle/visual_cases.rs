@@ -147,6 +147,21 @@ pub(super) const VISUAL_CASES: &[OracleCase] = &[
         initial_text: "abc\ndef\nghi\n",
         keys: "l<C-v>jlgU",
     },
+    OracleCase {
+        name: "visual g with ctrl-u changes nothing",
+        initial_text: "ABC\n",
+        keys: "vlg<C-u>",
+    },
+    OracleCase {
+        name: "visual g with ctrl-g stays on the line",
+        initial_text: "one\ntwo\n",
+        keys: "jvg<C-g>",
+    },
+    OracleCase {
+        name: "visual g with ctrl-v keeps the selection charwise",
+        initial_text: "abc\n",
+        keys: "vlg<C-v>",
+    },
     // r{char} replaces every selected character.
     OracleCase {
         name: "visual replace charwise",
@@ -177,6 +192,11 @@ pub(super) const VISUAL_CASES: &[OracleCase] = &[
         name: "visual replace with multibyte char",
         initial_text: "abc\n",
         keys: "vlré",
+    },
+    OracleCase {
+        name: "visual replace with a control key",
+        initial_text: "abcd\n",
+        keys: "vlr<C-z>",
     },
     OracleCase {
         name: "visual replace then undo",

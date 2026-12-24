@@ -97,6 +97,7 @@ use crate::editor::{
 };
 use crate::input::{
     InsertPosition, KeyAction, Operator, TextObject, TextObjectModifier, TextObjectType,
+    argument_char, control_literal_char, printable_char,
 };
 use crate::lsp::types::{CompletionKind, Diagnostic, DiagnosticSeverity, DiagnosticTags};
 use crate::replay::{play_macro, repeat_last_change};
@@ -7988,16 +7989,12 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
 
     if editor.pending_insert_register {
         editor.pending_insert_register = false;
-        match (key.modifiers, key.code) {
-            (KeyModifiers::NONE, KeyCode::Esc) | (KeyModifiers::CONTROL, KeyCode::Char('[')) => {}
-            (_, KeyCode::Char(register)) => {
-                if register == '=' {
-                    editor.start_expression_register(ExpressionRegisterTarget::Insert);
-                } else {
-                    editor.insert_register_text(register);
-                }
+        if let Some(register) = argument_char(key) {
+            if register == '=' {
+                editor.start_expression_register(ExpressionRegisterTarget::Insert);
+            } else {
+                editor.insert_register_text(register);
             }
-            _ => {}
         }
         return;
     }
@@ -8555,12 +8552,8 @@ fn handle_command_mode(editor: &mut Editor, key: KeyEvent) {
 
     if editor.command_line.pending_register {
         editor.command_line.pending_register = false;
-        match (key.modifiers, key.code) {
-            (KeyModifiers::NONE, KeyCode::Esc) | (KeyModifiers::CONTROL, KeyCode::Char('[')) => {}
-            (_, KeyCode::Char(register)) => {
-                editor.insert_register_text_into_command_line(register);
-            }
-            _ => {}
+        if let Some(register) = argument_char(key) {
+            editor.insert_register_text_into_command_line(register);
         }
         return;
     }
@@ -8707,29 +8700,6 @@ fn command_literal_char(key: KeyEvent) -> Option<char> {
     }
 }
 
-fn control_literal_char(ch: char) -> Option<char> {
-    let byte = if ch.is_ascii_alphabetic() {
-        ch.to_ascii_uppercase() as u8
-    } else if ch.is_ascii() {
-        ch as u8
-    } else {
-        return None;
-    };
-
-    let code = match byte {
-        b' ' | b'@' => 0x00,
-        b'A'..=b'Z' => byte - b'@',
-        b'[' => 0x1b,
-        b'\\' => 0x1c,
-        b']' => 0x1d,
-        b'^' => 0x1e,
-        b'_' => 0x1f,
-        b'?' => 0x7f,
-        _ => return None,
-    };
-    char::from_u32(code as u32)
-}
-
 fn vim_latin1_digraph(first: char, second: char) -> Option<char> {
     match (first, second) {
         ('A', '!') => Some('À'),
@@ -8812,14 +8782,10 @@ fn vim_latin1_digraph(first: char, second: char) -> Option<char> {
 fn handle_search_mode(editor: &mut Editor, key: KeyEvent) {
     if editor.search.pending_register {
         editor.search.pending_register = false;
-        match (key.modifiers, key.code) {
-            (KeyModifiers::NONE, KeyCode::Esc) | (KeyModifiers::CONTROL, KeyCode::Char('[')) => {}
-            (_, KeyCode::Char(register)) => {
-                if editor.insert_register_text_into_search_prompt(register) {
-                    editor.update_incremental_search();
-                }
+        if let Some(register) = argument_char(key) {
+            if editor.insert_register_text_into_search_prompt(register) {
+                editor.update_incremental_search();
             }
-            _ => {}
         }
         return;
     }
@@ -8931,7 +8897,7 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
 
     if editor.input_state.pending_visual_surround {
         editor.input_state.pending_visual_surround = false;
-        if let KeyCode::Char(c) = key.code {
+        if let Some(c) = printable_char(key) {
             editor.surround_visual_selection(c);
         }
         return;
@@ -8940,8 +8906,12 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
     // r{char}: any other key cancels, like Vim.
     if editor.input_state.pending_visual_replace {
         editor.input_state.pending_visual_replace = false;
-        if let KeyCode::Char(c) = key.code {
-            editor.replace_visual_selection(c);
+        if let Some(c) = argument_char(key) {
+            // <C-q> and <C-v> quote the next key in Vim, and <C-m> is <CR>
+            // and <C-j> a NUL. Nevi supports none of them here.
+            if !matches!(c, '\x11' | '\x16' | '\r' | '\n') {
+                editor.replace_visual_selection(c);
+            }
         }
         return;
     }
@@ -8949,6 +8919,14 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
     // Handle g-prefixed keys (after g was pressed): gc, gu, gU, g~, gJ, gg
     if editor.input_state.pending_comment {
         editor.input_state.pending_comment = false;
+        // Nevi has no command for a Ctrl key after g. Ctrl-C leaves Visual
+        // mode, and the others must not run on their own below.
+        if let Some(c) = argument_char(key).filter(|c| c.is_control()) {
+            if c == '\x03' {
+                editor.exit_visual_mode();
+            }
+            return;
+        }
         let case_op = match key.code {
             KeyCode::Char('u') => Some(crate::input::CaseOperator::Lowercase),
             KeyCode::Char('U') => Some(crate::input::CaseOperator::Uppercase),
@@ -8985,6 +8963,8 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
     // Handle text object selection (after i or a was pressed)
     if let Some(modifier) = editor.input_state.pending_text_object.take() {
         let object_type = match (key.modifiers, key.code) {
+            // Ctrl+[ is Escape, not a bracket
+            _ if printable_char(key).is_none() => None,
             (KeyModifiers::NONE, KeyCode::Char('w')) => Some(TextObjectType::Word),
             (KeyModifiers::SHIFT, KeyCode::Char('W')) => Some(TextObjectType::BigWord),
             (_, KeyCode::Char('"')) => Some(TextObjectType::DoubleQuote),
@@ -11069,6 +11049,7 @@ pub fn execute_leader_action(editor: &mut Editor, action: &LeaderAction) {
 #[cfg(test)]
 mod tests {
     mod control_chars;
+    mod ctrl_key_arguments;
     mod file_openers;
     mod final_newline;
     mod finder;

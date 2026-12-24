@@ -669,7 +669,7 @@ impl SyntaxManager {
         self.method_boundaries.replace(None);
 
         if self.language.as_deref() == Some("yaml") {
-            self.source_cache = buffer_to_string(buffer);
+            self.source_cache = buffer.content();
             self.line_start_bytes.clear();
             self.line_start_bytes.push(0);
             for (idx, b) in self.source_cache.bytes().enumerate() {
@@ -694,7 +694,7 @@ impl SyntaxManager {
         }
 
         // Convert buffer to string for parsing
-        self.source_cache = buffer_to_string(buffer);
+        self.source_cache = buffer.content();
         // Checked on every reparse, since an edit can add nesting too.
         if self.scanner_would_overflow(&self.source_cache) {
             self.skip_parse(buffer);
@@ -1098,19 +1098,6 @@ impl Default for SyntaxManager {
     }
 }
 
-/// Convert a buffer to a string for tree-sitter parsing
-fn buffer_to_string(buffer: &Buffer) -> String {
-    let mut result = String::new();
-    for i in 0..buffer.len_lines() {
-        if let Some(line) = buffer.line(i) {
-            for ch in line.chars() {
-                result.push(ch);
-            }
-        }
-    }
-    result
-}
-
 fn is_ruby_path(path: &Path, extension: Option<&str>) -> bool {
     if matches!(
         extension,
@@ -1335,6 +1322,36 @@ pub(crate) fn assert_tree_matches_fresh_parse(syntax: &SyntaxManager, buffer: &B
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn parser_source_is_the_exact_buffer_text() {
+        // Long enough to span several rope chunks, with multi-byte
+        // characters falling on arbitrary chunk boundaries.
+        let long = "a: \"é🙂漢\"\r\n\tb: 1\n\n".repeat(400);
+        let cases = [
+            "",
+            "\n",
+            "let a = 1;",
+            "let a = 1;\nlet b = 2;",
+            "let a = 1;\nlet b = 2;\n",
+            "let a = 1;\r\nlet b = 2;\r\n",
+            "let a = 1;\rlet b = 2;\r",
+            "let é = \"🙂\";\u{2028}// 漢字\u{85}\n\u{b}e\u{301}",
+            long.as_str(),
+        ];
+        // YAML is highlighted without a tree and copies the text separately.
+        for path in ["main.rs", "config.yaml"] {
+            for text in cases {
+                let mut syntax = SyntaxManager::new();
+                syntax.set_language_from_path(Path::new(path));
+                // Inserting skips the final newline that set_content adds.
+                let mut buffer = Buffer::new();
+                buffer.insert_str(0, 0, text);
+                syntax.parse(&mut buffer);
+                assert_eq!(syntax.source_cache, text, "{path}");
+            }
+        }
+    }
 
     #[test]
     fn jsonc_extension_uses_json_highlighting() {
