@@ -488,6 +488,8 @@ Moving the cursor cancels that restoration and counted replay history.
 |-----|--------|
 | `Esc` | Exit visual mode |
 | `Ctrl+z` | Exit visual mode and suspend to the shell |
+| `0` / `Home` | Extend the selection to column zero |
+| `$` / `End` | Extend the selection to the end of the line. A count moves to the count-th line starting at the cursor. In block mode, select to the end of each line |
 | `_` | Extend the selection to the first nonblank; a count moves to the count-th line starting at the cursor |
 | `d` | Delete selection |
 | `D` | Delete selected lines (or from block left edge to line end in block mode) |
