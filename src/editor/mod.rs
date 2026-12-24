@@ -1462,6 +1462,11 @@ pub struct Editor {
     expression_register_value: Option<String>,
     /// Insert mode temporarily handed control to one normal-mode command after `<C-o>`.
     pub pending_insert_normal_once: bool,
+    /// Line on which that `<C-o>` was pressed at the end of the line.
+    insert_normal_eol_line: Option<usize>,
+    /// Where the one-shot command's cursor was last pulled back from past the
+    /// end of its line.
+    insert_normal_past_end: Option<(usize, usize)>,
     /// Previous jump position for `''` command (path, line, col)
     /// This is the position from which the last jump was made
     pub previous_jump_position: Option<(Option<std::path::PathBuf>, usize, usize)>,
@@ -2024,6 +2029,8 @@ impl Editor {
             expression_register_input: String::new(),
             expression_register_value: None,
             pending_insert_normal_once: false,
+            insert_normal_eol_line: None,
+            insert_normal_past_end: None,
             previous_jump_position: None,
             languages_config: crate::config::load_languages_config(),
             startup_errors,
@@ -4775,6 +4782,9 @@ impl Editor {
 
         if self.cursor.col > max_col && line_len > 0 {
             self.cursor.col = max_col;
+            if self.pending_insert_normal_once {
+                self.insert_normal_past_end = Some((self.cursor.line, max_col));
+            }
         } else if line_len == 0 {
             self.cursor.col = 0;
         }
@@ -6135,12 +6145,46 @@ impl Editor {
     pub fn enter_insert_normal_once(&mut self) {
         self.pending_insert_register = false;
         self.pending_insert_normal_once = true;
+        let col = self.cursor.col;
+        let at_eol = col >= self.buffer().line_len(self.cursor.line);
         self.enter_normal_mode();
+        self.insert_normal_eol_line = at_eol.then_some(self.cursor.line);
+        self.insert_normal_past_end = None;
+        // Vim's curswant: at the end of the line `j`/`k` aim past the last
+        // character, and a `$` from before this insert no longer counts.
+        if at_eol {
+            self.desired_col = Some(self.desired_col_record(col));
+        } else if self.desired_col.is_some_and(|d| d.goal == usize::MAX) {
+            self.desired_col = None;
+        }
+    }
+
+    /// Resume at the cursor's column even if `<C-o>` was at the end of the line.
+    pub(crate) fn forget_insert_normal_eol(&mut self) {
+        self.insert_normal_eol_line = None;
     }
 
     /// Return to insert mode after the one-shot normal command has completed.
     pub fn finish_insert_normal_once(&mut self) {
         self.pending_insert_normal_once = false;
+        // Vim `:h i_CTRL-O`: on the last character, Insert resumes after it if
+        // `<C-o>` was pressed at the end of this line, or the cursor wants to
+        // be further right than the line allows.
+        let line_len = self.buffer().line_len(self.cursor.line);
+        let past_end =
+            self.insert_normal_past_end.take() == Some((self.cursor.line, self.cursor.col));
+        let after_dollar = self.desired_col.is_some_and(|d| {
+            d.goal == usize::MAX
+                && d.at == self.cursor
+                && d.buffer_idx == self.current_buffer_idx
+                && d.buffer_version == self.buffer().version()
+        });
+        let at_eol_line = self.insert_normal_eol_line.take() == Some(self.cursor.line);
+        if self.cursor.col + 1 == line_len && (at_eol_line || past_end || after_dollar) {
+            self.cursor.col = line_len;
+        }
+        // Back in Insert mode, a later `j`/`k` starts from where typing ends.
+        self.desired_col = None;
         self.last_insert_position = Some((self.cursor.line, self.cursor.col));
         self.mode = Mode::Insert;
         self.begin_insert_session();
