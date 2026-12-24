@@ -39,6 +39,51 @@ pub(super) const TEXT_OBJECT_CASES: &[OracleCase] = &[
         initial_text: "one two\n",
         keys: "yawP",
     },
+    OracleCase {
+        name: "delete around last word without joining next line",
+        initial_text: "one two\nx\nfive\n",
+        keys: "wdaw",
+    },
+    OracleCase {
+        name: "visual delete around last word without joining next line",
+        initial_text: "one two\nx\nfive\n",
+        keys: "wvawd",
+    },
+    OracleCase {
+        name: "delete around last big word without joining next line",
+        initial_text: "one two\nx\nfive\n",
+        keys: "wdaW",
+    },
+    OracleCase {
+        name: "change around last word without joining next line",
+        initial_text: "one two\nx\nfive\n",
+        keys: "wcaw!<Esc>",
+    },
+    OracleCase {
+        name: "delete around only word without removing its line",
+        initial_text: "one two\nx\nfive\n",
+        keys: "jdaw",
+    },
+    OracleCase {
+        name: "delete around last word on final line",
+        initial_text: "one two\nx\nfive\n",
+        keys: "Gdaw",
+    },
+    OracleCase {
+        name: "yank around last word excludes line break",
+        initial_text: "one two\nx\nfive\n",
+        keys: "wyaw$p",
+    },
+    OracleCase {
+        name: "delete around last word consumes trailing spaces only",
+        initial_text: "one two  \nx\n",
+        keys: "wdaw",
+    },
+    OracleCase {
+        name: "delete around only indented word preserves indent",
+        initial_text: "a\n  two\nb\n",
+        keys: "jwdaw",
+    },
     // Quotes: Vim's quote objects seek FORWARD on the line when the cursor
     // is before the opening quote.
     OracleCase {

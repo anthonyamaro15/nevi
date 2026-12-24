@@ -9,6 +9,7 @@
 
 ### Vim Compatibility
 
+- Deleting, changing, yanking or visually selecting the last word with `aw` or `aW` no longer takes the line break. When there is no trailing space, the text object takes the preceding space instead, leaving indentation alone on a single-word line. (#574) Verified against real Neovim.
 - In Visual mode, `Home` and `End` extend the selection like `0` and `$`. Both `End` and `$` include the line break in a character selection and reach the end of each line in a block. (#514) Verified against real Neovim.
 - Added `:set ignorecase` (`:set ic`) and `:set smartcase` (`:set scs`), both off by default like Neovim. With `ignorecase` on, `/foo` also finds `Foo` and `FOO`, and `?`, `n`, `N`, `*`, `#`, the search highlights, the match counter and the pattern of `:s` follow it. With `smartcase` on as well, a typed pattern that has an uppercase letter matches case again, so `/Foo` finds only `Foo`; `*` and `#` keep ignoring case. `smartcase` does nothing while `ignorecase` is off. The `no`, `!`, `inv` and `?` forms work as for the other flags, and `ignore_case` and `smart_case` under `[editor]` set them in the config. (#515) Verified against real Neovim.
 - A count before `Ctrl+o` or `Ctrl+i` now moves that many positions in the jump list. If the count is larger than the list, the cursor stays where it is. (#506) Verified against real Neovim.
