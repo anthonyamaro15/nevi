@@ -9,6 +9,7 @@
 
 ### Vim Compatibility
 
+- In Visual mode, `Home` and `End` extend the selection like `0` and `$`. Both `End` and `$` include the line break in a character selection and reach the end of each line in a block. (#514) Verified against real Neovim.
 - Added `:set ignorecase` (`:set ic`) and `:set smartcase` (`:set scs`), both off by default like Neovim. With `ignorecase` on, `/foo` also finds `Foo` and `FOO`, and `?`, `n`, `N`, `*`, `#`, the search highlights, the match counter and the pattern of `:s` follow it. With `smartcase` on as well, a typed pattern that has an uppercase letter matches case again, so `/Foo` finds only `Foo`; `*` and `#` keep ignoring case. `smartcase` does nothing while `ignorecase` is off. The `no`, `!`, `inv` and `?` forms work as for the other flags, and `ignore_case` and `smart_case` under `[editor]` set them in the config. (#515) Verified against real Neovim.
 - A count before `Ctrl+o` or `Ctrl+i` now moves that many positions in the jump list. If the count is larger than the list, the cursor stays where it is. (#506) Verified against real Neovim.
 - After the one command of Insert mode `Ctrl+o`, typing now continues after the last character of a line when `Ctrl+o` was pressed at the end of that line, or when the cursor wanted to be further right (after `$`, `D`, `x` on the last character, or `j`/`k` from a longer line). On `original`, `A!<C-o>r#Z<Esc>` gives `original#Z` instead of `originalZ#`. (#568) Verified against real Neovim.

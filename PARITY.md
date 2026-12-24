@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **413 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **114 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **265 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 224 verified against real Neovim (v0.11.3) by the Vim oracle
+- **415 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **267 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 226 verified against real Neovim (v0.11.3) by the Vim oracle
   - 40 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **892 oracle cases**: motions (181), editing (290), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (29), search (83), text-objects (32), undo-redo (2), viewport (16), visual (98)
+- **907 oracle cases**: motions (181), editing (290), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (29), search (83), text-objects (32), undo-redo (2), viewport (16), visual (113)
 - **0 tracked coverage gaps**
-- **284 of 513 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **286 of 515 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -162,6 +162,8 @@ claim protection.
 | `<C-v>` | Block visual mode | `visual block delete` |
 | `Esc` | Exit visual mode | `escape cancels visual selection` |
 | `gv` | Reselect last visual selection | `reselect last visual selection` |
+| `<Home>` | Extend selection to start of line | `visual Home deletes back to the start of the line` |
+| `<End>` | Extend selection to end of line | `visual End deletes through the line break` |
 | `_` | Extend selection to the first nonblank | `visual underscore deletes back to the first nonblank` |
 | `u` | Lowercase selection | `visual lowercase charwise` |
 | `U` | Uppercase selection | `visual uppercase linewise` |

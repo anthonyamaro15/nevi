@@ -1422,6 +1422,8 @@ pub struct Editor {
     pub marks: Marks,
     /// Last visual selection for gv command
     pub last_visual_selection: Option<LastVisualSelection>,
+    /// A saved `$` selection reaches each row's end even after a move before `gv`.
+    last_visual_dollar: bool,
     /// Pending block insert/append started from Visual Block mode.
     pub pending_visual_block_edit: Option<VisualBlockEdit>,
     /// Macro recording and playback state
@@ -2008,6 +2010,7 @@ impl Editor {
             labeled_jump: None,
             marks: Marks::new(),
             last_visual_selection: None,
+            last_visual_dollar: false,
             pending_visual_block_edit: None,
             macros: MacroState::new(),
             dot_repeat: crate::dot_repeat::DotRepeat::default(),
@@ -8842,11 +8845,11 @@ impl Editor {
         col
     }
 
-    /// Whether block append should use each line's end (`$A`, :h v_b_A): `$`
-    /// leaves curswant at MAXCOL, not merely landing on the last character.
-    fn visual_block_dollar_curswant(&self) -> bool {
+    /// `$` leaves curswant at MAXCOL, unlike moving to the last character.
+    fn visual_dollar_curswant(&self) -> bool {
         self.desired_col.is_some_and(|desired| {
             desired.goal == usize::MAX
+                && desired.at == self.cursor
                 && desired.buffer_idx == self.current_buffer_idx
                 && desired.buffer_version == self.buffers[self.current_buffer_idx].version()
         })
@@ -8871,7 +8874,7 @@ impl Editor {
                 .len_lines()
                 .saturating_sub(1),
         );
-        let append_at_each_line_end = append && self.visual_block_dollar_curswant();
+        let append_at_each_line_end = append && self.visual_dollar_curswant();
         let pad_short_lines = append && !append_at_each_line_end;
 
         self.save_last_visual_selection();
@@ -8910,6 +8913,7 @@ impl Editor {
 
     fn save_last_visual_selection(&mut self) {
         if self.mode.is_visual() {
+            self.last_visual_dollar = self.visual_dollar_curswant();
             self.last_visual_selection = Some(LastVisualSelection {
                 mode: self.mode,
                 anchor_line: self.visual.anchor_line,
@@ -8926,6 +8930,7 @@ impl Editor {
         self.save_last_visual_selection();
         self.input_state.count = None;
         self.mode = Mode::Normal;
+        self.clamp_cursor();
         self.render_damage.mark_full();
     }
 
@@ -8933,10 +8938,12 @@ impl Editor {
     pub fn reselect_visual(&mut self) {
         if let Some(ref sel) = self.last_visual_selection.clone() {
             self.visual = VisualSelection::new(sel.anchor_line, sel.anchor_col);
-            self.cursor.line = sel.cursor_line;
-            self.cursor.col = sel.cursor_col;
+            self.cursor.line = sel.cursor_line.min(last_addressable_line(self.buffer()));
+            self.cursor.col = sel.cursor_col.min(self.buffer().line_len(self.cursor.line));
             self.mode = sel.mode;
-            self.clamp_cursor();
+            self.desired_col = self
+                .last_visual_dollar
+                .then(|| self.desired_col_record(usize::MAX));
             self.render_damage.mark_full();
         }
     }
@@ -8982,9 +8989,16 @@ impl Editor {
                 (start_line, 0, end_line, end_col)
             }
             Mode::VisualBlock => {
-                // For block mode, return (top, left, bottom, right)
-                self.visual
-                    .get_block_range(self.cursor.line, self.cursor.col)
+                // A block ending in `$` reaches each line's own end (:h v_b_$).
+                let (top, left, bottom, right) = self
+                    .visual
+                    .get_block_range(self.cursor.line, self.cursor.col);
+                let right = if top != bottom && self.visual_dollar_curswant() {
+                    usize::MAX
+                } else {
+                    right
+                };
+                (top, left, bottom, right)
             }
             _ => (
                 self.cursor.line,
@@ -9055,7 +9069,11 @@ impl Editor {
         let (start_line, _, end_line, _) = self.get_visual_range();
         let count = end_line - start_line + 1;
         let text = self.get_lines_text(start_line, end_line);
-        let original_col = self.cursor.col;
+        let original_col = if self.visual_dollar_curswant() {
+            usize::MAX
+        } else {
+            self.cursor.col
+        };
         self.exit_visual_mode();
 
         // Undo returns to start_line col 0 like Neovim, while post-delete
@@ -9091,9 +9109,7 @@ impl Editor {
             self.exit_visual_mode();
             return;
         }
-        let (top, left, bottom, right) = self
-            .visual
-            .get_block_range(self.cursor.line, self.cursor.col);
+        let (top, left, bottom, right) = self.get_visual_range();
         self.exit_visual_mode();
 
         self.cursor.line = top;
@@ -9172,9 +9188,7 @@ impl Editor {
             }
             Mode::VisualBlock => {
                 // Block-wise yank
-                let (top, left, bottom, right) = self
-                    .visual
-                    .get_block_range(self.cursor.line, self.cursor.col);
+                let (top, left, bottom, right) = (start_line, start_col, end_line, end_col);
 
                 // Collect text from each line in the block
                 let mut yanked_lines: Vec<String> = Vec::new();
@@ -9337,9 +9351,7 @@ impl Editor {
             self.exit_visual_mode();
             return;
         }
-        let (top, left, bottom, right) = self
-            .visual
-            .get_block_range(self.cursor.line, self.cursor.col);
+        let (top, left, bottom, right) = self.get_visual_range();
         self.save_last_visual_selection();
 
         let primary_line = top.min(
@@ -9511,9 +9523,7 @@ impl Editor {
                 (RegisterContent::Chars(deleted), is_small)
             }
             Mode::VisualBlock => {
-                let (top, left, bottom, right) = self
-                    .visual
-                    .get_block_range(self.cursor.line, self.cursor.col);
+                let (top, left, bottom, right) = (start_line, start_col, end_line, end_col);
                 let replacement_lines: Vec<&str> = replacement.lines().collect();
                 let mut deleted_lines = Vec::new();
 
@@ -9597,12 +9607,10 @@ impl Editor {
                 self.cursor.col = start_col;
             }
             Mode::VisualBlock => {
-                let (top, left, bottom, right) = self
-                    .visual
-                    .get_block_range(self.cursor.line, self.cursor.col);
+                let (top, left, bottom, right) = (start_line, start_col, end_line, end_col);
                 for line_idx in (top..=bottom).rev() {
                     let line_len = self.buffers[self.current_buffer_idx].line_len(line_idx);
-                    let close_col = (right + 1).min(line_len);
+                    let close_col = right.saturating_add(1).min(line_len);
                     let open_col = left.min(line_len);
                     self.record_change(Change::insert(line_idx, close_col, close.to_string()));
                     self.buffers[self.current_buffer_idx].insert_char(line_idx, close_col, close);
@@ -10403,6 +10411,16 @@ impl Editor {
 
     /// Select text object in visual mode
     pub fn select_text_object(&mut self, text_object: TextObject) {
+        // The line break is past the last word, so the selection stays as it is.
+        if self.mode.is_visual()
+            && self.cursor.col == self.buffer().line_len(self.cursor.line)
+            && matches!(
+                text_object.object_type,
+                TextObjectType::Word | TextObjectType::BigWord
+            )
+        {
+            return;
+        }
         if let Some((start_line, start_col, end_line, end_col)) =
             self.find_text_object_range(text_object)
         {
@@ -12078,6 +12096,19 @@ impl Editor {
 
         // Handle screen-relative motions specially
         match motion {
+            // Vim leaves a visual endpoint alone when there is no line to move to.
+            Motion::Up | Motion::HalfPageUp if self.mode.is_visual() && self.cursor.line == 0 => {}
+            Motion::Down | Motion::HalfPageDown
+                if self.mode.is_visual()
+                    && self.cursor.line == last_addressable_line(self.buffer()) => {}
+            Motion::Right if self.mode.is_visual() => {
+                let end = self.buffer().line_len(self.cursor.line);
+                if self.cursor.col < end {
+                    self.cursor.col = self.cursor.col.saturating_add(count).min(end);
+                    self.desired_col = None;
+                    self.scroll_to_cursor();
+                }
+            }
             Motion::ScreenTop | Motion::ScreenMiddle | Motion::ScreenBottom => {
                 self.cursor.line = self.screen_motion_target_line(motion, count, true);
                 // Move to first non-blank
@@ -12156,7 +12187,14 @@ impl Editor {
                 ) {
                     self.cursor.line = new_line;
                     self.cursor.col = if vertical { goal } else { new_col };
-                    self.clamp_cursor();
+                    // Unlike a normal cursor, a visual endpoint can include the line break.
+                    if self.mode.is_visual()
+                        && (motion == Motion::LineEnd || (vertical && goal == usize::MAX))
+                    {
+                        self.cursor.col = self.buffer().line_len(new_line);
+                    } else {
+                        self.clamp_cursor();
+                    }
                     self.desired_col = if vertical {
                         Some(self.desired_col_record(goal))
                     } else if matches!(motion, Motion::LineEnd) {

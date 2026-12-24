@@ -453,6 +453,7 @@ impl RenderLineContext<'_> {
 
         match self.mode {
             Mode::VisualLine => Some(line_len),
+            Mode::VisualBlock if end_col == usize::MAX => Some(line_len),
             Mode::VisualBlock => Some(end_col + 1),
             Mode::Visual => {
                 let end = if self.line_idx == end_line {
@@ -9149,7 +9150,7 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         }
 
         // Line motions
-        (KeyModifiers::NONE, KeyCode::Char('0')) => {
+        (KeyModifiers::NONE, KeyCode::Char('0') | KeyCode::Home) => {
             editor.apply_motion(Motion::LineStart, 1);
         }
         (_, KeyCode::Char('^')) => {
@@ -9158,8 +9159,12 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char('_')) => {
             editor.apply_motion(Motion::LinewiseFirstNonBlank, count);
         }
-        (_, KeyCode::Char('$')) => {
-            editor.apply_motion(Motion::LineEnd, 1);
+        (_, KeyCode::Char('$')) | (KeyModifiers::NONE, KeyCode::End) => {
+            let remaining = editor
+                .buffer()
+                .addressable_line_count()
+                .saturating_sub(editor.cursor.line);
+            editor.apply_motion(Motion::LineEnd, count.min(remaining));
         }
 
         // Paragraph motions

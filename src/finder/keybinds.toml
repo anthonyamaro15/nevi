@@ -1804,6 +1804,20 @@ vim_default = false
 # ============================================================================
 
 [[visual.movement]]
+key = "<Home>"
+action = "line_start"
+desc = "Extend selection to start of line (same as 0)"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<End>"
+action = "line_end"
+desc = "Extend selection to end of line (same as $)"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
 key = "_"
 action = "linewise_first_nonblank"
 desc = "Extend selection to first non-blank, [count] - 1 lines down"
