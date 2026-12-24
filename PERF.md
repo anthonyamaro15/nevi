@@ -10,19 +10,22 @@ of several runs. Expect different numbers on other machines, especially
 in the rows that open many files: those depend on the disk and on any security
 software that scans files as they open.
 
-| Scenario | 0.3.0 | 0.4.0 | 0.4.1 |
-| --- | --- | --- | --- |
-| Live grep, rare query: first result | 5.33 s | 33 ms | 93 ms |
-| Live grep, rare query: all results | 5.33 s | 1.80 s | 1.71 s |
-| Live grep, typing an identifier: final results | 16.91 s | 1.80 s | 1.73 s |
-| File picker: editor frozen while it opens | 407 ms | 15 µs | 12 µs |
-| File picker: full list ready | 407 ms | 127 ms | 123 ms |
-| Finder preview: load a hit deep in a large file | 34 ms | 10 ms | 11 ms |
-| Editing: reparse after an edit, large Rust file | 27 ms | 3.4 ms | 3.1 ms |
-| Editing: gg=G, file with scrambled indentation | 7.06 s | 1.02 s | 1.03 s |
-| Drawing: one frame, large multiline file | 88 µs | 90 µs | 93 µs |
-| Drawing: one frame, minified one-line file | 988 µs | 910 µs | 1.0 ms |
-| Drawing: one frame, grep preview of a minified one-line file | 29.62 s | 63 µs | 66 µs |
+| Scenario | 0.3.0 | 0.4.0 | 0.4.1 | main (unreleased) |
+| --- | --- | --- | --- | --- |
+| Live grep, rare query: first result | 5.33 s | 33 ms | 93 ms | - |
+| Live grep, rare query: all results | 5.33 s | 1.80 s | 1.71 s | - |
+| Live grep, typing an identifier: final results | 16.91 s | 1.80 s | 1.73 s | - |
+| File picker: editor frozen while it opens | 407 ms | 15 µs | 12 µs | - |
+| File picker: full list ready | 407 ms | 127 ms | 123 ms | - |
+| Finder preview: load a hit deep in a large file | 34 ms | 10 ms | 11 ms | - |
+| Editing: reparse after an edit, large Rust file | 27 ms | 3.4 ms | 3.1 ms | 505 µs |
+| Editing: gg=G, file with scrambled indentation | 7.06 s | 1.02 s | 1.03 s | 138 ms |
+| Drawing: one frame, large multiline file | 88 µs | 90 µs | 93 µs | - |
+| Drawing: one frame, minified one-line file | 988 µs | 910 µs | 1.0 ms | - |
+| Drawing: one frame, grep preview of a minified one-line file | 29.62 s | 63 µs | 66 µs | - |
+
+A dash in the `main (unreleased)` column means the row has not been measured
+again since the last release.
 
 For reference, ripgrep 15.1 takes 1.67 s to search the same repo for a string
 that isn't there, so live grep now searches at about the speed of the engine
