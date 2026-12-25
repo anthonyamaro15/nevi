@@ -5532,6 +5532,11 @@ impl Editor {
             let text = self.get_range_text(start_line, start_col, end_line, end_col);
             self.registers.yank(register, RegisterContent::Chars(text));
             self.set_yank_marks(start_line, start_col, end_line, end_col, false);
+            // Like Vim, the cursor goes to the start of the yanked text, so
+            // a backward motion such as y% or yb moves it.
+            self.cursor.line = start_line;
+            self.cursor.col = start_col;
+            self.scroll_to_cursor();
             self.set_status("Yanked");
         }
     }
@@ -13345,7 +13350,10 @@ impl Editor {
         }
 
         let forward = (target_line, target_col) >= (self.cursor.line, self.cursor.col);
-        let mut inclusive = forward && Self::motion_is_inclusive(motion);
+        // Backward F and T leave the character under the cursor alone, but %
+        // is inclusive whichever way it jumps (:h %).
+        let mut inclusive =
+            Self::motion_is_inclusive(motion) && (forward || motion == Motion::MatchingBracket);
 
         // :h w special case: an operator with `w` on the last word of the
         // buffer operates through the end of that word. The motion itself
