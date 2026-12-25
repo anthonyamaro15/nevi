@@ -36,6 +36,10 @@ pub struct DiffResult {
 pub struct DiffWorker {
     jobs: mpsc::Sender<DiffJob>,
     results: mpsc::Receiver<DiffResult>,
+    /// Jobs sent so far, so tests can check that nothing was queued
+    /// without sleeping.
+    #[cfg(test)]
+    submitted: usize,
 }
 
 impl DiffWorker {
@@ -69,10 +73,16 @@ impl DiffWorker {
         Self {
             jobs: job_tx,
             results: res_rx,
+            #[cfg(test)]
+            submitted: 0,
         }
     }
 
-    pub fn submit(&self, job: DiffJob) {
+    pub fn submit(&mut self, job: DiffJob) {
+        #[cfg(test)]
+        {
+            self.submitted += 1;
+        }
         // Only fails if the worker thread died; the gutter then just stops
         // updating live, which is no worse than before.
         let _ = self.jobs.send(job);
@@ -81,6 +91,18 @@ impl DiffWorker {
     /// Next finished diff, if any. Never blocks.
     pub fn try_recv(&self) -> Option<DiffResult> {
         self.results.try_recv().ok()
+    }
+
+    /// Number of jobs submitted so far.
+    #[cfg(test)]
+    pub fn submitted(&self) -> usize {
+        self.submitted
+    }
+
+    /// Block until the next finished diff arrives, or the timeout passes.
+    #[cfg(test)]
+    pub fn recv_timeout(&self, timeout: std::time::Duration) -> Option<DiffResult> {
+        self.results.recv_timeout(timeout).ok()
     }
 }
 
@@ -117,7 +139,7 @@ mod tests {
 
     #[test]
     fn worker_computes_diff_and_echoes_job_identity() {
-        let worker = DiffWorker::spawn();
+        let mut worker = DiffWorker::spawn();
         worker.submit(DiffJob {
             path: "a.rs".into(),
             version: 7,

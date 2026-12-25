@@ -3565,20 +3565,26 @@ impl Editor {
         // Stale results (buffer changed again, or HEAD moved after the job
         // was sent) are dropped; a newer result is on its way or already set.
         while let Some(result) = self.git_diff_worker.as_ref().and_then(|w| w.try_recv()) {
-            if result.epoch != self.git_diff_epoch
-                || self.git_diff_requested.get(&result.path) != Some(&result.version)
-            {
-                continue;
-            }
-            // Typing within an already changed line yields the same hunks:
-            // the gutter would not change, so skip the redraw.
-            if self.git_diffs.get(&result.path) == Some(&result.diff) {
-                continue;
-            }
-            self.set_git_diff(result.path, result.diff);
-            changed = true;
+            changed |= self.apply_git_diff_result(result);
         }
         changed
+    }
+
+    /// Apply one finished background diff. Returns true when the signs
+    /// changed and a redraw is needed.
+    fn apply_git_diff_result(&mut self, result: crate::git::diff_worker::DiffResult) -> bool {
+        if result.epoch != self.git_diff_epoch
+            || self.git_diff_requested.get(&result.path) != Some(&result.version)
+        {
+            return false;
+        }
+        // Typing within an already changed line yields the same hunks:
+        // the gutter would not change, so skip the redraw.
+        if self.git_diffs.get(&result.path) == Some(&result.diff) {
+            return false;
+        }
+        self.set_git_diff(result.path, result.diff);
+        true
     }
 
     fn git_diff_for_buffer(
@@ -16974,6 +16980,22 @@ six
         panic!("background git diff did not finish");
     }
 
+    /// Block until the worker sends its next result and apply it, the way
+    /// poll_git_diffs would. Returns whether it asked for a redraw.
+    fn apply_next_git_diff(editor: &mut Editor) -> bool {
+        let result = editor
+            .git_diff_worker
+            .as_ref()
+            .expect("a diff was queued")
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("background git diff did not finish");
+        editor.apply_git_diff_result(result)
+    }
+
+    fn git_diff_jobs_submitted(editor: &Editor) -> usize {
+        editor.git_diff_worker.as_ref().map_or(0, |w| w.submitted())
+    }
+
     fn open_committed_file(prefix: &str, content: &str) -> (PathBuf, PathBuf, Editor) {
         let tmp = unique_temp_dir(prefix);
         std::fs::create_dir_all(&tmp).expect("create temp dir");
@@ -17010,10 +17032,11 @@ six
             Some(crate::git::GitLineStatus::Added)
         );
 
-        // Same version again: no second request, nothing more to apply.
+        // Same version again: no second request. The only job sent has
+        // been applied, so nothing else can arrive.
+        assert_eq!(git_diff_jobs_submitted(&editor), 1);
         editor.request_git_diff();
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        assert!(!editor.poll_git_diffs());
+        assert_eq!(git_diff_jobs_submitted(&editor), 1);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
@@ -17039,12 +17062,17 @@ six
         );
         assert_eq!(editor.current_git_diff_totals(), Some((0, 1)));
 
-        // A HEAD change (epoch bump) also invalidates in-flight diffs.
+        // A HEAD change (epoch bump) also invalidates in-flight diffs. The
+        // commit makes the in-flight result (against the old HEAD) differ
+        // from the refreshed one, so only the epoch check can drop it.
         editor.buffer_mut().insert_str(0, 0, "zero\n");
         editor.request_git_diff();
+        let root = path.parent().expect("root").to_path_buf();
+        commit_buffer_without_focus_change(&editor, &root, "a.rs");
         editor.update_all_git_diffs();
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        assert!(!editor.poll_git_diffs());
+        assert_eq!(editor.current_git_diff_totals(), Some((0, 0)));
+        assert!(!apply_next_git_diff(&mut editor));
+        assert_eq!(editor.current_git_diff_totals(), Some((0, 0)));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
@@ -17065,8 +17093,7 @@ six
         // are the same, so applying it must not ask for a redraw.
         editor.buffer_mut().insert_str(2, 5, "!");
         editor.request_git_diff();
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        assert!(!editor.poll_git_diffs());
+        assert!(!apply_next_git_diff(&mut editor));
         assert_eq!(
             editor.git_status_for_line_in_file(&path, 2),
             Some(crate::git::GitLineStatus::Added)
