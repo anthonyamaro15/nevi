@@ -3156,6 +3156,29 @@ impl Editor {
         self.scroll_to_cursor();
     }
 
+    /// Jump to an LSP location, opening its file if it is not the current
+    /// buffer. A file that cannot be opened reports an error and leaves the
+    /// buffer, cursor and jump list as they were.
+    pub fn jump_to_lsp_location(
+        &mut self,
+        path: std::path::PathBuf,
+        line: usize,
+        utf16_col: usize,
+    ) -> bool {
+        let from = (self.cursor.line, self.cursor.col);
+        let from_path = self.buffer().path.clone();
+        if self.buffer_index_for_path(&path) != Some(self.current_buffer_idx) {
+            if let Err(err) = self.open_file(path.clone()) {
+                self.set_error(format!("Cannot open {}: {err:#}", path.display()));
+                return false;
+            }
+        }
+        self.previous_jump_position = Some((from_path.clone(), from.0, from.1));
+        self.jump_list.record(from_path, from.0, from.1);
+        self.goto_lsp_location(line, utf16_col);
+        true
+    }
+
     fn lsp_utf16_col_to_buffer_col(&self, line: usize, utf16_col: usize) -> usize {
         Self::lsp_utf16_col_to_buffer_col_in_buffer(
             &self.buffers[self.current_buffer_idx],
@@ -16952,6 +16975,40 @@ six
 
     // LSP `Location.col` is in UTF-16 code units; the cursor column is a
     // character index. These go through the same helper the jump sites use.
+    #[test]
+    fn jump_to_lsp_location_into_unreadable_file_keeps_buffer_cursor_and_jump_list() {
+        let path = std::env::temp_dir().join(format!("nevi-jump-bad-{}.rs", std::process::id()));
+        std::fs::write(&path, [0xff, 0xfe, 0x00]).expect("write fixture");
+        let mut editor = Editor::default();
+        editor.set_size(80, 24);
+        editor.buffer_mut().set_content("one\ntwo\n");
+        editor.goto_line(2);
+
+        assert!(!editor.jump_to_lsp_location(path.clone(), 0, 0));
+        std::fs::remove_file(&path).expect("remove fixture");
+
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
+        assert_eq!(editor.buffer().path, None);
+        assert!(!editor.jump_back(1));
+    }
+
+    #[test]
+    fn jump_to_lsp_location_in_current_file_only_moves_the_cursor() {
+        let path = std::env::temp_dir().join(format!("nevi-jump-same-{}.rs", std::process::id()));
+        std::fs::write(&path, "one\ntwo\n").expect("write fixture");
+        let mut editor = Editor::default();
+        editor.set_size(80, 24);
+        editor.open_file(path.clone()).expect("open");
+        editor.buffer_mut().set_content("one\ntwo\nunsaved\n");
+
+        assert!(editor.jump_to_lsp_location(path.clone(), 2, 0));
+        std::fs::remove_file(&path).expect("remove fixture");
+
+        assert_eq!(editor.cursor.line, 2);
+        assert!(editor.jump_back(1));
+        assert_eq!(editor.cursor.line, 0);
+    }
+
     #[test]
     fn goto_lsp_location_converts_utf16_column_past_emoji() {
         let mut editor = Editor::default();

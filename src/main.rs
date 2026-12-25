@@ -1988,14 +1988,12 @@ fn main() -> anyhow::Result<()> {
                                     // Single result - jump directly
                                     let loc = &locations[0];
                                     if let Some(path) = lsp::uri_to_path(&loc.uri) {
-                                        // Record current position before jumping
-                                        editor.record_jump();
-                                        editor.open_file(path)?;
-                                        editor.goto_lsp_location(loc.line, loc.col);
-                                        editor.set_status(format!(
-                                            "Jumped to {}",
-                                            target_kind.label()
-                                        ));
+                                        if editor.jump_to_lsp_location(path, loc.line, loc.col) {
+                                            editor.set_status(format!(
+                                                "Jumped to {}",
+                                                target_kind.label()
+                                            ));
+                                        }
                                     }
                                 }
                                 n => {
@@ -2003,15 +2001,13 @@ fn main() -> anyhow::Result<()> {
                                     // TODO: Show picker when multiple definitions exist
                                     let loc = &locations[0];
                                     if let Some(path) = lsp::uri_to_path(&loc.uri) {
-                                        // Record current position before jumping
-                                        editor.record_jump();
-                                        editor.open_file(path)?;
-                                        editor.goto_lsp_location(loc.line, loc.col);
-                                        editor.set_status(format!(
-                                            "Jumped to {} (1 of {})",
-                                            target_kind.label(),
-                                            n
-                                        ));
+                                        if editor.jump_to_lsp_location(path, loc.line, loc.col) {
+                                            editor.set_status(format!(
+                                                "Jumped to {} (1 of {})",
+                                                target_kind.label(),
+                                                n
+                                            ));
+                                        }
                                     }
                                 }
                             }
@@ -2168,15 +2164,10 @@ fn main() -> anyhow::Result<()> {
                                 // Single reference - jump directly
                                 let loc = &locations[0];
                                 if let Some(path) = lsp::uri_to_path(&loc.uri) {
-                                    editor.record_jump();
-                                    // Open the file if different
-                                    let current_path = editor.buffer().path.clone();
-                                    if current_path.as_ref() != Some(&path) {
-                                        let _ = editor.open_file(path);
+                                    if editor.jump_to_lsp_location(path, loc.line, loc.col) {
+                                        editor.set_status("1 reference");
                                     }
-                                    editor.goto_lsp_location(loc.line, loc.col);
                                 }
-                                editor.set_status("1 reference");
                             } else {
                                 // Multiple references - show picker
                                 editor.show_references_picker(locations);
@@ -4017,8 +4008,6 @@ until grep -q '"id":{number},"result"' "$0.sent"; do sleep 0.01; done
         let early_returns: Vec<&str> = event_loop
             .lines()
             .filter(|line| line.contains(")?") && !line.trim_start().starts_with("//"))
-            // Opening a jump target is tracked separately in #534.
-            .filter(|line| !line.contains(concat!("editor.open_file(", "path)?")))
             .collect();
         assert!(early_returns.is_empty(), "{early_returns:#?}");
         assert!(!event_loop.contains(concat!("return ", "Err")));

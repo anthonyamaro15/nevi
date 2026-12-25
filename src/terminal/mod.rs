@@ -6206,13 +6206,7 @@ fn handle_references_picker_key(editor: &mut Editor, key: KeyEvent) {
             if let Some(picker) = editor.references_picker.take() {
                 if let Some(loc) = picker.items.get(picker.selected) {
                     if let Some(path) = crate::lsp::uri_to_path(&loc.uri) {
-                        editor.record_jump();
-                        // Open the file if different
-                        let current_path = editor.buffer().path.clone();
-                        if current_path.as_ref() != Some(&path) {
-                            let _ = editor.open_file(path);
-                        }
-                        editor.goto_lsp_location(loc.line, loc.col);
+                        editor.jump_to_lsp_location(path, loc.line, loc.col);
                     }
                 }
             }

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixes
+
+- A go to definition, declaration, implementation or references jump into a file that cannot be opened (no read permission, not valid UTF-8) now shows an error and leaves the buffer, cursor and jump list as they were. Before, go to definition exited Nevi, and a references jump moved the cursor in the buffer that was already open. A definition inside the current file now only moves the cursor. (#534)
+
 ### Performance
 
 - Re-indenting many lines with `=` no longer counts the brackets again from the top of the file for every line, which made large files slow. `gg=G` on a 2,100 line Rust file with scrambled indentation went from about 1.03 seconds to about 0.14. The resulting indentation is the same as before.
