@@ -6,9 +6,10 @@
 //! silently drop the edit.
 
 use super::buffer::{regular_file_metadata, write_file_atomically};
-use super::{Editor, project_replace_display_path};
+use super::{Editor, Mode, project_replace_display_path};
 use crate::lsp::types::TextEdit;
 use crate::project_replace::ProjectReplaceFile;
+use std::cmp::Reverse;
 use std::path::Path;
 
 /// What a workspace edit changed, for the status line and the LSP sync.
@@ -42,6 +43,41 @@ impl WorkspaceEditOutcome {
             ));
         }
         message
+    }
+
+    /// Status line for an edit with a title: a code action, or an edit the
+    /// server asked for.
+    pub fn titled_summary(&self, title: &str) -> String {
+        let mut message = if self.total_edits > 0 {
+            format!(
+                "Applied '{}' ({} edits in {} file(s))",
+                title, self.total_edits, self.files_changed
+            )
+        } else {
+            format!("Action '{}' applied no edits", title)
+        };
+        if self.skipped_edits > 0 {
+            message.push_str(&format!(", {} skipped", self.skipped_edits));
+        }
+        if !self.errors.is_empty() {
+            message.push_str(&format!(
+                ", failed to edit {} file(s): {}",
+                self.errors.len(),
+                self.errors.join("; ")
+            ));
+        }
+        if self.other_buffers_modified > 0 {
+            message.push_str(&format!(
+                ", {} other buffer(s) unsaved (:wa)",
+                self.other_buffers_modified
+            ));
+        }
+        message
+    }
+
+    /// Nothing was skipped and no file failed.
+    pub fn is_complete(&self) -> bool {
+        self.skipped_edits == 0 && self.errors.is_empty()
     }
 }
 
@@ -114,6 +150,79 @@ impl Editor {
             self.refresh_git_state();
         }
         outcome
+    }
+
+    /// Apply an edit that a server asks for while it runs a picked command.
+    /// It is checked first and refused whole, with the reason. The user may
+    /// have gone on meanwhile, so the cursor and a selection stay at their
+    /// text, and what holds places in the old text is closed.
+    pub fn apply_server_edit(
+        &mut self,
+        edits: &[(String, Vec<TextEdit>)],
+    ) -> Result<WorkspaceEditOutcome, String> {
+        let mut current_edits: Vec<TextEdit> = Vec::new();
+        for (uri, file_edits) in edits {
+            if self.check_server_edit(uri, file_edits)? == Some(self.current_buffer_idx) {
+                current_edits.extend_from_slice(file_edits);
+            }
+        }
+        let current_edits = from_the_end(&current_edits);
+        let follow = |line: usize, col: usize| {
+            current_edits.iter().fold((line, col), |position, edit| {
+                match self.text_edit_buffer_range(edit) {
+                    (_, end) if position < end => position,
+                    _ => self.position_after_text_edit(position, edit),
+                }
+            })
+        };
+        let cursor = follow(self.cursor.line, self.cursor.col);
+        let anchor = follow(self.visual.anchor_line, self.visual.anchor_col);
+
+        let outcome = self.apply_workspace_edit(edits);
+
+        (self.cursor.line, self.cursor.col) = cursor;
+        (self.visual.anchor_line, self.visual.anchor_col) = anchor;
+        self.clamp_cursor();
+        self.scroll_to_cursor();
+        self.hide_code_actions_picker();
+        self.completion.hide();
+        self.signature_help = None;
+        self.signature_help_trigger = None;
+        self.copilot_ghost = None;
+        self.pending_visual_block_edit = None;
+        // The edit ended the undo step of an insert that was just started.
+        if matches!(self.mode, Mode::Insert | Mode::Replace) {
+            self.begin_change();
+        }
+        Ok(outcome)
+    }
+
+    /// Whether all of a server's edits to one file can be applied; returns
+    /// its buffer when it is open. The server knows the current file as it is
+    /// in the buffer, any other file only as it is on disk.
+    fn check_server_edit(&self, uri: &str, edits: &[TextEdit]) -> Result<Option<usize>, String> {
+        let path = crate::lsp::uri_to_path(uri).ok_or_else(|| format!("{uri} is not a file"))?;
+        let name = match &self.project_root {
+            Some(root) => project_replace_display_path(root, &path),
+            None => path.display().to_string(),
+        };
+        let open = self.buffer_index_for_path(&path);
+        let line_count = match open.map(|idx| &self.buffers[idx]) {
+            Some(buffer) if buffer.is_read_only() => return Err(format!("{name} is read-only")),
+            Some(buffer) if open == Some(self.current_buffer_idx) => buffer.len_lines(),
+            Some(buffer) if buffer.dirty => return Err(format!("{name} has unsaved changes")),
+            Some(buffer) if buffer.has_external_changes() => {
+                return Err(format!("{name} is newer on disk"));
+            }
+            Some(buffer) => buffer.len_lines(),
+            None => read_for_edit(&path)
+                .map_err(|err| format!("{name}: {err}"))?
+                .len_lines(),
+        };
+        if !edits.iter().all(|edit| edit_range_fits(edit, line_count)) {
+            return Err(format!("it is outside the text of {name}"));
+        }
+        Ok(open)
     }
 
     /// Apply the last `:ProjectReplace` preview. Every check that can refuse
@@ -289,23 +398,31 @@ fn edit_range_fits(edit: &TextEdit, line_count: usize) -> bool {
     edit.end_line < line_count && (edit.start_line, edit.start_col) <= (edit.end_line, edit.end_col)
 }
 
+/// LSP edits in the order to apply them: from the end backwards, so that the
+/// positions of the rest stay right. An edit that starts where another one
+/// ends goes first, and of several inserts at one place the last goes first,
+/// which leaves them in the order the server gave.
+pub(super) fn from_the_end(edits: &[TextEdit]) -> Vec<&TextEdit> {
+    let mut sorted: Vec<&TextEdit> = edits.iter().rev().collect();
+    sorted.sort_by_key(|e| Reverse((e.start_line, e.start_col, e.end_line, e.end_col)));
+    sorted
+}
+
+fn read_for_edit(path: &Path) -> anyhow::Result<ropey::Rope> {
+    regular_file_metadata(path)?;
+    let content = std::fs::read_to_string(path)?;
+    Ok(ropey::Rope::from_str(&content))
+}
+
 /// Apply LSP text edits to a file that is not open: read it, apply the edits
 /// from the end backwards, and write it through the same atomic path as a
 /// save (temp file, permissions kept, a symlink's target updated).
 fn apply_edits_to_file(path: &Path, edits: &[TextEdit]) -> anyhow::Result<usize> {
-    regular_file_metadata(path)?;
-    let content = std::fs::read_to_string(path)?;
-    let mut text = ropey::Rope::from_str(&content);
-
-    let mut sorted_edits: Vec<&TextEdit> = edits.iter().collect();
-    sorted_edits.sort_by(|a, b| match b.end_line.cmp(&a.end_line) {
-        std::cmp::Ordering::Equal => b.end_col.cmp(&a.end_col),
-        other => other,
-    });
+    let mut text = read_for_edit(path)?;
 
     let line_count = text.len_lines();
     let mut applied = 0;
-    for edit in &sorted_edits {
+    for edit in from_the_end(edits) {
         if !edit_range_fits(edit, line_count) {
             continue;
         }
@@ -372,9 +489,10 @@ fn utf16_position_to_rope_char(text: &ropey::Rope, line: usize, utf16_col: usize
 #[cfg(test)]
 mod tests {
     use super::apply_edits_to_file;
-    use crate::editor::{Cursor, Editor};
+    use crate::editor::{CopilotGhostText, Cursor, Editor};
     use crate::lsp::path_to_uri;
-    use crate::lsp::types::TextEdit;
+    use crate::lsp::types::{SignatureHelpResult, TextEdit};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use std::path::{Path, PathBuf};
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -686,6 +804,192 @@ mod tests {
             outcome.summary(),
             "Renamed: 0 edits in 0 file(s), 1 skipped"
         );
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    // What "Move to a new file" sends for a file whose first import goes away.
+    #[test]
+    fn touching_edits_land_the_same_in_an_open_buffer_and_a_file() {
+        let tmp = unique_temp_dir("nevi_touching_edits");
+        let text = "import a;\nimport b;\n";
+        let remove_line = TextEdit {
+            end_line: 1,
+            ..edit(0, 0, 0, "")
+        };
+        for (edits, expected) in [
+            (
+                vec![remove_line, edit(1, 0, 0, "import c;\n")],
+                "import c;\nimport b;\n",
+            ),
+            (
+                vec![edit(0, 0, 0, "// 1\n"), edit(0, 0, 0, "// 2\n")],
+                "// 1\n// 2\nimport a;\nimport b;\n",
+            ),
+            (
+                vec![edit(0, 0, 6, "use"), edit(0, 0, 0, "// 1\n")],
+                "// 1\nuse a;\nimport b;\n",
+            ),
+        ] {
+            let path = tmp.join("use.ts");
+            std::fs::write(&path, text).unwrap();
+            let edits = [(path_to_uri(&path), edits)];
+
+            let mut editor = Editor::default();
+            editor.open_file(path.clone()).unwrap();
+            editor.apply_workspace_edit(&edits);
+            assert_eq!(editor.buffer().content(), expected);
+
+            Editor::default().apply_workspace_edit(&edits);
+            assert_eq!(read(&path), expected);
+        }
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    fn press(editor: &mut Editor, keys: &str) {
+        for key in keys.chars() {
+            let key = match key {
+                '\u{1b}' => KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+                'A'..='Z' => KeyEvent::new(KeyCode::Char(key), KeyModifiers::SHIFT),
+                _ => KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE),
+            };
+            crate::terminal::handle_key(editor, key);
+        }
+    }
+
+    // A command can answer after the user has gone on.
+    #[test]
+    fn a_server_edit_above_the_cursor_does_not_move_it_to_other_text() {
+        let tmp = unique_temp_dir("nevi_server_edit_cursor");
+        let path = tmp.join("main.rs");
+        std::fs::write(&path, "one\ntwo\nthree\n").unwrap();
+        let line_above = || edit(0, 0, 0, "use a;\n");
+        let whole_text = |text| TextEdit {
+            end_line: 3,
+            ..edit(0, 0, 0, text)
+        };
+        for (before, server_edit, after, expected) in [
+            ("jl", line_above(), "x", "use a;\none\nto\nthree\n"),
+            (
+                "jA",
+                line_above(),
+                "ab\u{1b}",
+                "use a;\none\ntwoab\nthree\n",
+            ),
+            ("jR", line_above(), "XY\u{1b}", "use a;\none\nXYo\nthree\n"),
+            ("jV", line_above(), "d", "use a;\none\nthree\n"),
+            ("jV:", line_above(), "d", "use a;\none\nthree\n"),
+            (
+                "j",
+                whole_text("ONE\nTWO\nTHREE\n"),
+                "x",
+                "ONE\nWO\nTHREE\n",
+            ),
+            ("jj", whole_text("ONE\n"), "x", "NE\n"),
+        ] {
+            let mut editor = Editor::default();
+            editor.open_file(path.clone()).unwrap();
+            press(&mut editor, before);
+            let edits = [(path_to_uri(&path), vec![server_edit])];
+            editor.apply_server_edit(&edits).expect("applied");
+            let edited = editor.buffer().content();
+            press(&mut editor, after);
+            if before.ends_with(':') {
+                let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+                crate::terminal::handle_key(&mut editor, enter);
+            }
+            assert_eq!(editor.buffer().content(), expected, "{before}");
+
+            // What was typed is one undo step, the edit is another one.
+            editor.undo();
+            assert_eq!(editor.buffer().content(), edited, "{before}");
+            editor.undo();
+            assert_eq!(editor.buffer().content(), "one\ntwo\nthree\n");
+        }
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn a_server_edit_closes_what_holds_places_in_the_old_text() {
+        let tmp = unique_temp_dir("nevi_server_edit_popups");
+        let path = tmp.join("main.rs");
+        std::fs::write(&path, "one\ntwo\n").unwrap();
+        let mut editor = Editor::default();
+        editor.set_size(80, 12);
+        editor.open_file(path.clone()).unwrap();
+        let ctrl_v = KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL);
+        crate::terminal::handle_key(&mut editor, ctrl_v);
+        press(&mut editor, "jI");
+        editor.show_code_actions_picker(Vec::new());
+        editor.completion.active = true;
+        editor.signature_help = Some(SignatureHelpResult {
+            signatures: Vec::new(),
+            active_signature: 0,
+            active_parameter: None,
+        });
+        editor.signature_help_trigger = Some((0, 1));
+        editor.copilot_ghost = Some(CopilotGhostText {
+            inline_text: "ghost".to_string(),
+            additional_lines: Vec::new(),
+            trigger_line: 0,
+            trigger_col: 0,
+            count_display: String::new(),
+        });
+
+        let lines = "use a;\n".repeat(40);
+        let edits = [(path_to_uri(&path), vec![edit(0, 0, 0, &lines)])];
+        editor.apply_server_edit(&edits).expect("applied");
+
+        assert!(editor.code_actions_picker.is_none());
+        assert!(!editor.completion.active);
+        assert!(editor.signature_help.is_none());
+        assert_eq!(editor.signature_help_trigger, None);
+        assert!(editor.copilot_ghost.is_none());
+        assert!(editor.pending_visual_block_edit.is_none());
+        // The cursor went down with its text, and the view with the cursor.
+        assert_eq!(editor.cursor.line, 40);
+        assert!(editor.viewport_offset > 28);
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    // The edit to the first file is fine, but a server's edit is not applied
+    // in part.
+    #[test]
+    fn a_server_edit_with_a_file_that_cannot_take_it_changes_nothing() {
+        let tmp = unique_temp_dir("nevi_server_edit_refused");
+        let path = |name: &str| tmp.join(name);
+        for name in ["main.rs", "unsaved.rs", "newer.rs", "view.rs", "closed.rs"] {
+            std::fs::write(path(name), "old text\n").unwrap();
+        }
+        let mut editor = Editor::default();
+        editor.set_project_root(crate::paths::canonicalize(&tmp).unwrap());
+        editor.open_file_read_only(path("view.rs")).unwrap();
+        editor.open_file(path("unsaved.rs")).unwrap();
+        make_dirty(&mut editor);
+        editor.open_file(path("newer.rs")).unwrap();
+        let newer = std::fs::File::options().write(true).open(path("newer.rs"));
+        let later = SystemTime::now() + std::time::Duration::from_secs(60);
+        newer.unwrap().set_modified(later).unwrap();
+        editor.open_file(path("main.rs")).unwrap();
+
+        for (name, line, reason) in [
+            ("unsaved.rs", 0, "unsaved.rs has unsaved changes"),
+            ("newer.rs", 0, "newer.rs is newer on disk"),
+            ("view.rs", 0, "view.rs is read-only"),
+            ("gone.rs", 0, "gone.rs: "),
+            ("closed.rs", 9, "it is outside the text of closed.rs"),
+        ] {
+            let error = editor
+                .apply_server_edit(&[
+                    (path_to_uri(&path("main.rs")), vec![edit(0, 0, 3, "new")]),
+                    (path_to_uri(&path(name)), vec![edit(line, 0, 3, "new")]),
+                ])
+                .expect_err("refused");
+            assert!(error.starts_with(reason), "{error}");
+            assert_eq!(editor.buffer().content(), "old text\n");
+        }
+        assert_eq!(read(&path("closed.rs")), "old text\n");
+        let unsaved = editor.buffer_index_for_path(&path("unsaved.rs")).unwrap();
+        assert_eq!(editor.buffers[unsaved].content(), "old text!\n");
         std::fs::remove_dir_all(tmp).unwrap();
     }
 

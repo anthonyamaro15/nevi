@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::config::LspServerConfig;
-use crate::lsp::{LspManager, LspNotification, LspStatus};
+use crate::lsp::{JsonRpcId, LspManager, LspNotification, LspStatus, ServerCommand};
 
 const PROGRESS_DISPLAY_DELAY: Duration = Duration::from_millis(250);
 
@@ -972,6 +972,52 @@ impl MultiLspManager {
             }
         }
         Ok(())
+    }
+
+    /// Run the command of a picked code action on the server of its file
+    pub fn execute_command(
+        &mut self,
+        path: &PathBuf,
+        command: ServerCommand,
+        buffer_id: u64,
+        buffer_version: u64,
+    ) -> anyhow::Result<()> {
+        let lang = self
+            .language_for_path(path)
+            .ok_or_else(|| anyhow::anyhow!("Unknown language for {:?}", path))?;
+
+        if let Some(instance) = self.get_instance_mut(lang) {
+            if instance.ready {
+                instance
+                    .manager
+                    .execute_command(command, buffer_id, buffer_version)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Answer a `workspace/applyEdit` request of this server
+    pub fn apply_edit_result(
+        &mut self,
+        lang: LanguageId,
+        id: JsonRpcId,
+        request_uri: String,
+        applied_version: Option<u64>,
+        failure: Option<String>,
+    ) -> anyhow::Result<()> {
+        if let Some(instance) = self.get_instance_mut(lang) {
+            instance
+                .manager
+                .apply_edit_result(id, request_uri, applied_version, failure)?;
+        }
+        Ok(())
+    }
+
+    /// Whether `version` is the last text this server was sent for the file
+    pub fn has_document_version(&self, lang: LanguageId, path: &Path, version: i32) -> bool {
+        self.instances
+            .get(&lang)
+            .is_some_and(|instance| instance.document_versions.get(path) == Some(&version))
     }
 
     /// Shutdown all servers

@@ -259,6 +259,126 @@ fn request_selected_completion_resolve(
     let _ = mlsp.completion_resolve(&path, raw_data, item_id, label);
 }
 
+/// Sends the current file's text to its server if the server has not seen it.
+/// The loop does this once per pass; a message that builds on the text cannot
+/// wait for that.
+fn sync_lsp_text(
+    editor: &Editor,
+    mlsp: &mut MultiLspManager,
+    lsp_current_file: Option<&Path>,
+    lsp_synced_version: &mut Option<u64>,
+) {
+    let buffer = editor.buffer();
+    let Some(path) = buffer.path.as_ref() else {
+        return;
+    };
+    if lsp_current_file == Some(path.as_path()) && *lsp_synced_version != Some(buffer.version()) {
+        let _ = mlsp.did_change(path, &buffer.content());
+        *lsp_synced_version = Some(buffer.version());
+    }
+}
+
+/// Runs a picked command on the server of the current file, after the edit
+/// that came with it.
+fn run_server_command(
+    editor: &mut Editor,
+    mlsp: &mut MultiLspManager,
+    command: lsp::ServerCommand,
+    lsp_current_file: Option<&Path>,
+    lsp_synced_version: &mut Option<u64>,
+) {
+    let own_edit = editor.status_message.clone();
+    editor.applied_server_edit = own_edit.filter(|_| command.after_edit);
+    sync_lsp_text(editor, mlsp, lsp_current_file, lsp_synced_version);
+    let buffer = editor.buffer();
+    if let Some(path) = buffer.path.as_ref() {
+        let _ = mlsp.execute_command(path, command, buffer.id(), buffer.version());
+    }
+}
+
+/// Shows why an edit was refused, behind the one that was applied before it.
+fn show_refused_server_edit(editor: &mut Editor, reason: &str) {
+    let refused = format!("Server edit refused: {reason}");
+    let line = editor.status_message.as_deref().unwrap_or_default();
+    match editor.applied_server_edit.as_deref() {
+        Some(applied) if line.starts_with(applied) => {
+            editor.set_warning(format!("{applied}; {refused}"));
+        }
+        _ => editor.set_error(refused),
+    }
+}
+
+/// Shows that a picked command failed. `edited` leaves out an edit whose
+/// answer the server did not wait for. The editor knows what came of it.
+fn show_failed_command(editor: &mut Editor, title: &str, edited: bool, message: &str) {
+    if edited {
+        editor.set_warning(format!(
+            "Action '{title}' applied its edit, then failed: {message}"
+        ));
+    } else if let Some(applied) = editor.applied_server_edit.as_deref() {
+        editor.set_warning(format!("{applied}; Action '{title}' failed: {message}"));
+    } else {
+        editor.set_error(format!("Action '{title}' failed: {message}"));
+    }
+}
+
+/// Applies an edit a running command asks for, shows the result and answers
+/// the server. As for a rename, the user must still be at the text the command
+/// was picked on. The new text goes out before the answer, so the server's
+/// next edit is made for it.
+fn apply_server_edit(
+    editor: &mut Editor,
+    mlsp: &mut MultiLspManager,
+    lang: LanguageId,
+    edit: lsp::ServerEdit,
+    lsp_current_file: Option<&Path>,
+    lsp_synced_version: &mut Option<u64>,
+) {
+    let command = edit.command;
+    let current = editor.buffer().id() == command.buffer_id
+        && lsp_response_matches_current_buffer(editor, &command.uri, command.buffer_version);
+    // A server that keeps its fixes, like ESLint, can send one for older text.
+    let old = edit
+        .versions
+        .iter()
+        .any(|(path, version)| !mlsp.has_document_version(lang, path, *version));
+    let result = if !current {
+        // Of several commands that run, this need not be the last one picked.
+        Err(format!(
+            "the text or the file changed since '{}' was picked",
+            command.title
+        ))
+    } else if old {
+        Err("it is for an older version of the text".to_string())
+    } else {
+        editor.apply_server_edit(&edit.edits)
+    };
+
+    let mut applied_version = None;
+    let failure = match result {
+        Ok(outcome) => {
+            sync_lsp_text(editor, mlsp, lsp_current_file, lsp_synced_version);
+            let message = outcome.titled_summary(&edit.title);
+            if outcome.total_edits > 0 {
+                applied_version = Some(editor.buffer().version());
+                editor.applied_server_edit = Some(message.clone());
+            }
+            if outcome.errors.is_empty() {
+                editor.set_status(message);
+                None
+            } else {
+                editor.set_error(message.clone());
+                Some(message)
+            }
+        }
+        Err(reason) => {
+            show_refused_server_edit(editor, &reason);
+            Some(reason)
+        }
+    };
+    let _ = mlsp.apply_edit_result(lang, edit.id, command.uri, applied_version, failure);
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CliStartupAction {
     PrintVersion,
@@ -1271,6 +1391,15 @@ fn main() -> anyhow::Result<()> {
                                                 editor.buffer().version(),
                                             );
                                         }
+                                        LspAction::ExecuteCommand(command) => {
+                                            run_server_command(
+                                                &mut editor,
+                                                mlsp,
+                                                command,
+                                                lsp_current_file.as_deref(),
+                                                &mut lsp_synced_version,
+                                            );
+                                        }
                                     }
                                 }
                             } else {
@@ -2145,6 +2274,29 @@ fn main() -> anyhow::Result<()> {
                                     }
                                 }
                             }
+                            needs_redraw = true;
+                        }
+                        LspNotification::ApplyEdit(edit) => {
+                            apply_server_edit(
+                                &mut editor,
+                                mlsp,
+                                lang,
+                                edit,
+                                lsp_current_file.as_deref(),
+                                &mut lsp_synced_version,
+                            );
+                            needs_redraw = true;
+                        }
+                        LspNotification::ServerEditRefused { reason } => {
+                            show_refused_server_edit(&mut editor, &reason);
+                            needs_redraw = true;
+                        }
+                        LspNotification::CommandFailed {
+                            title,
+                            edited,
+                            message,
+                        } => {
+                            show_failed_command(&mut editor, &title, edited, &message);
                             needs_redraw = true;
                         }
                         LspNotification::CompletionResolved {
@@ -3464,6 +3616,374 @@ while read -r line; do :; done"#,
         );
         assert_eq!(editor.lsp_state, nevi::lsp::LspStatus::Starting);
         assert_eq!(stand_in.spawn_count_settles_at(1), 1);
+    }
+
+    /// `main.rs` open on a server that records what it is sent and, when it is
+    /// sent a command, asks for one edit to that file after the other.
+    #[cfg(unix)]
+    struct CommandLsp {
+        stand_in: StandInLsp,
+        open: OpenCheck,
+        editor: Editor,
+    }
+
+    #[cfg(unix)]
+    impl CommandLsp {
+        fn new(prefix: &str, edits: &[&str]) -> Self {
+            let frame = |body: &str| format!("Content-Length: {}\r\n\r\n{body}", body.len());
+            let ready = frame(r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#);
+            let mut script = format!(
+                r#"read -r header
+printf '%s' '{ready}'
+exec 3<&0
+cat <&3 > "$0.sent" &
+until grep -q workspace/executeCommand "$0.sent"; do sleep 0.01; done
+"#
+            );
+            for number in 0..edits.len() {
+                script.push_str(&format!(
+                    r#"cat "$0.{number}"
+until grep -q '"id":{number},"result"' "$0.sent"; do sleep 0.01; done
+"#
+                ));
+            }
+            script.push_str("wait");
+            let stand_in = StandInLsp::new(prefix, &script);
+            let dir = nevi::lsp::path_to_uri(&stand_in.dir);
+            for (number, edit) in edits.iter().enumerate() {
+                let request = format!(
+                    r#"{{"jsonrpc":"2.0","id":{number},"method":"workspace/applyEdit","params":{{"label":"Sort","edit":{}}}}}"#,
+                    edit.replace("DIR", &dir)
+                );
+                let file = stand_in.dir.join(format!("stand-in-lsp.{number}"));
+                std::fs::write(file, frame(&request)).unwrap();
+            }
+
+            let mut lsp = Self {
+                open: OpenCheck::new(&stand_in),
+                editor: stand_in.editor(),
+                stand_in,
+            };
+            let file = &lsp.stand_in.file;
+            lsp.open.mlsp.ensure_server_for_file(file).unwrap();
+            lsp.wait_for(|n| matches!(n, nevi::LspNotification::Initialized));
+            assert!(lsp.open.run(&mut lsp.editor, false));
+            lsp
+        }
+
+        fn wait_for(
+            &mut self,
+            wanted: impl Fn(&nevi::LspNotification) -> bool,
+        ) -> nevi::LspNotification {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut others = Vec::new();
+            while Instant::now() < deadline {
+                match self.open.mlsp.poll_notifications_limited(Some(1)).pop() {
+                    Some((_, notification)) if wanted(&notification) => return notification,
+                    Some((_, notification)) => others.push(notification),
+                    None => std::thread::sleep(Duration::from_millis(5)),
+                }
+            }
+            panic!("the notification did not come, only {others:?}");
+        }
+
+        /// Opens the picker with an action that has an edit to `main.rs` and
+        /// a command.
+        fn offer(&mut self) {
+            let uri = nevi::lsp::path_to_uri(&self.stand_in.file);
+            let title = "Organize imports".to_string();
+            let action = nevi::lsp::CodeActionItem {
+                title: title.clone(),
+                kind: None,
+                is_preferred: false,
+                edits: vec![(
+                    uri.clone(),
+                    vec![nevi::lsp::TextEdit {
+                        start_line: 0,
+                        start_col: 3,
+                        end_line: 0,
+                        end_col: 7,
+                        new_text: "picked".to_string(),
+                    }],
+                )],
+                command: Some(nevi::lsp::ServerCommand {
+                    title,
+                    name: "organize.imports".to_string(),
+                    arguments: Some(serde_json::json!([{"deep": [1, null]}, "two"])),
+                    uri,
+                    after_edit: true,
+                }),
+            };
+            self.editor.show_code_actions_picker(vec![action]);
+        }
+
+        /// Picks the action and does what the loop does with its command.
+        fn pick(&mut self) {
+            self.press(KeyCode::Enter);
+            let command = self.editor.pending_lsp_action.take();
+            let Some(super::LspAction::ExecuteCommand(command)) = command else {
+                panic!("the command of the picked action should wait for the loop");
+            };
+            self.run(command);
+        }
+
+        fn run(&mut self, command: nevi::lsp::ServerCommand) {
+            super::run_server_command(
+                &mut self.editor,
+                &mut self.open.mlsp,
+                command,
+                self.open.current.as_deref(),
+                &mut self.open.synced,
+            );
+        }
+
+        fn open_other_file(&mut self) {
+            let other = self.stand_in.dir.join("other.rs");
+            std::fs::write(&other, "fn other() {}\n").unwrap();
+            self.editor.open_file(other).unwrap();
+            self.editor.insert_char('/');
+        }
+
+        fn press(&mut self, code: KeyCode) {
+            let key = KeyEvent::new(code, KeyModifiers::NONE);
+            super::handle_key(&mut self.editor, key);
+        }
+
+        /// Takes the server's next edit like the loop does. Returns what the
+        /// server was sent up to the answer.
+        fn next_edit(&mut self, number: usize) -> String {
+            let edit = self.wait_for(|n| matches!(n, nevi::LspNotification::ApplyEdit(_)));
+            let nevi::LspNotification::ApplyEdit(edit) = edit else {
+                unreachable!()
+            };
+            self.editor.clear_status();
+            super::apply_server_edit(
+                &mut self.editor,
+                &mut self.open.mlsp,
+                nevi::LanguageId::Rust,
+                edit,
+                self.open.current.as_deref(),
+                &mut self.open.synced,
+            );
+            self.sent(&format!(r#""id":{number},"result":"#))
+        }
+
+        fn sent(&self, last: &str) -> String {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let sent = std::fs::read_to_string(self.stand_in.dir.join("stand-in-lsp.sent"))
+                    .unwrap_or_default();
+                if sent.contains(last) && sent.ends_with('}') {
+                    return sent;
+                }
+                assert!(Instant::now() < deadline, "no {last} in {sent}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+
+    /// Puts a line in front of `main.rs`.
+    #[cfg(unix)]
+    const INSERT: &str = r#"{"changes":{"DIR/main.rs":[{"newText":"// new\n","range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}}}]}}"#;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_picked_command_reaches_the_server_with_its_arguments_after_its_edit() {
+        let mut lsp = CommandLsp::new("nevi_lsp_command", &[]);
+        lsp.offer();
+
+        lsp.pick();
+
+        let sent = lsp.sent("workspace/executeCommand");
+        for param in [
+            r#""command":"organize.imports""#,
+            r#""arguments":[{"deep":[1,null]},"two"]"#,
+        ] {
+            assert!(sent.contains(param), "{sent}");
+        }
+        let edit = sent.find("fn picked() {}").expect("the edit is sent");
+        assert!(edit < sent.find("workspace/executeCommand").unwrap());
+    }
+
+    // A jump back shows the file before the loop has opened it on the server.
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_is_not_sent_for_a_file_the_server_does_not_have_open() {
+        let mut lsp = CommandLsp::new("nevi_lsp_jump_back", &[INSERT]);
+        lsp.offer();
+        lsp.pick();
+        lsp.open.current = None;
+
+        let sent = lsp.next_edit(0);
+
+        assert_eq!(lsp.editor.buffer().content(), "// new\nfn picked() {}\n");
+        assert!(sent.contains(r#""applied":true"#), "{sent}");
+        assert!(!sent.contains("// new"), "{sent}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn edits_of_a_running_command_change_the_buffer_and_are_answered_applied() {
+        let mut lsp = CommandLsp::new("nevi_lsp_apply_edit", &[INSERT, INSERT]);
+        lsp.offer();
+        lsp.pick();
+
+        for (number, text) in [
+            "// new\nfn picked() {}\n",
+            "// new\n// new\nfn picked() {}\n",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let sent = lsp.next_edit(number);
+
+            assert_eq!(lsp.editor.buffer().content(), text);
+            assert_eq!(
+                lsp.editor.status_message.as_deref(),
+                Some("Applied 'Sort' (1 edits in 1 file(s))")
+            );
+            // The server has the new text before it reads the answer, and the
+            // loop does not send it again.
+            let answer = format!(r#""id":{number},"result":{{"applied":true}}"#);
+            let answer = sent.find(&answer).unwrap_or_else(|| panic!("{sent}"));
+            let text = serde_json::to_string(text).unwrap();
+            assert!(sent.find(&text).expect("the new text is sent") < answer);
+            assert_eq!(lsp.open.synced, Some(lsp.editor.buffer().version()));
+        }
+    }
+
+    // As for a rename: the edit was made for the text at the pick.
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_is_refused_when_the_user_changed_the_text_or_the_file() {
+        let typed = |lsp: &mut CommandLsp| {
+            for key in ['i', '/'] {
+                lsp.press(KeyCode::Char(key));
+            }
+        };
+        // Another text with the version of the pick: a reload counts from 0.
+        let reloaded = |lsp: &mut CommandLsp| {
+            let picked = lsp.editor.buffer().version();
+            lsp.editor.reload().unwrap();
+            while lsp.editor.buffer().version() < picked {
+                lsp.editor.insert_char('/');
+            }
+        };
+        let cases: [(&str, &dyn Fn(&mut CommandLsp)); 3] = [
+            ("nevi_lsp_typed", &typed),
+            ("nevi_lsp_left", &CommandLsp::open_other_file),
+            ("nevi_lsp_reloaded", &reloaded),
+        ];
+        let reason = "the text or the file changed since 'Organize imports' was picked";
+        for (prefix, go_on) in cases {
+            let mut lsp = CommandLsp::new(prefix, &[INSERT]);
+            lsp.offer();
+            lsp.pick();
+            go_on(&mut lsp);
+            let before: Vec<_> = lsp.editor.buffers().iter().map(|b| b.content()).collect();
+
+            let sent = lsp.next_edit(0);
+
+            let after: Vec<_> = lsp.editor.buffers().iter().map(|b| b.content()).collect();
+            assert_eq!(after, before);
+            assert_eq!(
+                lsp.editor.status_message,
+                Some(format!("Server edit refused: {reason}"))
+            );
+            let answer = format!(r#""result":{{"applied":false,"failureReason":"{reason}"}}"#);
+            assert!(sent.contains(&answer), "{sent}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_that_could_not_be_written_whole_is_answered_not_applied() {
+        let line = r#"[{"newText":"// new\n","range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}}}]"#;
+        // No room is left for the suffix of the save's temp file.
+        let name = format!("{}.rs", "b".repeat(250));
+        let long = format!(r#"{{"changes":{{"DIR/{name}":{line}}}}}"#);
+        let both = format!(r#"{{"changes":{{"DIR/main.rs":{line},"DIR/{name}":{line}}}}}"#);
+        let mut lsp = CommandLsp::new("nevi_lsp_long_name", &[&long, &both]);
+        std::fs::write(lsp.stand_in.dir.join(&name), "fn b() {}\n").unwrap();
+        lsp.offer();
+        lsp.pick();
+
+        let nothing = lsp.next_edit(0);
+        let applied = lsp.editor.applied_server_edit.clone();
+        let half = lsp.next_edit(1);
+
+        let failed = "failed to edit 1 file(s): ";
+        let answer =
+            format!(r#""applied":false,"failureReason":"Action 'Sort' applied no edits, {failed}"#);
+        assert!(nothing.contains(&answer), "{nothing}");
+        assert!(applied.unwrap().starts_with("Applied 'Organize imports'"));
+        let answer = format!(
+            r#""applied":false,"failureReason":"Applied 'Sort' (1 edits in 1 file(s)), {failed}"#
+        );
+        assert!(half.contains(&answer), "{half}");
+        assert_eq!(lsp.editor.buffer().content(), "// new\nfn picked() {}\n");
+    }
+
+    // A server that does not wait for the answer sends them all at once.
+    #[cfg(unix)]
+    #[test]
+    fn a_refusal_or_a_failure_does_not_hide_an_edit_that_was_applied() {
+        let mut lsp = CommandLsp::new("nevi_lsp_hidden_edit", &[INSERT]);
+        let own = "Applied 'Organize imports' (1 edits in 1 file(s))";
+        let applied = "Applied 'Sort' (1 edits in 1 file(s))";
+        let refuse = |lsp: &mut CommandLsp, reason: &str| {
+            super::show_refused_server_edit(&mut lsp.editor, reason);
+            lsp.editor.status_message.clone().unwrap()
+        };
+        let fail = |lsp: &mut CommandLsp, edited: bool| {
+            super::show_failed_command(&mut lsp.editor, "Fix all", edited, "timed out");
+            lsp.editor.status_message.clone().unwrap()
+        };
+
+        lsp.offer();
+        lsp.pick();
+        let expected = format!("{own}; Server edit refused: at once");
+        assert_eq!(refuse(&mut lsp, "at once"), expected);
+
+        lsp.next_edit(0);
+        for reason in ["first", "second"] {
+            let expected = format!("{applied}; Server edit refused: {reason}");
+            assert_eq!(refuse(&mut lsp, reason), expected);
+        }
+        // A key takes the line away, and what was applied is no news later.
+        lsp.press(KeyCode::Char('l'));
+        assert_eq!(refuse(&mut lsp, "third"), "Server edit refused: third");
+
+        let expected = format!("{applied}; Action 'Fix all' failed: timed out");
+        assert_eq!(fail(&mut lsp, false), expected);
+        let expected = "Action 'Fix all' applied its edit, then failed: timed out";
+        assert_eq!(fail(&mut lsp, true), expected);
+
+        lsp.run(nevi::lsp::ServerCommand {
+            title: "Fix all".to_string(),
+            name: "fix.all".to_string(),
+            arguments: None,
+            uri: nevi::lsp::path_to_uri(&lsp.stand_in.file),
+            after_edit: false,
+        });
+        assert_eq!(fail(&mut lsp, false), "Action 'Fix all' failed: timed out");
+    }
+
+    // ESLint keeps its fixes from the last time it checked the file.
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_for_an_older_document_version_is_refused() {
+        let edit = r#"{"documentChanges":[{"textDocument":{"uri":"DIR/main.rs","version":1},"edits":[]}]}"#;
+        let mut lsp = CommandLsp::new("nevi_lsp_old_edit", &[edit]);
+        lsp.offer();
+        // The edit of the action makes this version 2.
+        lsp.pick();
+
+        let sent = lsp.next_edit(0);
+
+        assert_eq!(lsp.editor.buffer().content(), "fn picked() {}\n");
+        assert!(sent.contains(r#""applied":false"#), "{sent}");
+        assert!(sent.contains("older version of the text"), "{sent}");
     }
 
     #[test]
