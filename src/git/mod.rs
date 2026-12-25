@@ -93,7 +93,7 @@ impl GitFileStatus {
 }
 
 /// A single hunk representing a change at a specific line
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitHunk {
     /// Line number (0-indexed)
     pub line: usize,
@@ -102,7 +102,7 @@ pub struct GitHunk {
 }
 
 /// Collection of git diff hunks for a file
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GitDiff {
     /// All hunks in the file
     pub hunks: Vec<GitHunk>,

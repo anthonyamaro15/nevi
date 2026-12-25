@@ -3570,6 +3570,11 @@ impl Editor {
             {
                 continue;
             }
+            // Typing within an already changed line yields the same hunks:
+            // the gutter would not change, so skip the redraw.
+            if self.git_diffs.get(&result.path) == Some(&result.diff) {
+                continue;
+            }
             self.set_git_diff(result.path, result.diff);
             changed = true;
         }
@@ -17017,17 +17022,22 @@ six
     fn stale_background_git_diff_is_discarded() {
         let (tmp, path, mut editor) = open_committed_file("nevi_stale_git_diff", "one\ntwo\n");
 
-        // v1 adds a line; v2 restores the committed text. Results arrive in
-        // order, so if v1 were applied, the first successful poll would
-        // show its Added sign.
+        // v1 adds a line; v2 instead changes the first one. Results arrive
+        // in order, so if v1 were applied, the first successful poll would
+        // show its Added sign. (v2 must differ from the clean diff shown
+        // after opening, or applying it would not report a redraw.)
         editor.buffer_mut().insert_str(2, 0, "three\n");
         editor.request_git_diff();
-        editor.buffer_mut().set_content("one\ntwo\n");
+        editor.buffer_mut().set_content("ONE\ntwo\n");
         editor.request_git_diff();
         wait_for_git_diff(&mut editor);
 
         assert_eq!(editor.git_status_for_line_in_file(&path, 2), None);
-        assert_eq!(editor.current_git_diff_totals(), Some((0, 0)));
+        assert_eq!(
+            editor.git_status_for_line_in_file(&path, 0),
+            Some(crate::git::GitLineStatus::Modified)
+        );
+        assert_eq!(editor.current_git_diff_totals(), Some((0, 1)));
 
         // A HEAD change (epoch bump) also invalidates in-flight diffs.
         editor.buffer_mut().insert_str(0, 0, "zero\n");
@@ -17035,6 +17045,32 @@ six
         editor.update_all_git_diffs();
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert!(!editor.poll_git_diffs());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn background_git_diff_with_unchanged_signs_does_not_redraw() {
+        let (tmp, path, mut editor) = open_committed_file("nevi_same_git_diff", "one\ntwo\n");
+
+        editor.buffer_mut().insert_str(2, 0, "three\n");
+        editor.request_git_diff();
+        wait_for_git_diff(&mut editor);
+        assert_eq!(
+            editor.git_status_for_line_in_file(&path, 2),
+            Some(crate::git::GitLineStatus::Added)
+        );
+
+        // Typing on the added line: a new version is diffed, but its hunks
+        // are the same, so applying it must not ask for a redraw.
+        editor.buffer_mut().insert_str(2, 5, "!");
+        editor.request_git_diff();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(!editor.poll_git_diffs());
+        assert_eq!(
+            editor.git_status_for_line_in_file(&path, 2),
+            Some(crate::git::GitLineStatus::Added)
+        );
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
