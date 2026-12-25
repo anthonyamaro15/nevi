@@ -338,6 +338,26 @@ const MOTION_CASES: &[OracleCase] = &[
         keys: "fa;,",
     },
     OracleCase {
+        name: "find char with a control key",
+        initial_text: "abc zz\n",
+        keys: "f<C-z>",
+    },
+    OracleCase {
+        name: "till char with a control key",
+        initial_text: "abc zz\n",
+        keys: "t<C-z>",
+    },
+    OracleCase {
+        name: "delete to a control character",
+        initial_text: "ab\u{1a}cd\n",
+        keys: "df<C-z>",
+    },
+    OracleCase {
+        name: "repeat find char after a control key",
+        initial_text: "azbzcz\n",
+        keys: "fzf<C-z>;",
+    },
+    OracleCase {
         name: "matching bracket",
         initial_text: "(alpha)\n",
         keys: "%",
@@ -1005,6 +1025,21 @@ const MOTION_CASES: &[OracleCase] = &[
         name: "jump to mark exact position",
         initial_text: "alpha\n  beta\ngamma\n",
         keys: "jllmagg`a",
+    },
+    OracleCase {
+        name: "control key sets no mark",
+        initial_text: "alpha\n  beta\ngamma\n",
+        keys: "majm<C-a>'a",
+    },
+    OracleCase {
+        name: "control key is no mark line",
+        initial_text: "alpha\n  beta\ngamma\n",
+        keys: "jllmak'<C-a>",
+    },
+    OracleCase {
+        name: "control key is no exact mark",
+        initial_text: "alpha\n  beta\ngamma\n",
+        keys: "jllmak`<C-a>",
     },
     // Jump and change lists.
     OracleCase {

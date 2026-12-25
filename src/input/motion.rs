@@ -722,9 +722,10 @@ fn char_index_to_line_col(buffer: &Buffer, char_idx: usize) -> (usize, usize) {
 /// Find the matching bracket for the character at (line, col)
 /// Supports (), [], {}, <>
 fn find_matching_bracket(buffer: &Buffer, line: usize, col: usize) -> Option<(usize, usize)> {
-    // First, find a bracket on or after the cursor on the current line
+    // First, find a bracket on or after the cursor on the current line.
+    // On the line break, Vim looks at the last character.
     let line_len = buffer.line_len(line);
-    let mut search_col = col;
+    let mut search_col = col.min(line_len.saturating_sub(1));
     let mut bracket_char = None;
 
     // Search for a bracket starting at cursor position

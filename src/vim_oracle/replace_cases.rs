@@ -39,6 +39,16 @@ pub(super) const REPLACE_CASES: &[OracleCase] = &[
         keys: "2rX",
     },
     OracleCase {
+        name: "replace character with a control key",
+        initial_text: "abc\n",
+        keys: "r<C-z>",
+    },
+    OracleCase {
+        name: "replace character with ctrl-j splits the line",
+        initial_text: "abc\n",
+        keys: "lr<C-j>",
+    },
+    OracleCase {
         name: "undo counted replace character",
         initial_text: "abcdef\n",
         keys: "l3rxu",

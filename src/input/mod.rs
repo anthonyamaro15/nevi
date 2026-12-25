@@ -526,8 +526,8 @@ impl InputState {
 
     /// Process a key in normal mode
     pub fn process_normal_key(&mut self, key: KeyEvent) -> KeyAction {
-        // Interrupt before pending commands can mistake Ctrl-C for a literal
-        // 'c' (notably r{char}, f{char}, and register selection).
+        // Interrupt before pending commands can take Ctrl-C as their character
+        // (notably r{char}, f{char}, and register selection).
         if matches!(
             (key.modifiers, key.code),
             (KeyModifiers::CONTROL, KeyCode::Char('c'))
@@ -547,7 +547,7 @@ impl InputState {
         // Handle register selection after "
         if self.pending_register_select {
             self.pending_register_select = false;
-            if let KeyCode::Char(c) = key.code {
+            if let Some(c) = argument_char(key) {
                 // Valid register names: a-z, A-Z, 0-9, ", -, +, *, _, /, %, :, #, ., =
                 if c.is_ascii_alphabetic()
                     || c.is_ascii_digit()
@@ -580,9 +580,17 @@ impl InputState {
         // Handle replace char target after 'r'
         if self.pending_replace {
             self.pending_replace = false;
-            if let KeyCode::Char(c) = key.code {
+            if let Some(c) = argument_char(key) {
                 self.reset();
-                return KeyAction::ReplaceChar(c, count);
+                return match c {
+                    // <C-m> is <CR>, which splits the line like <C-j>.
+                    '\r' => KeyAction::ReplaceChar('\n', count),
+                    // Vim copies the character below or above for <C-e> and
+                    // <C-y>, and quotes the next key after <C-q> and <C-v>.
+                    // Nevi does neither here, so they cancel.
+                    '\x05' | '\x19' | '\x11' | '\x16' => KeyAction::Unknown,
+                    _ => KeyAction::ReplaceChar(c, count),
+                };
             } else if key.code == KeyCode::Enter {
                 self.reset();
                 return KeyAction::ReplaceChar('\n', count);
@@ -603,8 +611,7 @@ impl InputState {
         // Handle surround delete (ds waiting for char)
         if self.pending_surround_delete {
             self.pending_surround_delete = false;
-            if let KeyCode::Char(c) = key.code {
-                let surround_char = Self::normalize_surround_char(c);
+            if let Some(surround_char) = Self::surround_char(key) {
                 self.reset();
                 return KeyAction::DeleteSurround(surround_char);
             }
@@ -614,19 +621,17 @@ impl InputState {
 
         // Handle surround change (cs waiting for old char, then new char)
         if let Some(old_char_opt) = self.pending_surround_change.take() {
-            if let KeyCode::Char(c) = key.code {
+            if let Some(c) = Self::surround_char(key) {
                 match old_char_opt {
                     None => {
                         // Waiting for old char
-                        let old = Self::normalize_surround_char(c);
-                        self.pending_surround_change = Some(Some(old));
+                        self.pending_surround_change = Some(Some(c));
                         return KeyAction::Pending;
                     }
                     Some(old) => {
                         // Waiting for new char
-                        let new = Self::normalize_surround_char(c);
                         self.reset();
-                        return KeyAction::ChangeSurround(old, new);
+                        return KeyAction::ChangeSurround(old, c);
                     }
                 }
             }
@@ -639,8 +644,7 @@ impl InputState {
             // First, check if we have a text object already
             if let Some(text_object) = self.surround_add_object.take() {
                 // We have the text object, now get the surround char
-                if let KeyCode::Char(c) = key.code {
-                    let surround_char = Self::normalize_surround_char(c);
+                if let Some(surround_char) = Self::surround_char(key) {
                     self.pending_surround_add = false;
                     self.reset();
                     return KeyAction::AddSurround(text_object, surround_char);
@@ -650,8 +654,7 @@ impl InputState {
             }
 
             if let Some((motion, motion_count)) = self.surround_add_motion.take() {
-                if let KeyCode::Char(c) = key.code {
-                    let surround_char = Self::normalize_surround_char(c);
+                if let Some(surround_char) = Self::surround_char(key) {
                     self.pending_surround_add = false;
                     self.reset();
                     return KeyAction::AddSurroundMotion(motion, motion_count, surround_char);
@@ -661,8 +664,7 @@ impl InputState {
             }
 
             if self.surround_add_line {
-                if let KeyCode::Char(c) = key.code {
-                    let surround_char = Self::normalize_surround_char(c);
+                if let Some(surround_char) = Self::surround_char(key) {
                     self.pending_surround_add = false;
                     self.surround_add_line = false;
                     self.reset();
@@ -673,41 +675,41 @@ impl InputState {
             }
 
             // Need to get text object (i/a modifier or direct object)
-            match key.code {
-                KeyCode::Char(c @ '1'..='9') => {
+            match argument_char(key) {
+                Some(c @ '1'..='9') => {
                     self.accumulate_count(c);
                     return KeyAction::Pending;
                 }
-                KeyCode::Char('0') if self.count.is_some() => {
+                Some('0') if self.count.is_some() => {
                     self.accumulate_count('0');
                     return KeyAction::Pending;
                 }
-                KeyCode::Char('i') => {
+                Some('i') => {
                     self.pending_text_object = Some(TextObjectModifier::Inner);
                     // Keep pending_surround_add true
                     return KeyAction::Pending;
                 }
-                KeyCode::Char('a') => {
+                Some('a') => {
                     self.pending_text_object = Some(TextObjectModifier::Around);
                     // Keep pending_surround_add true
                     return KeyAction::Pending;
                 }
                 // Direct text object shortcuts
-                KeyCode::Char('w') => {
+                Some('w') => {
                     self.surround_add_object = Some(TextObject {
                         modifier: TextObjectModifier::Inner,
                         object_type: TextObjectType::Word,
                     });
                     return KeyAction::Pending;
                 }
-                KeyCode::Char('W') => {
+                Some('W') => {
                     self.surround_add_object = Some(TextObject {
                         modifier: TextObjectModifier::Inner,
                         object_type: TextObjectType::BigWord,
                     });
                     return KeyAction::Pending;
                 }
-                KeyCode::Char('s') => {
+                Some('s') => {
                     self.surround_add_line = true;
                     return KeyAction::Pending;
                 }
@@ -751,7 +753,7 @@ impl InputState {
 
         // Handle pending mark operations
         if self.pending_set_mark {
-            if let KeyCode::Char(c) = key.code {
+            if let Some(c) = argument_char(key) {
                 if c.is_ascii_alphabetic() {
                     self.reset();
                     return KeyAction::SetMark(c);
@@ -762,7 +764,7 @@ impl InputState {
         }
 
         if self.pending_goto_mark_line {
-            if let KeyCode::Char(c) = key.code {
+            if let Some(c) = argument_char(key) {
                 if c == '\'' {
                     // '' - jump to position before last jump
                     self.reset();
@@ -792,7 +794,7 @@ impl InputState {
         }
 
         if self.pending_goto_mark_exact {
-            if let KeyCode::Char(c) = key.code {
+            if let Some(c) = argument_char(key) {
                 if c == '`' {
                     // `` - jump to exact position before last jump
                     self.reset();
@@ -823,7 +825,7 @@ impl InputState {
 
         // Handle pending record macro (q waiting for register)
         if self.pending_record_macro {
-            if let KeyCode::Char(c) = key.code {
+            if let Some(c) = argument_char(key) {
                 // qA appends to macro a (`:h q`).
                 if c.is_ascii_alphabetic() {
                     self.reset();
@@ -836,7 +838,7 @@ impl InputState {
 
         // Handle pending play macro (@ waiting for register or @)
         if self.pending_play_macro {
-            if let KeyCode::Char(c) = key.code {
+            if let Some(c) = argument_char(key) {
                 if c.is_ascii_lowercase() {
                     self.reset();
                     return KeyAction::PlayMacro(c, count);
@@ -1912,6 +1914,8 @@ impl InputState {
         key: KeyEvent,
     ) -> KeyAction {
         let object_type = match (key.modifiers, key.code) {
+            // Ctrl+[ is Escape, not a bracket
+            _ if printable_char(key).is_none() => None,
             // Word objects
             (KeyModifiers::NONE, KeyCode::Char('w')) => Some(TextObjectType::Word),
             (KeyModifiers::SHIFT, KeyCode::Char('W')) => Some(TextObjectType::BigWord),
@@ -1956,14 +1960,14 @@ impl InputState {
         }
     }
 
-    /// Normalize surround character (handle aliases like b for ( and B for {)
-    fn normalize_surround_char(c: char) -> char {
-        match c {
-            'b' => '(',
-            'B' => '{',
-            'r' => '[',
-            'a' => '<',
-            _ => c,
+    /// The surround character a key names (b is an alias for ( and B for {)
+    fn surround_char(key: KeyEvent) -> Option<char> {
+        match printable_char(key)? {
+            'b' => Some('('),
+            'B' => Some('{'),
+            'r' => Some('['),
+            'a' => Some('<'),
+            c => Some(c),
         }
     }
 
@@ -2037,8 +2041,8 @@ impl InputState {
         key: KeyEvent,
         count: usize,
     ) -> KeyAction {
-        // Only accept regular character input
-        if let KeyCode::Char(target) = key.code {
+        // Only accept keys that stand for a character
+        if let Some(target) = argument_char(key) {
             // Store for repeat with ; and ,
             self.last_find_char = Some((find_type, target));
 
@@ -2378,6 +2382,60 @@ impl InputState {
             }
         }
     }
+}
+
+/// The character a key gives to a command that takes one, such as `r` or `f`.
+/// A Ctrl key is its control character, as in Vim: `r<C-z>` writes `^Z`, and
+/// no register, mark or macro has such a name.
+pub(crate) fn argument_char(key: KeyEvent) -> Option<char> {
+    let KeyCode::Char(c) = key.code else {
+        return None;
+    };
+    // Ctrl+Alt is how some terminals send AltGr, which types its character.
+    if !key.modifiers.contains(KeyModifiers::CONTROL) || key.modifiers.contains(KeyModifiers::ALT) {
+        return Some(c);
+    }
+    match control_literal_char(c) {
+        // <C-[> is Escape, and <C-k> starts a digraph, which Nevi only has on
+        // the command line.
+        Some('\x1b' | '\x0b') => None,
+        // No control character: Ctrl+Space types a space, Ctrl+? a `?`.
+        Some('\0' | '\x7f') | None => Some(c),
+        control => control,
+    }
+}
+
+/// Like `argument_char`, for commands that have no use for a control
+/// character, such as `ds` and `di`.
+pub(crate) fn printable_char(key: KeyEvent) -> Option<char> {
+    argument_char(key).filter(|c| !c.is_control())
+}
+
+/// The control character Ctrl makes of `ch`, such as `^Z` for `z`.
+pub(crate) fn control_literal_char(ch: char) -> Option<char> {
+    let byte = if ch.is_ascii_alphabetic() {
+        ch.to_ascii_uppercase() as u8
+    } else if ch.is_ascii() {
+        ch as u8
+    } else {
+        return None;
+    };
+
+    let code = match byte {
+        b' ' | b'@' => 0x00,
+        b'A'..=b'Z' => byte - b'@',
+        b'[' => 0x1b,
+        b'\\' => 0x1c,
+        b']' => 0x1d,
+        b'^' => 0x1e,
+        b'_' => 0x1f,
+        // Legacy terminals send Ctrl+], Ctrl+^ and Ctrl+_ as bytes 0x1d to
+        // 0x1f, which crossterm reports as Ctrl+5 to Ctrl+7.
+        b'5'..=b'7' => byte - b'5' + 0x1d,
+        b'?' => 0x7f,
+        _ => return None,
+    };
+    char::from_u32(code as u32)
 }
 
 #[cfg(test)]
