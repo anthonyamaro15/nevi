@@ -3448,6 +3448,14 @@ impl Editor {
     pub fn update_git_diff(&mut self) {
         let Some(repo) = &self.git_repo else { return };
 
+        // This reads HEAD fresh, so HEAD may have moved without a focus
+        // change (a commit from another tmux pane). Drop the cached HEAD
+        // text too, or the next background diff would bring back signs
+        // against the old HEAD.
+        if let Some(path) = self.buffers[self.current_buffer_idx].path.as_ref() {
+            self.git_head_cache.remove(path.to_string_lossy().as_ref());
+        }
+
         if let Some((path, diff)) = Self::git_diff_for_buffer(repo, self.buffer()) {
             // Mark this version as done so the main loop does not diff it
             // again, and so older in-flight results are dropped.
@@ -17051,6 +17059,94 @@ six
         wait_for_git_diff(&mut editor);
         assert_eq!(editor.git_status_for_line_in_file(&path, 2), None);
         assert_eq!(editor.current_git_diff_totals(), Some((0, 0)));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Write the buffer to disk and commit it, as if from a shell that never
+    /// takes focus away from the editor (so no FocusGained refresh).
+    fn commit_buffer_without_focus_change(editor: &Editor, root: &Path, name: &str) {
+        let path = root.join(name);
+        std::fs::write(&path, editor.buffer().content()).expect("write");
+        let repo = git2::Repository::open(root).expect("open repo");
+        commit_file(&repo, Path::new(name), "commit from another pane");
+    }
+
+    #[test]
+    fn commit_without_focus_change_does_not_bring_back_stale_signs() {
+        // :w after the commit: only the current buffer is re-diffed.
+        assert_commit_does_not_bring_back_stale_signs(
+            "nevi_commit_no_focus",
+            Editor::update_git_diff,
+        );
+    }
+
+    #[test]
+    fn commit_then_focus_gain_does_not_bring_back_stale_signs() {
+        // FocusGained: every buffer is re-diffed and the HEAD cache cleared.
+        assert_commit_does_not_bring_back_stale_signs(
+            "nevi_commit_focus",
+            Editor::update_all_git_diffs,
+        );
+    }
+
+    fn assert_commit_does_not_bring_back_stale_signs(prefix: &str, refresh: fn(&mut Editor)) {
+        let (tmp, path, mut editor) = open_committed_file(prefix, "one\ntwo\n");
+        let root = path.parent().expect("root").to_path_buf();
+
+        // The edit caches HEAD ("one\ntwo\n") and marks line 2 as added.
+        editor.buffer_mut().insert_str(2, 0, "three\n");
+        editor.request_git_diff();
+        wait_for_git_diff(&mut editor);
+        assert_eq!(
+            editor.git_status_for_line_in_file(&path, 2),
+            Some(crate::git::GitLineStatus::Added)
+        );
+
+        // Commit, then refresh: the synchronous diff sees the new HEAD.
+        commit_buffer_without_focus_change(&editor, &root, "a.rs");
+        refresh(&mut editor);
+        assert_eq!(editor.git_status_for_line_in_file(&path, 2), None);
+
+        // Editing another line must diff against the new HEAD, not the
+        // cached old one, so the committed line stays clean.
+        editor.buffer_mut().insert_str(0, 0, "x");
+        editor.request_git_diff();
+        wait_for_git_diff(&mut editor);
+        assert_eq!(
+            editor.git_status_for_line_in_file(&path, 0),
+            Some(crate::git::GitLineStatus::Modified)
+        );
+        assert_eq!(editor.git_status_for_line_in_file(&path, 2), None);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn file_committed_without_focus_change_after_first_edit_gets_signs() {
+        let (tmp, path, mut editor) = open_committed_file("nevi_commit_untracked", "x\n");
+        let root = path.parent().expect("root").to_path_buf();
+        let new_path = root.join("b.rs");
+        std::fs::write(&new_path, "one\n").expect("write untracked");
+        editor.open_file(new_path.clone()).expect("open untracked");
+
+        // Untracked: the edit caches "not in HEAD" and shows no signs.
+        editor.buffer_mut().insert_str(1, 0, "two\n");
+        editor.request_git_diff();
+        assert_eq!(editor.git_status_for_line_in_file(&new_path, 1), None);
+
+        commit_buffer_without_focus_change(&editor, &root, "b.rs");
+        editor.update_git_diff();
+        assert_eq!(editor.current_git_diff_totals(), Some((0, 0)));
+
+        // Now tracked: a further edit must be diffed and get its sign.
+        editor.buffer_mut().insert_str(2, 0, "three\n");
+        editor.request_git_diff();
+        wait_for_git_diff(&mut editor);
+        assert_eq!(
+            editor.git_status_for_line_in_file(&new_path, 2),
+            Some(crate::git::GitLineStatus::Added)
+        );
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
