@@ -1499,4 +1499,57 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         initial_text: "abc\n",
         keys: "3i<Left>X<Esc>",
     },
+    // `%` under an operator is inclusive whichever way it jumps (:h %).
+    // Most of these jump back to an earlier bracket, so the character under
+    // the cursor is included too (#575).
+    OracleCase {
+        name: "d percent from a closing bracket deletes both brackets",
+        initial_text: "f(a, [b])\n",
+        keys: "$d%",
+    },
+    OracleCase {
+        name: "c percent from a closing bracket changes both brackets",
+        initial_text: "f(a, [b])\n",
+        keys: "$c%!<Esc>",
+    },
+    OracleCase {
+        name: "d percent from an inner closing bracket deletes both brackets",
+        initial_text: "f(a, [b])\n",
+        keys: "$hd%",
+    },
+    OracleCase {
+        name: "d percent before a closing bracket deletes back to its partner",
+        initial_text: "f(a, [b])\n",
+        keys: "$hhd%",
+    },
+    OracleCase {
+        name: "y percent from a closing bracket moves to the opening bracket",
+        initial_text: "x = [1, 2]\n",
+        keys: "$y%P",
+    },
+    OracleCase {
+        name: "y back word moves to the start of the yanked text",
+        initial_text: "abc def\n",
+        keys: "$yb",
+    },
+    OracleCase {
+        name: "d percent inside brackets deletes back to the opening bracket",
+        initial_text: "(a) b\n",
+        keys: "ld%",
+    },
+    OracleCase {
+        name: "d percent before a closing bracket across lines",
+        initial_text: "a (b\nc) d\n",
+        keys: "jd%",
+    },
+    OracleCase {
+        name: "d percent from a closing bracket across lines",
+        initial_text: "a (b\nc) d\n",
+        keys: "jld%",
+    },
+    OracleCase {
+        name: "d percent from an opening bracket deletes both brackets",
+        initial_text: "(a) b\n",
+        keys: "d%",
+    },
 ];
