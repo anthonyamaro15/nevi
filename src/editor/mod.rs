@@ -43,7 +43,8 @@ use crate::input::{
     motion::{change_word_end, last_addressable_line},
 };
 use crate::lsp::types::{
-    CodeActionItem, CompletionItem, Diagnostic, Location, PrepareRenameOutcome, TextEdit,
+    CodeActionItem, CompletionItem, Diagnostic, Location, PrepareRenameOutcome, ServerCommand,
+    TextEdit,
 };
 use crate::syntax::SyntaxManager;
 use crate::theme::ThemeManager;
@@ -183,6 +184,8 @@ pub enum LspAction {
     PrepareRename,
     /// Rename symbol
     RenameSymbol(String),
+    /// Run the command of the picked code action
+    ExecuteCommand(ServerCommand),
 }
 
 /// Rectangle representing a screen region
@@ -1346,6 +1349,9 @@ pub struct Editor {
     pub completion: CompletionState,
     /// Pending LSP action to execute (handled by main loop)
     pub pending_lsp_action: Option<LspAction>,
+    /// The message for the last edit that was applied for a picked command:
+    /// its action's own, or one the server asked for (set by main loop)
+    pub applied_server_edit: Option<String>,
     /// Jump list for Ctrl+o/Ctrl+i navigation
     pub jump_list: JumpList,
     /// Change list for g;/g, navigation (positions where edits occurred)
@@ -1968,6 +1974,7 @@ impl Editor {
             diag_rollup: HashMap::new(),
             completion: CompletionState::default(),
             pending_lsp_action: None,
+            applied_server_edit: None,
             jump_list: JumpList::default(),
             change_list: ChangeList::default(),
             hover: None,
@@ -2951,22 +2958,11 @@ impl Editor {
             return;
         }
 
-        // Sort edits by position (reverse order) so we can apply from end to start
-        let mut sorted_edits: Vec<(usize, &TextEdit)> = edits.iter().enumerate().collect();
-        sorted_edits.sort_by(|(a_idx, a), (b_idx, b)| {
-            b.start_line
-                .cmp(&a.start_line)
-                .then_with(|| b.start_col.cmp(&a.start_col))
-                .then_with(|| b.end_line.cmp(&a.end_line))
-                .then_with(|| b.end_col.cmp(&a.end_col))
-                .then_with(|| b_idx.cmp(a_idx))
-        });
-
         // Begin an undo group for all formatting changes
         self.begin_change();
 
         // Apply each edit
-        for (_, edit) in sorted_edits {
+        for edit in workspace_edit::from_the_end(edits) {
             let start_col = self.lsp_utf16_col_to_buffer_col(edit.start_line, edit.start_col);
             let end_col = self.lsp_utf16_col_to_buffer_col(edit.end_line, edit.end_col);
 
@@ -13254,6 +13250,8 @@ impl Editor {
                 | Motion::LastNonBlank
                 | Motion::FindChar(_)
                 | Motion::FindCharBack(_)
+                | Motion::TillChar(_)
+                | Motion::RepeatTillChar(_)
                 | Motion::MatchingBracket
         )
     }
@@ -13486,44 +13484,40 @@ impl Editor {
         self.code_actions_picker = None;
     }
 
-    /// Apply the selected code action's edits
+    /// Apply the selected code action: its edits, then its command
     pub fn apply_selected_code_action(&mut self) -> Option<String> {
         let picker = self.code_actions_picker.take()?;
         let action = picker.items.get(picker.selected)?;
 
         let title = action.title.clone();
+        // A late jump can have opened another file under the picker, and a
+        // command may edit only the text it was picked on.
+        let current_uri = self.buffer().path.as_ref().map(crate::lsp::path_to_uri);
+        let in_its_file =
+            |command: &ServerCommand| current_uri.as_deref() == Some(command.uri.as_str());
         if action.edits.iter().all(|(_, edits)| edits.is_empty()) {
-            return if action.command.is_some() {
-                Some(format!("Action '{}' requires server-side command", title))
-            } else {
-                Some(format!("Applied '{}'", title))
+            return match action.command.clone() {
+                Some(command) if in_its_file(&command) => {
+                    self.pending_lsp_action = Some(LspAction::ExecuteCommand(command));
+                    Some(format!("Action '{}' sent to the language server", title))
+                }
+                Some(_) => Some(format!(
+                    "Action '{}' not run: it is for another file",
+                    title
+                )),
+                None => Some(format!("Applied '{}'", title)),
             };
         }
 
         let outcome = self.apply_workspace_edit(&action.edits);
-        let mut message = if outcome.total_edits > 0 {
-            format!(
-                "Applied '{}' ({} edits in {} file(s))",
-                title, outcome.total_edits, outcome.files_changed
-            )
-        } else {
-            format!("Action '{}' applied no edits", title)
-        };
-        if outcome.skipped_edits > 0 {
-            message.push_str(&format!(", {} skipped", outcome.skipped_edits));
-        }
-        if !outcome.errors.is_empty() {
-            message.push_str(&format!(
-                ", failed to edit {} file(s): {}",
-                outcome.errors.len(),
-                outcome.errors.join("; ")
-            ));
-        }
-        if outcome.other_buffers_modified > 0 {
-            message.push_str(&format!(
-                ", {} other buffer(s) unsaved (:wa)",
-                outcome.other_buffers_modified
-            ));
+        let mut message = outcome.titled_summary(&title);
+        if let Some(command) = action.command.clone() {
+            // The command builds on the text its edit leaves.
+            if outcome.is_complete() && in_its_file(&command) {
+                self.pending_lsp_action = Some(LspAction::ExecuteCommand(command));
+            } else {
+                message.push_str(", command not run");
+            }
         }
         Some(message)
     }
@@ -13562,10 +13556,11 @@ mod tests {
     mod special_marks;
     mod viewport_scroll;
 
-    use super::{Editor, JumpList, JumpLocation, Mode, SearchDirection, SplitLayout};
+    use super::{Editor, JumpList, JumpLocation, LspAction, Mode, SearchDirection, SplitLayout};
     use crate::input::Motion;
     use crate::lsp::types::{
-        CodeActionItem, CompletionItem, CompletionKind, Diagnostic, DiagnosticSeverity, TextEdit,
+        CodeActionItem, CompletionItem, CompletionKind, Diagnostic, DiagnosticSeverity,
+        ServerCommand, TextEdit,
     };
     use std::path::{Path, PathBuf};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -13585,6 +13580,16 @@ mod tests {
             is_preferred: false,
             edits,
             command: None,
+        }
+    }
+
+    fn organize_imports(path: &Path) -> ServerCommand {
+        ServerCommand {
+            title: "Organize imports".to_string(),
+            name: "organize.imports".to_string(),
+            arguments: None,
+            uri: crate::lsp::path_to_uri(&path.to_path_buf()),
+            after_edit: false,
         }
     }
 
@@ -16514,20 +16519,43 @@ six
     }
 
     #[test]
-    fn code_action_with_empty_edit_groups_preserves_command_only_status() {
+    fn code_action_with_empty_edit_groups_runs_its_command() {
+        let path = std::env::temp_dir().join("a.rs");
         let mut editor = Editor::default();
+        editor.buffer_mut().path = Some(path.clone());
         let mut action = code_action(
             "Organize imports",
             vec![("file:///tmp/a.rs".to_string(), vec![])],
         );
-        action.command = Some("organize.imports".to_string());
+        action.command = Some(organize_imports(&path));
         editor.show_code_actions_picker(vec![action]);
 
         let status = editor.apply_selected_code_action().expect("status");
         assert_eq!(
             status,
-            "Action 'Organize imports' requires server-side command"
+            "Action 'Organize imports' sent to the language server"
         );
+        assert_eq!(
+            editor.pending_lsp_action,
+            Some(LspAction::ExecuteCommand(organize_imports(&path)))
+        );
+    }
+
+    #[test]
+    fn code_action_command_is_not_run_when_a_late_jump_opened_another_file() {
+        let path = |name: &str| std::env::temp_dir().join(name);
+        let mut editor = Editor::default();
+        editor.buffer_mut().path = Some(path("a.rs"));
+        let mut action = code_action("Organize imports", Vec::new());
+        action.command = Some(organize_imports(&path("a.rs")));
+        editor.show_code_actions_picker(vec![action]);
+        editor.buffer_mut().path = Some(path("b.rs"));
+
+        assert_eq!(
+            editor.apply_selected_code_action().as_deref(),
+            Some("Action 'Organize imports' not run: it is for another file")
+        );
+        assert_eq!(editor.pending_lsp_action, None);
     }
 
     #[test]
@@ -16542,23 +16570,49 @@ six
         assert_eq!(status, "Applied 'No-op action'");
     }
 
+    // The command builds on the edit it comes with.
     #[test]
-    fn code_action_command_only_reports_server_side_command() {
-        let mut editor = Editor::default();
-        editor.show_code_actions_picker(vec![CodeActionItem {
-            title: "Organize imports".to_string(),
-            kind: None,
-            is_preferred: false,
-            edits: Vec::new(),
-            command: Some("organize.imports".to_string()),
-        }]);
+    fn code_action_runs_its_command_only_when_all_its_edits_applied() {
+        let tmp = unique_temp_dir("nevi_code_action_command");
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        let path = tmp.join("main.rs");
+        std::fs::write(&path, "old\n").expect("write file");
+        let edit = |line| TextEdit {
+            start_line: line,
+            start_col: 0,
+            end_line: line,
+            end_col: 3,
+            new_text: "new".to_string(),
+        };
 
-        let status = editor.apply_selected_code_action();
+        let gone = crate::lsp::path_to_uri(&tmp.join("gone.rs"));
+        let uri = crate::lsp::path_to_uri(&path);
+        let other = tmp.join("other.rs");
+        for (edits, file, runs) in [
+            (vec![(uri.clone(), vec![edit(0)])], &path, true),
+            (vec![(uri.clone(), vec![edit(0)])], &other, false),
+            (vec![(uri.clone(), vec![edit(0), edit(9)])], &path, false),
+            (
+                vec![(uri, vec![edit(0)]), (gone, vec![edit(0)])],
+                &path,
+                false,
+            ),
+        ] {
+            let mut editor = Editor::default();
+            editor.open_file(path.clone()).expect("open file");
+            let mut action = code_action("Organize imports", edits);
+            action.command = Some(organize_imports(file));
+            editor.show_code_actions_picker(vec![action]);
 
-        assert_eq!(
-            status.as_deref(),
-            Some("Action 'Organize imports' requires server-side command")
-        );
+            let status = editor.apply_selected_code_action().expect("status");
+            assert!(status.starts_with("Applied 'Organize imports' (1 edits in 1 file(s))"));
+            assert_eq!(status.ends_with(", command not run"), !runs, "{status}");
+            assert_eq!(editor.buffer().content(), "new\n");
+            let command = LspAction::ExecuteCommand(organize_imports(file));
+            assert_eq!(editor.pending_lsp_action, runs.then_some(command));
+        }
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
