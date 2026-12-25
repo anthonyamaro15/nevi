@@ -54,6 +54,9 @@ pub enum Motion {
     FindCharBack(char), // F{char}
     TillChar(char),     // t{char}
     TillCharBack(char), // T{char}
+    // ; and , after t or T
+    RepeatTillChar(char),
+    RepeatTillCharBack(char),
 
     // Paragraph motions
     ParagraphForward,  // }
@@ -498,6 +501,19 @@ pub fn apply_motion(
         Motion::TillChar(target) => find_char_forward(buffer, line, col, target, count, true),
 
         Motion::TillCharBack(target) => find_char_backward(buffer, line, col, target, count, true),
+
+        // The cursor is often already next to the target. Without a count Vim
+        // starts one character further on, or ; would never move (:h cpo-;).
+        Motion::RepeatTillChar(target) => {
+            let from = col + usize::from(count == 1);
+            find_char_forward(buffer, line, from, target, count, true)
+        }
+
+        Motion::RepeatTillCharBack(target) => {
+            let from = col.saturating_sub(usize::from(count == 1));
+            find_char_backward(buffer, line, from, target, count, false)
+                .map(|(line, col)| (line, col + 1))
+        }
 
         Motion::ScreenTop => {
             // H - move to top of screen
@@ -1262,10 +1278,6 @@ fn find_char_forward(
                 found_count += 1;
                 if found_count == count {
                     let result_col = if till { c.saturating_sub(1) } else { c };
-                    // For till, don't move if we'd stay at the same position
-                    if till && result_col <= col {
-                        return None;
-                    }
                     return Some((line, result_col));
                 }
             }
