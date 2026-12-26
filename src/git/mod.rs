@@ -1,5 +1,7 @@
 //! Git integration module for displaying git signs (added/modified/deleted lines)
 
+pub mod diff_worker;
+
 use similar::{ChangeTag, TextDiff};
 use std::collections::HashMap;
 use std::io::Read;
@@ -91,7 +93,7 @@ impl GitFileStatus {
 }
 
 /// A single hunk representing a change at a specific line
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitHunk {
     /// Line number (0-indexed)
     pub line: usize,
@@ -100,7 +102,7 @@ pub struct GitHunk {
 }
 
 /// Collection of git diff hunks for a file
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GitDiff {
     /// All hunks in the file
     pub hunks: Vec<GitHunk>,

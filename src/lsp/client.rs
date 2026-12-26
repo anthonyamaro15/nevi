@@ -14,17 +14,18 @@ use anyhow::{Result, anyhow};
 use lsp_types::request::{GotoDeclarationParams, GotoImplementationParams};
 use lsp_types::{
     ClientCapabilities, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, GotoDefinitionParams, HoverParams, InitializeParams,
-    TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem,
+    DidOpenTextDocumentParams, DocumentChanges, GotoDefinitionParams, HoverParams,
+    InitializeParams, TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem,
     TextDocumentPositionParams, VersionedTextDocumentIdentifier, WorkspaceFolder,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::types::{
-    CodeActionItem, CompletionItem, CompletionKind, Diagnostic, DiagnosticSeverity, Location,
-    LspNavigationTargetKind, LspNotification, ParameterInfo, PrepareRenameOutcome, RequestKind,
-    SignatureHelpResult, SignatureInfo, TextEdit,
+    CodeActionItem, CompletionItem, CompletionKind, Diagnostic, DiagnosticSeverity, JsonRpcId,
+    Location, LspNavigationTargetKind, LspNotification, ParameterInfo, PrepareRenameOutcome,
+    RequestKind, RunningCommand, ServerCommand, ServerEdit, SignatureHelpResult, SignatureInfo,
+    TextEdit,
 };
 #[cfg(test)]
 use super::watched_files::WATCHED_FILES_METHOD;
@@ -59,13 +60,6 @@ struct JsonRpcNotification {
     method: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     params: Option<Value>,
-}
-
-#[derive(Debug, Deserialize, Serialize, Clone)]
-#[serde(untagged)]
-enum JsonRpcId {
-    Num(u64),
-    Str(String),
 }
 
 /// JSON-RPC response
@@ -214,6 +208,8 @@ fn client_capabilities() -> ClientCapabilities {
             ..Default::default()
         }),
         workspace: Some(lsp_types::WorkspaceClientCapabilities {
+            apply_edit: Some(true),
+            execute_command: Some(Default::default()),
             did_change_watched_files: Some(lsp_types::DidChangeWatchedFilesClientCapabilities {
                 dynamic_registration: Some(true),
                 relative_pattern_support: Some(true),
@@ -713,6 +709,58 @@ impl LspClient {
         )
     }
 
+    /// Run a command on the server
+    pub fn execute_command(
+        &mut self,
+        command: ServerCommand,
+        buffer_id: u64,
+        buffer_version: u64,
+    ) -> Result<u64> {
+        let mut params = json!({ "command": command.name });
+        if let Some(arguments) = command.arguments {
+            params["arguments"] = arguments;
+        }
+        self.send_request(
+            "workspace/executeCommand",
+            params,
+            RequestKind::ExecuteCommand(RunningCommand {
+                title: command.title,
+                uri: command.uri,
+                buffer_id,
+                buffer_version,
+                edited: command.after_edit,
+                edit_open: false,
+            }),
+        )
+    }
+
+    /// Answer the server's `workspace/applyEdit` request
+    pub fn apply_edit_result(
+        &mut self,
+        id: JsonRpcId,
+        request_uri: &str,
+        applied_version: Option<u64>,
+        failure: Option<String>,
+    ) -> Result<()> {
+        // Before the answer goes out: the next edit may follow it at once.
+        if let Ok(mut pending) = self.pending_requests.lock() {
+            for kind in pending.values_mut() {
+                let RequestKind::ExecuteCommand(command) = kind else {
+                    continue;
+                };
+                if let Some(version) = applied_version {
+                    command.edited |= command.edit_open;
+                    if command.uri == request_uri {
+                        command.buffer_version = version;
+                    }
+                }
+                command.edit_open = false;
+            }
+        }
+        let answer = apply_edit_response(id, failure);
+        self.send_message(&serde_json::to_string(&answer)?)
+    }
+
     /// Send a JSON-RPC request and track it in the pending map
     fn send_request(&mut self, method: &str, params: Value, kind: RequestKind) -> Result<u64> {
         let id = self.request_id.fetch_add(1, Ordering::SeqCst);
@@ -982,6 +1030,16 @@ fn handle_message(
     // Check if it's a server-initiated REQUEST (has both id AND method)
     // These require us to send a response back
     if let Some(method) = &msg.method {
+        if method == "workspace/applyEdit" {
+            return match accept_server_edit(&id, msg.params, pending) {
+                // Only the editor can apply it, so it also sends the answer.
+                Ok(edit) => (Some(LspNotification::ApplyEdit(edit)), None),
+                Err(reason) => {
+                    let answer = build_response(apply_edit_response(id, Some(reason.clone())));
+                    (Some(LspNotification::ServerEditRefused { reason }), answer)
+                }
+            };
+        }
         let response = handle_server_request(id, method, msg.params, watcher_tx);
         return (None, response);
     }
@@ -1034,6 +1092,17 @@ fn handle_message(
                         request_uri: uri,
                         request_version: buffer_version,
                         result: Err(format!("LSP error ({}): {}", error.code, error.message)),
+                    }),
+                    None,
+                );
+            }
+            // The user picked this action, so its failure is shown to them.
+            Some(RequestKind::ExecuteCommand(command)) => {
+                return (
+                    Some(LspNotification::CommandFailed {
+                        title: command.title,
+                        edited: command.edited,
+                        message: error.message,
                     }),
                     None,
                 );
@@ -1221,6 +1290,8 @@ fn handle_message(
                 request_version: buffer_version,
             }),
         },
+        // Its edits came through workspace/applyEdit.
+        RequestKind::ExecuteCommand(_) => None,
         RequestKind::CompletionResolve { item_id, label } => match msg.result {
             Some(result) if !result.is_null() => {
                 handle_completion_resolve_response(result, item_id, label)
@@ -1260,6 +1331,19 @@ fn error_response(id: JsonRpcId, code: i64, message: impl Into<String>) -> Optio
             message: message.into(),
         }),
     })
+}
+
+fn apply_edit_response(id: JsonRpcId, failure: Option<String>) -> JsonRpcResponseOut {
+    let result = match failure {
+        None => json!({ "applied": true }),
+        Some(reason) => json!({ "applied": false, "failureReason": reason }),
+    };
+    JsonRpcResponseOut {
+        jsonrpc: "2.0",
+        id,
+        result: Some(result),
+        error: None,
+    }
 }
 
 fn send_watcher_command(
@@ -1387,19 +1471,6 @@ fn handle_server_request(
                 }
                 Err(WatcherRequestError::Setup(message)) => error_response(id, -32603, message),
             }
-        }
-        "workspace/applyEdit" => {
-            // We don't support workspace edits yet; explicitly reject.
-            let result = serde_json::json!({
-                "applied": false,
-                "failureReason": "workspace edits not supported",
-            });
-            build_response(JsonRpcResponseOut {
-                jsonrpc: "2.0",
-                id,
-                result: Some(result),
-                error: None,
-            })
         }
         _ => {
             // Unknown server request - return method not found error
@@ -2030,13 +2101,19 @@ fn handle_code_action_response(
                 .unwrap_or_default();
 
             // A plain Command carries `command` as a string; a CodeAction nests it in an object.
-            let command = action
-                .get("command")
-                .and_then(|c| {
-                    c.as_str()
-                        .or_else(|| c.get("command").and_then(|t| t.as_str()))
+            let command = match action.get("command") {
+                Some(Value::String(_)) => Some(action),
+                nested => nested,
+            }
+            .and_then(|command| {
+                Some(ServerCommand {
+                    title: title.clone(),
+                    name: command.get("command")?.as_str()?.to_string(),
+                    arguments: command.get("arguments").filter(|a| !a.is_null()).cloned(),
+                    uri: request_uri.clone(),
+                    after_edit: !edits.is_empty(),
                 })
-                .map(|s| s.to_string());
+            });
 
             Some(CodeActionItem {
                 title,
@@ -2128,6 +2205,59 @@ fn parse_workspace_edit(edit: &Value) -> Vec<(String, Vec<TextEdit>)> {
     }
 
     edits
+}
+
+/// Read a `workspace/applyEdit` request and find the command it belongs to:
+/// the oldest one running, whose text is the oldest the edit can be made for.
+/// An error says why the edit is refused. One edit at a time: the server
+/// cannot know the text a second one has to fit before the first is answered,
+/// and a server that does not read the answers would fill the memory.
+///
+/// The server is told whether its edit was applied, so what a rename leaves
+/// out (a malformed edit, or creating, renaming or deleting a file) refuses
+/// the whole edit.
+fn accept_server_edit(
+    id: &JsonRpcId,
+    params: Option<Value>,
+    pending: &PendingRequests,
+) -> std::result::Result<ServerEdit, String> {
+    let mut pending = pending.lock().map_err(|error| error.to_string())?;
+    let commands = pending.iter_mut().filter_map(|(id, kind)| match kind {
+        RequestKind::ExecuteCommand(command) => Some((id, command)),
+        _ => None,
+    });
+    let Some((_, command)) = commands.min_by_key(|(id, _)| **id) else {
+        return Err("no command is running".to_string());
+    };
+    if command.edit_open {
+        return Err("the one before is not answered yet".to_string());
+    }
+
+    let params = params.unwrap_or_default();
+    let request = lsp_types::ApplyWorkspaceEditParams::deserialize(&params)
+        .map_err(|error| format!("it is malformed ({error})"))?;
+    let versions = match request.edit.document_changes {
+        Some(DocumentChanges::Operations(_)) => {
+            return Err("it creates, renames or deletes files".to_string());
+        }
+        Some(DocumentChanges::Edits(files)) => files
+            .into_iter()
+            .filter_map(|file| {
+                // Nevi counts from 1; gopls sends 0 for a file that is not open.
+                let version = file.text_document.version.filter(|v| *v > 0)?;
+                Some((file.text_document.uri.to_file_path().ok()?, version))
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    command.edit_open = true;
+    Ok(ServerEdit {
+        id: id.clone(),
+        title: request.label.unwrap_or_else(|| command.title.clone()),
+        edits: parse_workspace_edit(&params["edit"]),
+        versions,
+        command: command.clone(),
+    })
 }
 
 /// Handle rename response
@@ -2783,6 +2913,14 @@ mod tests {
     }
 
     #[test]
+    fn client_capabilities_advertise_commands_and_server_edits() {
+        let capabilities = serde_json::to_value(client_capabilities()).unwrap();
+
+        assert_eq!(capabilities["workspace"]["applyEdit"], json!(true));
+        assert!(capabilities["workspace"]["executeCommand"].is_object());
+    }
+
+    #[test]
     fn client_capabilities_advertise_did_save() {
         let capabilities = client_capabilities();
 
@@ -3083,14 +3221,16 @@ mod tests {
             {
                 "title": "Organize imports",
                 "command": "organize.imports",
-                "arguments": []
+                "arguments": [{"uri": "file:///main.rs"}, null, 2]
             },
             {
                 "title": "Run check",
                 "command": {
                     "title": "Run check",
-                    "command": "check.run"
-                }
+                    "command": "check.run",
+                    "arguments": null
+                },
+                "edit": {"changes": {"file:///main.rs": [line_edit(0)]}}
             }
         ]);
         let Some(LspNotification::CodeActions { actions, .. }) =
@@ -3101,10 +3241,218 @@ mod tests {
         assert_eq!(actions.len(), 2);
         assert_eq!(actions[0].title, "Organize imports");
         assert!(actions[0].edits.is_empty());
-        assert_eq!(actions[0].command.as_deref(), Some("organize.imports"));
+        assert_eq!(
+            actions[0].command,
+            Some(ServerCommand {
+                title: "Organize imports".to_string(),
+                name: "organize.imports".to_string(),
+                arguments: Some(json!([{"uri": "file:///main.rs"}, null, 2])),
+                uri: "file:///main.rs".to_string(),
+                after_edit: false,
+            })
+        );
         assert_eq!(actions[1].title, "Run check");
-        assert!(actions[1].edits.is_empty());
-        assert_eq!(actions[1].command.as_deref(), Some("check.run"));
+        assert_eq!(actions[1].edits.len(), 1);
+        assert_eq!(
+            actions[1].command,
+            Some(ServerCommand {
+                title: "Run check".to_string(),
+                name: "check.run".to_string(),
+                arguments: None,
+                uri: "file:///main.rs".to_string(),
+                after_edit: true,
+            })
+        );
+    }
+
+    fn running_command() -> RunningCommand {
+        RunningCommand {
+            title: "Organize imports".to_string(),
+            uri: "file:///main.rs".to_string(),
+            buffer_id: 1,
+            buffer_version: 7,
+            edited: false,
+            edit_open: false,
+        }
+    }
+
+    fn pending(commands: Vec<(u64, RunningCommand)>) -> PendingRequests {
+        let commands = commands.into_iter();
+        Arc::new(Mutex::new(
+            commands
+                .map(|(id, command)| (id, RequestKind::ExecuteCommand(command)))
+                .collect(),
+        ))
+    }
+
+    /// What `workspace/applyEdit` brings the editor, or why it was refused
+    /// and that the server was told so.
+    fn server_edit(
+        pending: &PendingRequests,
+        params: Value,
+    ) -> std::result::Result<ServerEdit, String> {
+        let request = json!({
+            "jsonrpc": "2.0", "id": "edit-1", "method": "workspace/applyEdit", "params": params
+        });
+        let message = serde_json::from_value(request).unwrap();
+        match handle_message(message, pending, None) {
+            (Some(LspNotification::ApplyEdit(edit)), None) => {
+                assert!(matches!(&edit.id, JsonRpcId::Str(id) if id == "edit-1"));
+                Ok(edit)
+            }
+            (Some(LspNotification::ServerEditRefused { reason }), Some(answer)) => {
+                let result = json!({"applied": false, "failureReason": reason}).to_string();
+                assert!(answer.contains(&result), "{answer}");
+                Err(reason)
+            }
+            other => panic!("expected an edit or a refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_server_edit_gets_the_context_of_the_oldest_running_command() {
+        let path = |name: &str| std::env::temp_dir().join(name);
+        let file = |name: &str, version: Value, line: usize| {
+            let uri = crate::lsp::path_to_uri(&path(name));
+            json!({"textDocument": {"uri": uri, "version": version}, "edits": [line_edit(line)]})
+        };
+        let later = RunningCommand {
+            title: "Fix all".to_string(),
+            buffer_version: 9,
+            ..running_command()
+        };
+        let pending = pending(vec![(12, later), (11, running_command())]);
+        let edit = server_edit(
+            &pending,
+            json!({"edit": {"documentChanges": [
+                file("a.rs", json!(3), 1),
+                file("b.rs", json!(null), 2),
+                // gopls sends 0 for a file that is not open.
+                file("c.rs", json!(0), 4),
+            ]}}),
+        )
+        .expect("a valid edit");
+
+        assert_eq!(edit.title, "Organize imports");
+        assert_eq!(edit.command.uri, "file:///main.rs");
+        assert_eq!(edit.command.buffer_version, 7);
+        assert_eq!(edit.versions, vec![(path("a.rs"), 3)]);
+        let lines: Vec<_> = edit
+            .edits
+            .iter()
+            .map(|(uri, edits)| (uri.rsplit('/').next().unwrap(), edits[0].start_line))
+            .collect();
+        assert_eq!(lines, vec![("a.rs", 1), ("b.rs", 2), ("c.rs", 4)]);
+    }
+
+    // A rename skips the parts it cannot read. Here the server is told that
+    // its edit was applied, so one bad part refuses all of it.
+    #[test]
+    fn a_server_edit_nevi_cannot_apply_whole_is_refused() {
+        let document = json!({"uri": "file:///a.rs", "version": 1});
+        let good = json!({"textDocument": document, "edits": [line_edit(0)]});
+        for (bad, reason) in [
+            (
+                json!({"kind": "create", "uri": "file:///new.rs"}),
+                "it creates, renames or deletes files",
+            ),
+            (
+                json!({"textDocument": document, "edits": [{"newText": "no range"}]}),
+                "it is malformed",
+            ),
+        ] {
+            let pending = pending(vec![(11, running_command())]);
+            let edit = json!({"documentChanges": [good, bad]});
+            let error = server_edit(&pending, json!({"edit": edit})).expect_err("refused");
+            assert!(error.starts_with(reason), "{error}");
+            // A refused edit has its answer, so the next one is welcome.
+            let edit = json!({"documentChanges": [good]});
+            let edit = server_edit(&pending, json!({"label": "Again", "edit": edit}));
+            assert_eq!(edit.expect("a valid edit").title, "Again");
+        }
+    }
+
+    #[test]
+    fn a_server_edit_without_a_running_command_is_refused() {
+        let edit = json!({"edit": {"changes": {"file:///main.rs": [line_edit(0)]}}});
+
+        let error = server_edit(&pending(vec![]), edit.clone()).expect_err("refused");
+        assert_eq!(error, "no command is running");
+
+        let pending = pending(vec![(11, running_command())]);
+        let answer = json!({"jsonrpc": "2.0", "id": 11, "result": null});
+        handle_message(serde_json::from_value(answer).unwrap(), &pending, None);
+        let error = server_edit(&pending, edit).expect_err("refused");
+        assert_eq!(error, "no command is running");
+    }
+
+    #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "stand-in formatter or server is a Unix tool (sh, sed, cat, false); see WINDOWS.md"
+    )]
+    fn the_next_server_edit_waits_for_the_answer_and_gets_the_new_version() {
+        let (mut client, pending, _) = LspClient::spawn("cat", &[]).expect("spawn cat");
+        for (uri, after_edit) in [("file:///main.rs", false), ("file:///other.rs", true)] {
+            let command = ServerCommand {
+                title: "Organize imports".to_string(),
+                name: "organize.imports".to_string(),
+                arguments: None,
+                uri: uri.to_string(),
+                after_edit,
+            };
+            client.execute_command(command, 1, 7).expect("send it");
+        }
+        let params = json!({"edit": {"changes": {"file:///main.rs": [line_edit(0)]}}});
+
+        let first = server_edit(&pending, params.clone()).expect("the first edit");
+        let error = server_edit(&pending, params.clone()).expect_err("refused");
+        assert_eq!(error, "the one before is not answered yet");
+
+        client
+            .apply_edit_result(first.id, &first.command.uri, Some(8), None)
+            .expect("send the answer");
+        let second = server_edit(&pending, params.clone()).expect("the second edit");
+        assert_eq!(second.command.buffer_version, 8);
+        let _ = client.process.kill();
+
+        // The text was changed, so a failure now is not the whole story.
+        let fail = |id: u64| {
+            let error = json!({"code": -32603, "message": "no rename"});
+            let answer = json!({"jsonrpc": "2.0", "id": id, "error": error});
+            handle_message(serde_json::from_value(answer).unwrap(), &pending, None).0
+        };
+        assert!(matches!(
+            fail(1),
+            Some(LspNotification::CommandFailed { edited: true, .. })
+        ));
+        // The one picked in the other file still belongs to that text.
+        let other = server_edit(&pending, params).expect("an edit of the other command");
+        assert_eq!(other.command.buffer_version, 7);
+        assert!(matches!(
+            fail(2),
+            Some(LspNotification::CommandFailed { edited: true, .. })
+        ));
+    }
+
+    #[test]
+    fn a_failed_command_is_reported_with_the_title_of_its_action() {
+        let pending = pending(vec![(9, running_command())]);
+        let response = json!({
+            "jsonrpc": "2.0", "id": 9, "error": {"code": -32603, "message": "no such command"}
+        });
+
+        let message = serde_json::from_value(response).unwrap();
+        let (notification, _) = handle_message(message, &pending, None);
+
+        assert!(
+            matches!(
+                &notification,
+                Some(LspNotification::CommandFailed { title, edited: false, message })
+                    if title == "Organize imports" && message == "no such command"
+            ),
+            "{notification:?}"
+        );
     }
 
     #[test]
