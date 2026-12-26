@@ -37,6 +37,7 @@
 
 ### Interface
 
+- Resizing the terminal with the finder or Markdown preview open no longer leaves pieces of the old border on screen.
 - `:set bufferline` and `:set nobufferline` show or hide the bufferline for the session, so trying it no longer needs `bufferline = true` in the config and a restart. `:set bufferline!`, `:set invbufferline` and `:set bufferline?` work as for the other flags, and the option shows up in the `:set` completion list. (#357)
 - The end-of-buffer marker now starts at the left edge of each window, even with line numbers or the sign column enabled. (#415)
 - An `[openers]` table in `config.toml` names a program for a file extension, such as `pdf = "zathura"`. Picking a file with that extension in the explorer or the finder starts the program with the file instead of failing to open it as text, and the status line says so. The program gets the file's path as its only argument and runs without a shell. Extensions you don't list, grep results and `:e` open as text as before. (#547)
