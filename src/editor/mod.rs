@@ -9843,9 +9843,12 @@ impl Editor {
 
         // For "around", include trailing whitespace (or leading if at end)
         if modifier == TextObjectModifier::Around {
-            // Try trailing whitespace first
+            // Prefer trailing whitespace on the same line, never the line break.
             let mut trailing = end + 1;
-            while trailing < chars.len() && chars[trailing].is_whitespace() {
+            while trailing < chars.len()
+                && chars[trailing] != '\n'
+                && chars[trailing].is_whitespace()
+            {
                 trailing += 1;
             }
             if trailing > end + 1 {
@@ -9856,7 +9859,8 @@ impl Editor {
                 while leading > 0 && chars[leading - 1].is_whitespace() {
                     leading -= 1;
                 }
-                if leading < start {
+                // Leave indentation alone when this is the only word on the line.
+                if leading > 0 && leading < start {
                     start = leading;
                 }
             }
