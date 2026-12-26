@@ -138,7 +138,8 @@ needed. Optional tools such as language servers and `lazygit` are listed under
 ```bash
 nevi .                        # open a directory
 nevi src/main.rs              # open a file
-nevi file1.rs file2.rs        # open several files
+nevi file1.rs file2.rs        # open both buffers with file1.rs active
+nevi -- view -draft +10       # treat all names after -- as file paths
 nevi view README.md           # read-only viewer
 nevi diff before.rs after.rs  # side-by-side diff (stacked on narrow terminals)
 nevi pick .                   # pick a path; Enter prints it, Esc cancels
