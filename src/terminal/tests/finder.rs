@@ -16,7 +16,7 @@
 
 use super::{
     ReplayDimensions, SharedOutput, assert_render_frame_budget, background_sequence,
-    check_render_frame_budget, minified_js_document, render_editor_to_string,
+    check_render_frame_budget, handle_key, key, minified_js_document, render_editor_to_string,
 };
 use crate::editor::{Editor, Mode};
 use crate::finder::{FinderItem, FloatingWindow};
@@ -25,7 +25,9 @@ use crate::terminal::Terminal;
 use alacritty_terminal::event::VoidListener;
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::{Config as AlacrittyConfig, Term as AlacrittyTerm};
-use alacritty_terminal::vte::ansi::Processor as VteProcessor;
+use alacritty_terminal::vte::ansi::{
+    Color as AnsiColor, Processor as VteProcessor, Rgb as AnsiRgb,
+};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -70,15 +72,15 @@ fn render_frame_budget_grep_preview_of_minified_one_line_file_stays_bounded() {
     );
 }
 
-/// What a 120x40 terminal shows after one full frame.
+/// What a fresh terminal shows after one full frame.
 fn screen_after_frame(editor: &Editor) -> AlacrittyTerm<VoidListener> {
     crossterm::style::force_color_output(true);
     let output = SharedOutput::default();
     let mut terminal = Terminal::new_for_test(Box::new(output.clone()));
     terminal.render(editor).expect("render should succeed");
     let dimensions = ReplayDimensions {
-        rows: 40,
-        cols: 120,
+        rows: editor.term_height as usize,
+        cols: editor.term_width as usize,
     };
     let mut screen = AlacrittyTerm::new(AlacrittyConfig::default(), &dimensions, VoidListener);
     let mut processor: VteProcessor = VteProcessor::new();
@@ -90,6 +92,99 @@ fn screen_row(screen: &AlacrittyTerm<VoidListener>, row: u16) -> String {
     (0..120)
         .map(|col| screen.grid()[Line(row as i32)][Column(col)].c)
         .collect()
+}
+
+fn check_overlay_resize(mut editor: Editor, width: u16, height: u16) {
+    crossterm::style::force_color_output(true);
+    let corner = |editor: &Editor| {
+        if editor.mode == Mode::Finder {
+            let win = FloatingWindow::centered(editor.term_width, editor.term_height);
+            (win.x, win.y)
+        } else {
+            let rect = Terminal::markdown_preview_rect(editor);
+            (rect.x, rect.y)
+        }
+    };
+    let (x, y) = corner(&editor);
+    let (row, col) = (Line(y as i32), Column(x as usize));
+    let dimensions = ReplayDimensions {
+        rows: editor.term_height as usize,
+        cols: editor.term_width as usize,
+    };
+    let mut screen = AlacrittyTerm::new(AlacrittyConfig::default(), &dimensions, VoidListener);
+    let mut processor: VteProcessor = VteProcessor::new();
+    let output = SharedOutput::default();
+    let mut terminal = Terminal::new_for_test(Box::new(output.clone()));
+    let mut consumed = 0;
+    let mut draw = |editor: &Editor, screen: &mut AlacrittyTerm<VoidListener>| {
+        terminal.render(editor).expect("render overlay");
+        let bytes = output.into_string();
+        processor.advance(screen, &bytes.as_bytes()[consumed..]);
+        consumed = bytes.len();
+    };
+
+    draw(&editor, &mut screen);
+    let old = &screen.grid()[row][col];
+    assert_eq!(old.c.to_string(), editor.ui_glyphs().corner_tl);
+    let old_bg = old.bg;
+
+    editor.set_size(width, height);
+    let (new_x, new_y) = corner(&editor);
+    assert!(x < new_x || y < new_y, "old corner must be exposed");
+    screen.resize(ReplayDimensions {
+        rows: height as usize,
+        cols: width as usize,
+    });
+    draw(&editor, &mut screen);
+    let fresh = screen_after_frame(&editor);
+    let expected = &fresh.grid()[row][col];
+    assert_ne!(expected.bg, old_bg);
+    let cell = &screen.grid()[row][col];
+    assert_eq!(
+        (cell.c, cell.bg),
+        (expected.c, expected.bg),
+        "{width}x{height}"
+    );
+
+    // Navigation should leave the newly exposed editor cell untouched.
+    let sentinel = AnsiColor::Spec(AnsiRgb { r: 1, g: 2, b: 3 });
+    screen.grid_mut()[row][col].c = '#';
+    screen.grid_mut()[row][col].bg = sentinel;
+    handle_key(&mut editor, key('j'));
+    if editor.mode == Mode::Finder {
+        assert_eq!(editor.finder.selected, 1);
+    } else {
+        assert_eq!(editor.markdown_preview.as_ref().unwrap().scroll, 1);
+    }
+    draw(&editor, &mut screen);
+    let cell = &screen.grid()[row][col];
+    assert_eq!((cell.c, cell.bg), ('#', sentinel));
+}
+
+#[test]
+fn finder_overlay_resize_repaints_background_at_exposed_old_edge() {
+    for (width, height) in [(160, 30), (100, 50)] {
+        let mut editor = Editor::default();
+        editor.set_size(100, 30);
+        editor.replace_buffer_content("alpha\nbeta\ngamma\n");
+        editor.open_finder_buffer_lines();
+        editor.finder.enter_normal_mode();
+        editor.finder.selected = 2;
+        check_overlay_resize(editor, width, height);
+    }
+}
+
+#[test]
+fn markdown_preview_overlay_resize_repaints_background_at_exposed_old_edge() {
+    // At eight rows the minimum preview height puts its top edge one row higher.
+    for (rows, width, height) in [(30, 160, 30), (8, 100, 10)] {
+        let mut editor = Editor::default();
+        editor.set_size(100, rows);
+        editor.buffer_mut().path = Some(PathBuf::from("notes.md"));
+        editor.replace_buffer_content(&"line\n".repeat(40));
+        editor.open_markdown_preview().expect("open preview");
+        check_overlay_resize(editor, width, height);
+    }
 }
 
 #[test]

@@ -1290,10 +1290,11 @@ pub struct Terminal {
     /// Whether the keyboard enhancement push was accepted, so leave only pops what was pushed.
     keyboard_enhancement_pushed: bool,
     leader_popup_rect: Option<(u16, u16)>,
-    /// Whether the editor behind the open finder / Markdown preview has been
-    /// painted since it opened. Those overlays skip the background, so the
-    /// first frame must still draw it once (see `render`).
-    overlay_background_drawn: bool,
+    /// Dimensions of the editor behind the open finder / Markdown preview as
+    /// last painted. Those overlays skip the background, so the first frame
+    /// and the first frame after a resize must still draw it once (see
+    /// `render`).
+    overlay_background_size: Option<(u16, u16)>,
     /// False for test terminals: they write to a buffer, so they must never
     /// switch the real tty's raw mode or restore it on drop.
     owns_tty: bool,
@@ -1328,7 +1329,7 @@ impl Terminal {
             mouse_capture_enabled: false,
             keyboard_enhancement_pushed: false,
             leader_popup_rect: None,
-            overlay_background_drawn: false,
+            overlay_background_size: None,
             owns_tty: true,
             screen,
             hangup_probe: HangupProbe::for_controlling_tty(),
@@ -1344,7 +1345,7 @@ impl Terminal {
             mouse_capture_enabled: false,
             keyboard_enhancement_pushed: cfg!(not(windows)),
             leader_popup_rect: None,
-            overlay_background_drawn: false,
+            overlay_background_size: None,
             owns_tty: false,
             screen: ScreenTarget::Stdout,
             hangup_probe: None,
@@ -1419,11 +1420,15 @@ impl Terminal {
         // between redraw phases. Their first frame still paints it once: the
         // key that opened the overlay can leave `<leader>f` on the command
         // line or the leader popup on screen, and skipping would freeze both.
-        // Partial renders never run while an overlay is up (see
-        // `has_partial_render_blocking_ui`), so updating this first is safe.
+        // A resize leaves old overlay cells exposed outside the new frame, so
+        // remember the dimensions the background was painted at and draw it
+        // again when they change. Partial renders never run while an overlay
+        // is up (see `has_partial_render_blocking_ui`), so updating this first
+        // is safe.
         let overlay_open = Self::should_skip_background(editor);
-        let skip_background = overlay_open && self.overlay_background_drawn;
-        self.overlay_background_drawn = overlay_open;
+        let editor_size = (editor.term_width, editor.term_height);
+        let skip_background = overlay_open && self.overlay_background_size == Some(editor_size);
+        self.overlay_background_size = overlay_open.then_some(editor_size);
 
         if self.leader_popup_rect.is_none() {
             if let Some(kind) = Self::partial_render_kind(editor) {
@@ -5396,7 +5401,8 @@ impl Terminal {
             preview_enabled,
         );
 
-        // No clearing needed - window size is constant, rows fully overwrite their content
+        // Each row overwrites its content. On resize, render repaints the
+        // editor behind the finder to clear any exposed edges.
 
         // Use theme colors for finder
         let theme = editor.theme();
@@ -5424,7 +5430,7 @@ impl Terminal {
         };
 
         // Calculate panel widths
-        // Window is always same size - only internal layout changes
+        // Toggling the preview changes only the internal layout.
         let (results_width, preview_width) = if preview_enabled {
             // 50/50 split for results and preview (minus borders)
             let total_inner = (win.width - 3) as usize; // -2 outer borders, -1 separator
