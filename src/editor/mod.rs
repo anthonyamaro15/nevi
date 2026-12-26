@@ -11920,7 +11920,7 @@ impl Editor {
         let line_content: String = buffer.line(line)?.chars().collect();
         let chars: Vec<char> = line_content.chars().collect();
 
-        for i in (0..=col.min(chars.len().saturating_sub(1))).rev() {
+        for i in (0..(col + 1).min(chars.len())).rev() {
             if chars[i] == close {
                 depth += 1;
             } else if chars[i] == open {
