@@ -1,5 +1,6 @@
 mod save_runtime;
 use std::env;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -384,7 +385,7 @@ enum CliStartupAction {
     PrintVersion,
     PrintHelp,
     PrintUsageError(String),
-    LaunchEditor(Option<PathBuf>),
+    LaunchEditor(Vec<PathBuf>),
     ViewFile(PathBuf),
     DiffFiles { left: PathBuf, right: PathBuf },
     PickFile(Option<PathBuf>),
@@ -524,6 +525,7 @@ Usage:
 Options:
   -h, --help                  print this help
   -V, --version               print the version
+  --                          treat all following arguments as paths
 
 Inside the editor, :checkhealth reports config paths and tool status and
 <Space>fk lists every keybinding. Docs: https://github.com/anthonyamaro15/nevi",
@@ -542,30 +544,51 @@ fn terminal_output_target_for_pick_mode(pick_mode: bool) -> TerminalOutputTarget
 fn startup_action_from_args<I, S>(args: I) -> CliStartupAction
 where
     I: IntoIterator<Item = S>,
-    S: AsRef<str>,
+    S: Into<OsString>,
 {
-    let mut args = args.into_iter();
-    match args.next() {
-        Some(arg) if matches!(arg.as_ref(), "--version" | "-V") => CliStartupAction::PrintVersion,
-        Some(arg) if matches!(arg.as_ref(), "--help" | "-h") => CliStartupAction::PrintHelp,
-        Some(arg) if arg.as_ref() == "view" => match args.next() {
-            Some(path) => CliStartupAction::ViewFile(PathBuf::from(path.as_ref())),
-            None => CliStartupAction::PrintUsageError("usage: nevi view <file>".to_string()),
+    let mut args = args.into_iter().map(Into::into);
+    let first = args.next();
+    let (command, first_path) = match first.as_deref().and_then(OsStr::to_str) {
+        Some("--version" | "-V") => return CliStartupAction::PrintVersion,
+        Some("--help" | "-h") => return CliStartupAction::PrintHelp,
+        Some(cmd @ ("view" | "diff" | "pick")) => (Some(cmd), None),
+        _ => (None, first),
+    };
+
+    let mut paths = Vec::new();
+    let mut operands = first_path.into_iter().chain(args);
+    for arg in operands.by_ref() {
+        if arg == "--" {
+            break;
+        }
+        if matches!(arg.as_encoded_bytes().first(), Some(b'-' | b'+')) {
+            return CliStartupAction::PrintUsageError(format!(
+                "unsupported option: {}\nusage: nevi [--] [FILE...]",
+                arg.to_string_lossy()
+            ));
+        }
+        paths.push(PathBuf::from(arg));
+    }
+    paths.extend(operands.map(PathBuf::from));
+
+    match (command, paths.as_slice()) {
+        (Some("view"), [path]) => CliStartupAction::ViewFile(path.clone()),
+        (Some("view"), _) => {
+            CliStartupAction::PrintUsageError("usage: nevi view <file>".to_string())
+        }
+        (Some("diff"), [left, right]) => CliStartupAction::DiffFiles {
+            left: left.clone(),
+            right: right.clone(),
         },
-        Some(arg) if arg.as_ref() == "diff" => match (args.next(), args.next(), args.next()) {
-            (Some(left), Some(right), None) => CliStartupAction::DiffFiles {
-                left: PathBuf::from(left.as_ref()),
-                right: PathBuf::from(right.as_ref()),
-            },
-            _ => CliStartupAction::PrintUsageError("usage: nevi diff <left> <right>".to_string()),
-        },
-        Some(arg) if arg.as_ref() == "pick" => match (args.next(), args.next()) {
-            (None, None) => CliStartupAction::PickFile(None),
-            (Some(path), None) => CliStartupAction::PickFile(Some(PathBuf::from(path.as_ref()))),
-            _ => CliStartupAction::PrintUsageError("usage: nevi pick [path]".to_string()),
-        },
-        Some(arg) => CliStartupAction::LaunchEditor(Some(PathBuf::from(arg.as_ref()))),
-        None => CliStartupAction::LaunchEditor(None),
+        (Some("diff"), _) => {
+            CliStartupAction::PrintUsageError("usage: nevi diff <left> <right>".to_string())
+        }
+        (Some("pick"), []) => CliStartupAction::PickFile(None),
+        (Some("pick"), [path]) => CliStartupAction::PickFile(Some(path.clone())),
+        (Some("pick"), _) => {
+            CliStartupAction::PrintUsageError("usage: nevi pick [path]".to_string())
+        }
+        _ => CliStartupAction::LaunchEditor(paths),
     }
 }
 
@@ -622,6 +645,28 @@ fn absolute_path_for_arg(path: &Path) -> PathBuf {
     }
 }
 
+/// Open the files named on the command line, in order, and show the first.
+/// A path that can't be opened, such as a folder matched by `nevi *`, is
+/// skipped and named in the status line.
+fn open_startup_files(editor: &mut Editor, paths: &[PathBuf]) {
+    let mut skipped = Vec::new();
+    for path in paths {
+        if editor.open_file(absolute_path_for_arg(path)).is_err() {
+            skipped.push(path.display().to_string());
+        }
+    }
+    // Opening a file focuses its buffer. Keep the argument order but show the first.
+    editor.first_buffer();
+    if !skipped.is_empty() {
+        let mut message = format!("Couldn't open, skipped: {}", skipped.join(", "));
+        // Keep an earlier startup message, such as a config error.
+        if let Some(earlier) = editor.status_message.take() {
+            message = format!("{earlier}; {message}");
+        }
+        editor.set_warning(message);
+    }
+}
+
 /// `?` for the event loop: an error ends the loop and takes the normal
 /// shutdown path, then `main` returns it.
 macro_rules! or_shut_down {
@@ -639,8 +684,8 @@ macro_rules! or_shut_down {
 fn main() -> anyhow::Result<()> {
     nevi::terminal::install_panic_hook();
     let process_start = Instant::now();
-    let (arg_path, read_only_view, diff_paths, pick_root) =
-        match startup_action_from_args(env::args().skip(1)) {
+    let (arg_paths, read_only_view, diff_paths, pick_root) =
+        match startup_action_from_args(env::args_os().skip(1)) {
             CliStartupAction::PrintVersion => {
                 println!("{}", version_output());
                 return Ok(());
@@ -653,10 +698,12 @@ fn main() -> anyhow::Result<()> {
                 eprintln!("{}", message);
                 std::process::exit(2);
             }
-            CliStartupAction::LaunchEditor(path) => (path, false, None, None),
-            CliStartupAction::ViewFile(path) => (Some(path), true, None, None),
-            CliStartupAction::DiffFiles { left, right } => (None, true, Some((left, right)), None),
-            CliStartupAction::PickFile(root) => (None, true, None, Some(root)),
+            CliStartupAction::LaunchEditor(paths) => (paths, false, None, None),
+            CliStartupAction::ViewFile(path) => (vec![path], true, None, None),
+            CliStartupAction::DiffFiles { left, right } => {
+                (Vec::new(), true, Some((left, right)), None)
+            }
+            CliStartupAction::PickFile(root) => (Vec::new(), true, None, Some(root)),
         };
     let pick_mode = pick_root.is_some();
 
@@ -793,12 +840,9 @@ fn main() -> anyhow::Result<()> {
         open_file_picker = true;
     }
 
-    if let Some(ref path) = arg_path {
-        // Absolute even when the file does not exist yet: canonicalize fails
-        // for it, and a relative parent would leave the project root empty.
-        let abs_path = absolute_path_for_arg(path);
-
+    if let Some(path) = arg_paths.first() {
         if read_only_view {
+            let abs_path = absolute_path_for_arg(path);
             if !abs_path.is_file() {
                 anyhow::bail!("view expects an existing file: {}", path.display());
             }
@@ -808,17 +852,21 @@ fn main() -> anyhow::Result<()> {
             }
             editor.open_file_read_only(abs_path.clone())?;
             editor.set_status(format!("Read-only view: {}", abs_path.display()));
-        } else if abs_path.is_dir() {
-            // Directory: set as project root and open file picker
-            editor.set_project_root(abs_path);
+        } else if path.is_dir() {
+            // A leading directory sets the project root and opens the file picker.
+            editor.set_project_root(absolute_path_for_arg(path));
             open_file_picker = true;
-        } else if abs_path.is_file() || !abs_path.exists() {
-            // File (or new file): open it and scope the project to its repo
-            initial_file = Some(abs_path.clone());
-            if let Some(parent) = abs_path.parent() {
+            open_startup_files(&mut editor, &arg_paths[1..]);
+            initial_file = editor.buffer().path.clone();
+        } else if path.is_file() || !path.exists() {
+            open_startup_files(&mut editor, &arg_paths);
+            initial_file = editor.buffer().path.clone();
+            let root_file = initial_file
+                .clone()
+                .unwrap_or_else(|| absolute_path_for_arg(path));
+            if let Some(parent) = root_file.parent() {
                 editor.set_project_root(project_root_for_file(parent));
             }
-            editor.open_file(abs_path)?;
         }
     }
 
@@ -838,7 +886,7 @@ fn main() -> anyhow::Result<()> {
     }
 
     // If no argument, use current directory as project root
-    if arg_path.is_none() && !pick_mode {
+    if arg_paths.is_empty() && !pick_mode {
         if let Ok(cwd) = env::current_dir() {
             editor.set_project_root(cwd);
         }
@@ -847,9 +895,9 @@ fn main() -> anyhow::Result<()> {
     // Initialize git repository for git signs
     editor.init_git();
 
-    // Update git diff for initial file if opened
+    // Files opened before Git was initialized still need their signs.
     if initial_file.is_some() {
-        editor.update_git_diff();
+        editor.update_all_git_diffs();
     }
 
     // Initialize terminal
@@ -4123,8 +4171,112 @@ until grep -q '"id":{number},"result"' "$0.sent"; do sleep 0.01; done
     fn cli_regular_argument_opens_file_path() {
         assert_eq!(
             startup_action_from_args(["README.md"]),
-            CliStartupAction::LaunchEditor(Some(PathBuf::from("README.md")))
+            CliStartupAction::LaunchEditor(vec![PathBuf::from("README.md")])
         );
+    }
+
+    #[test]
+    fn cli_keeps_all_file_arguments() {
+        assert_eq!(
+            startup_action_from_args(["a.rs", "b.rs"]),
+            CliStartupAction::LaunchEditor(vec![PathBuf::from("a.rs"), PathBuf::from("b.rs")])
+        );
+    }
+
+    #[test]
+    fn cli_double_dash_ends_option_and_subcommand_parsing() {
+        let names = ["view", "diff", "pick", "--help", "-draft", "+10", "--"];
+        assert_eq!(
+            startup_action_from_args(["--"].into_iter().chain(names)),
+            CliStartupAction::LaunchEditor(names.map(PathBuf::from).to_vec())
+        );
+        assert_eq!(
+            startup_action_from_args(["view", "--", "-draft"]),
+            CliStartupAction::ViewFile(PathBuf::from("-draft"))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cli_keeps_non_utf8_paths() {
+        use std::os::unix::ffi::OsStringExt;
+        let name = std::ffi::OsString::from_vec(b"file-\xff".to_vec());
+        assert_eq!(
+            startup_action_from_args([name.clone()]),
+            CliStartupAction::LaunchEditor(vec![PathBuf::from(name)])
+        );
+    }
+
+    #[test]
+    fn cli_opens_files_in_order_with_the_first_active() {
+        let dir = unique_temp_dir("nevi_cli_buffers");
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = dir.join("first file.txt");
+        let second = dir.join("second.txt");
+        let new_file = dir.join("new.txt");
+        std::fs::write(&first, "first\n").unwrap();
+        std::fs::write(&second, "second\n").unwrap();
+
+        let mut editor = test_editor();
+        let paths = [first, second, new_file];
+        super::open_startup_files(&mut editor, &paths);
+
+        assert_eq!(editor.current_buffer_index(), 0);
+        assert_eq!(editor.buffer_count(), paths.len());
+        for (buffer, path) in editor.buffers().iter().zip(&paths) {
+            assert_eq!(buffer.path, Some(absolute_path_for_arg(path)));
+        }
+        assert!(!paths[2].exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cli_skips_paths_it_cannot_open_and_names_them() {
+        let dir = unique_temp_dir("nevi_cli_skip");
+        let folder = dir.join("folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        let first = dir.join("first.txt");
+        let last = dir.join("last.txt");
+        std::fs::write(&first, "first\n").unwrap();
+        std::fs::write(&last, "last\n").unwrap();
+
+        // The folder may come after the first file or before every file.
+        for paths in [
+            [first.clone(), folder.clone(), last.clone()],
+            [folder.clone(), first.clone(), last.clone()],
+        ] {
+            let mut editor = test_editor();
+            super::open_startup_files(&mut editor, &paths);
+
+            assert_eq!(editor.current_buffer_index(), 0);
+            let opened: Vec<_> = editor.buffers().iter().map(|b| b.path.clone()).collect();
+            assert_eq!(
+                opened,
+                [&first, &last].map(|path| Some(absolute_path_for_arg(path)))
+            );
+            let status = editor.status_message.clone().unwrap_or_default();
+            assert!(status.contains(&folder.display().to_string()), "{status}");
+            assert!(!status.contains("first.txt"), "{status}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cli_view_rejects_extra_paths() {
+        assert!(matches!(
+            startup_action_from_args(["view", "a.rs", "b.rs"]),
+            CliStartupAction::PrintUsageError(_)
+        ));
+    }
+
+    #[test]
+    fn cli_rejects_unknown_flags_and_line_numbers() {
+        for args in [vec!["--foo"], vec!["+10", "a.rs"], vec!["a.rs", "-x"]] {
+            let CliStartupAction::PrintUsageError(message) = startup_action_from_args(&args) else {
+                panic!("expected a usage error for {args:?}");
+            };
+            assert!(message.contains("usage: nevi"));
+        }
     }
 
     #[test]

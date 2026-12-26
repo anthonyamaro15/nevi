@@ -46,6 +46,7 @@
 
 ### Fixed
 
+- `nevi a.rs b.rs` now opens both files in order and shows the first one. Use `--` to open names like `view`, `-draft` or `+10` literally. A path that can't be opened, such as a folder matched by `nevi *`, is skipped and named in the status line. Unknown options, unsupported `+N` line jumps and extra arguments to `nevi view` now give a usage error. (#540)
 - If a language server failed to start or stopped, `:LspRestart` lets you retry for the current file without quitting Nevi. (#462)
 - Delayed autosave now saves the file you edited even if you switch buffers or leave the explorer open. A save due while a prompt or picker has focus runs when you return to editing. (#535)
 - External formatters now read and write concurrently so large buffers and formatter error output no longer stall formatting. The configured timeout covers sending input, collecting output, and waiting for the formatter to exit. Nevi stops the formatter with an error if its combined output exceeds 64 MiB. (#543)
