@@ -2,6 +2,16 @@
 
 use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
+
+/// ID of a JSON-RPC request. A server picks its own and expects it back.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum JsonRpcId {
+    Num(u64),
+    Str(String),
+}
+
 /// A text edit returned by LSP formatting
 #[derive(Debug, Clone)]
 pub struct TextEdit {
@@ -91,6 +101,23 @@ pub enum RequestKind {
         /// Label of the item being resolved (for matching response to item)
         label: String,
     },
+    ExecuteCommand(RunningCommand),
+}
+
+/// A picked command the server has not answered yet. Only while it runs may
+/// the server edit, and only the text the command was picked on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunningCommand {
+    pub title: String,
+    pub uri: String,
+    /// The buffer it was picked in, and its version after the server's last
+    /// edit. A reload makes a new buffer, which counts its versions from 0.
+    pub buffer_id: u64,
+    pub buffer_version: u64,
+    /// Its action or the server has changed the text
+    pub edited: bool,
+    /// The server waits for the answer to an edit
+    pub edit_open: bool,
 }
 
 /// Requests sent from the editor to the LSP client thread
@@ -215,6 +242,23 @@ pub enum LspRequest {
         character: u32,
         new_name: String,
         buffer_version: u64,
+    },
+
+    /// Run the command of a picked code action
+    ExecuteCommand {
+        command: ServerCommand,
+        buffer_id: u64,
+        buffer_version: u64,
+    },
+
+    /// Answer the server's `workspace/applyEdit` request
+    ApplyEditResult {
+        id: JsonRpcId,
+        request_uri: String,
+        /// Version of the text after the edit, if any of it was applied
+        applied_version: Option<u64>,
+        /// Why the edit was not applied, or not all of it
+        failure: Option<String>,
     },
 }
 
@@ -346,6 +390,21 @@ pub enum LspNotification {
         request_version: u64,
     },
 
+    /// A running command asks for an edit and waits for
+    /// `LspRequest::ApplyEditResult`
+    ApplyEdit(ServerEdit),
+
+    /// The server asked for an edit it may not make, and was told so
+    ServerEditRefused { reason: String },
+
+    /// The server answered a picked command with an error
+    CommandFailed {
+        title: String,
+        /// The text was changed before it failed
+        edited: bool,
+        message: String,
+    },
+
     /// Resolved completion item with documentation
     CompletionResolved {
         /// Stable ID of the item that was resolved
@@ -399,8 +458,36 @@ pub struct CodeActionItem {
     pub is_preferred: bool,
     /// Edits to apply (if any)
     pub edits: Vec<(String, Vec<TextEdit>)>,
-    /// Command to execute (if any)
-    pub command: Option<String>,
+    /// Command to run on the server after the edits (if any)
+    pub command: Option<ServerCommand>,
+}
+
+/// A command the server runs itself (`workspace/executeCommand`)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerCommand {
+    /// Title of the code action it came with
+    pub title: String,
+    pub name: String,
+    /// Sent back as the server gave them
+    pub arguments: Option<serde_json::Value>,
+    /// The file the action was offered for
+    pub uri: String,
+    /// The action has edits too, which are applied before the command runs
+    pub after_edit: bool,
+}
+
+/// An edit the server asks for while it runs a command (`workspace/applyEdit`)
+#[derive(Debug, Clone)]
+pub struct ServerEdit {
+    pub id: JsonRpcId,
+    /// Its label, or the title of the command that asks for it
+    pub title: String,
+    /// Edits grouped by file URI
+    pub edits: Vec<(String, Vec<TextEdit>)>,
+    /// Files with the document version their edits were made for
+    pub versions: Vec<(PathBuf, i32)>,
+    /// The command that asks for it, for validation
+    pub command: RunningCommand,
 }
 
 /// Signature help information

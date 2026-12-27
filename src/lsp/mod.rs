@@ -320,6 +320,36 @@ impl LspManager {
         })
     }
 
+    /// Run the command of a picked code action
+    pub fn execute_command(
+        &self,
+        command: ServerCommand,
+        buffer_id: u64,
+        buffer_version: u64,
+    ) -> anyhow::Result<()> {
+        self.send(LspRequest::ExecuteCommand {
+            command,
+            buffer_id,
+            buffer_version,
+        })
+    }
+
+    /// Answer the server's `workspace/applyEdit` request
+    pub fn apply_edit_result(
+        &self,
+        id: JsonRpcId,
+        request_uri: String,
+        applied_version: Option<u64>,
+        failure: Option<String>,
+    ) -> anyhow::Result<()> {
+        self.send(LspRequest::ApplyEditResult {
+            id,
+            request_uri,
+            applied_version,
+            failure,
+        })
+    }
+
     /// Request rename symbol
     pub fn rename(
         &self,
@@ -635,6 +665,31 @@ fn run_lsp_thread(
                         {
                             let _ = notification_tx.send(LspNotification::Error {
                                 message: format!("Failed to request rename: {}", e),
+                            });
+                        }
+                    }
+                    LspRequest::ExecuteCommand {
+                        command,
+                        buffer_id,
+                        buffer_version,
+                    } => {
+                        if let Err(e) = client.execute_command(command, buffer_id, buffer_version) {
+                            let _ = notification_tx.send(LspNotification::Error {
+                                message: format!("Failed to run command: {}", e),
+                            });
+                        }
+                    }
+                    LspRequest::ApplyEditResult {
+                        id,
+                        request_uri,
+                        applied_version,
+                        failure,
+                    } => {
+                        if let Err(e) =
+                            client.apply_edit_result(id, &request_uri, applied_version, failure)
+                        {
+                            let _ = notification_tx.send(LspNotification::Error {
+                                message: format!("Failed to answer applyEdit: {}", e),
                             });
                         }
                     }

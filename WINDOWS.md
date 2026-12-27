@@ -145,7 +145,7 @@ Test fixtures that assume Unix:
   `editor::formatting::tests::{explicit_format_shares_resolver_without_saving, formatter_policy_prefers_external_without_error_fallback, hidden_formatting_preserves_active_editor_state}`,
   `editor::save::tests::save_rechecks_conflicts_after_formatting`,
   `formatter::tests::{formatter_returns_timeout_when_process_exceeds_limit, command_that_exits_without_reading_its_input_still_formats, command_that_fails_before_reading_its_input_reports_its_own_error}`,
-  `lsp::client::tests::did_save_sends_a_text_free_notification_for_the_uri`,
+  `lsp::client::tests::{did_save_sends_a_text_free_notification_for_the_uri, the_next_server_edit_waits_for_the_answer_and_gets_the_new_version}`,
   `lsp::tests::a_server_that_exits_reports_a_fatal_channel_closed_error`,
   `terminal::save_commands::tests::{colon_format_uses_languages_toml_formatter, colon_write_formats_with_languages_toml_then_saves, ctrl_s_matches_colon_write, exit_formats_only_when_dirty_and_skips_lsp, force_write_formats_then_overwrites_external_changes, save_status_preserves_filename_formatter_and_batch_wording, write_all_resolves_each_dirty_named_buffer, write_quit_all_formats_external_only_per_dirty_buffer, write_quit_formats_external_then_closes, write_uses_shared_format_policy_and_saves_after_failure, zz_formats_only_when_dirty_and_preserves_pane_rules}`,
   and in the binary `save_runtime::tests::{failed_flush_runs_new_command_and_keeps_both_results, new_save_or_format_flushes_the_previous_transaction, write_quit_flushes_pending_saves_without_waiting_for_lsp}`.

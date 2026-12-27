@@ -1,5 +1,6 @@
 mod save_runtime;
 use std::env;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -259,12 +260,132 @@ fn request_selected_completion_resolve(
     let _ = mlsp.completion_resolve(&path, raw_data, item_id, label);
 }
 
+/// Sends the current file's text to its server if the server has not seen it.
+/// The loop does this once per pass; a message that builds on the text cannot
+/// wait for that.
+fn sync_lsp_text(
+    editor: &Editor,
+    mlsp: &mut MultiLspManager,
+    lsp_current_file: Option<&Path>,
+    lsp_synced_version: &mut Option<u64>,
+) {
+    let buffer = editor.buffer();
+    let Some(path) = buffer.path.as_ref() else {
+        return;
+    };
+    if lsp_current_file == Some(path.as_path()) && *lsp_synced_version != Some(buffer.version()) {
+        let _ = mlsp.did_change(path, &buffer.content());
+        *lsp_synced_version = Some(buffer.version());
+    }
+}
+
+/// Runs a picked command on the server of the current file, after the edit
+/// that came with it.
+fn run_server_command(
+    editor: &mut Editor,
+    mlsp: &mut MultiLspManager,
+    command: lsp::ServerCommand,
+    lsp_current_file: Option<&Path>,
+    lsp_synced_version: &mut Option<u64>,
+) {
+    let own_edit = editor.status_message.clone();
+    editor.applied_server_edit = own_edit.filter(|_| command.after_edit);
+    sync_lsp_text(editor, mlsp, lsp_current_file, lsp_synced_version);
+    let buffer = editor.buffer();
+    if let Some(path) = buffer.path.as_ref() {
+        let _ = mlsp.execute_command(path, command, buffer.id(), buffer.version());
+    }
+}
+
+/// Shows why an edit was refused, behind the one that was applied before it.
+fn show_refused_server_edit(editor: &mut Editor, reason: &str) {
+    let refused = format!("Server edit refused: {reason}");
+    let line = editor.status_message.as_deref().unwrap_or_default();
+    match editor.applied_server_edit.as_deref() {
+        Some(applied) if line.starts_with(applied) => {
+            editor.set_warning(format!("{applied}; {refused}"));
+        }
+        _ => editor.set_error(refused),
+    }
+}
+
+/// Shows that a picked command failed. `edited` leaves out an edit whose
+/// answer the server did not wait for. The editor knows what came of it.
+fn show_failed_command(editor: &mut Editor, title: &str, edited: bool, message: &str) {
+    if edited {
+        editor.set_warning(format!(
+            "Action '{title}' applied its edit, then failed: {message}"
+        ));
+    } else if let Some(applied) = editor.applied_server_edit.as_deref() {
+        editor.set_warning(format!("{applied}; Action '{title}' failed: {message}"));
+    } else {
+        editor.set_error(format!("Action '{title}' failed: {message}"));
+    }
+}
+
+/// Applies an edit a running command asks for, shows the result and answers
+/// the server. As for a rename, the user must still be at the text the command
+/// was picked on. The new text goes out before the answer, so the server's
+/// next edit is made for it.
+fn apply_server_edit(
+    editor: &mut Editor,
+    mlsp: &mut MultiLspManager,
+    lang: LanguageId,
+    edit: lsp::ServerEdit,
+    lsp_current_file: Option<&Path>,
+    lsp_synced_version: &mut Option<u64>,
+) {
+    let command = edit.command;
+    let current = editor.buffer().id() == command.buffer_id
+        && lsp_response_matches_current_buffer(editor, &command.uri, command.buffer_version);
+    // A server that keeps its fixes, like ESLint, can send one for older text.
+    let old = edit
+        .versions
+        .iter()
+        .any(|(path, version)| !mlsp.has_document_version(lang, path, *version));
+    let result = if !current {
+        // Of several commands that run, this need not be the last one picked.
+        Err(format!(
+            "the text or the file changed since '{}' was picked",
+            command.title
+        ))
+    } else if old {
+        Err("it is for an older version of the text".to_string())
+    } else {
+        editor.apply_server_edit(&edit.edits)
+    };
+
+    let mut applied_version = None;
+    let failure = match result {
+        Ok(outcome) => {
+            sync_lsp_text(editor, mlsp, lsp_current_file, lsp_synced_version);
+            let message = outcome.titled_summary(&edit.title);
+            if outcome.total_edits > 0 {
+                applied_version = Some(editor.buffer().version());
+                editor.applied_server_edit = Some(message.clone());
+            }
+            if outcome.errors.is_empty() {
+                editor.set_status(message);
+                None
+            } else {
+                editor.set_error(message.clone());
+                Some(message)
+            }
+        }
+        Err(reason) => {
+            show_refused_server_edit(editor, &reason);
+            Some(reason)
+        }
+    };
+    let _ = mlsp.apply_edit_result(lang, edit.id, command.uri, applied_version, failure);
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CliStartupAction {
     PrintVersion,
     PrintHelp,
     PrintUsageError(String),
-    LaunchEditor(Option<PathBuf>),
+    LaunchEditor(Vec<PathBuf>),
     ViewFile(PathBuf),
     DiffFiles { left: PathBuf, right: PathBuf },
     PickFile(Option<PathBuf>),
@@ -404,6 +525,7 @@ Usage:
 Options:
   -h, --help                  print this help
   -V, --version               print the version
+  --                          treat all following arguments as paths
 
 Inside the editor, :checkhealth reports config paths and tool status and
 <Space>fk lists every keybinding. Docs: https://github.com/anthonyamaro15/nevi",
@@ -422,30 +544,51 @@ fn terminal_output_target_for_pick_mode(pick_mode: bool) -> TerminalOutputTarget
 fn startup_action_from_args<I, S>(args: I) -> CliStartupAction
 where
     I: IntoIterator<Item = S>,
-    S: AsRef<str>,
+    S: Into<OsString>,
 {
-    let mut args = args.into_iter();
-    match args.next() {
-        Some(arg) if matches!(arg.as_ref(), "--version" | "-V") => CliStartupAction::PrintVersion,
-        Some(arg) if matches!(arg.as_ref(), "--help" | "-h") => CliStartupAction::PrintHelp,
-        Some(arg) if arg.as_ref() == "view" => match args.next() {
-            Some(path) => CliStartupAction::ViewFile(PathBuf::from(path.as_ref())),
-            None => CliStartupAction::PrintUsageError("usage: nevi view <file>".to_string()),
+    let mut args = args.into_iter().map(Into::into);
+    let first = args.next();
+    let (command, first_path) = match first.as_deref().and_then(OsStr::to_str) {
+        Some("--version" | "-V") => return CliStartupAction::PrintVersion,
+        Some("--help" | "-h") => return CliStartupAction::PrintHelp,
+        Some(cmd @ ("view" | "diff" | "pick")) => (Some(cmd), None),
+        _ => (None, first),
+    };
+
+    let mut paths = Vec::new();
+    let mut operands = first_path.into_iter().chain(args);
+    for arg in operands.by_ref() {
+        if arg == "--" {
+            break;
+        }
+        if matches!(arg.as_encoded_bytes().first(), Some(b'-' | b'+')) {
+            return CliStartupAction::PrintUsageError(format!(
+                "unsupported option: {}\nusage: nevi [--] [FILE...]",
+                arg.to_string_lossy()
+            ));
+        }
+        paths.push(PathBuf::from(arg));
+    }
+    paths.extend(operands.map(PathBuf::from));
+
+    match (command, paths.as_slice()) {
+        (Some("view"), [path]) => CliStartupAction::ViewFile(path.clone()),
+        (Some("view"), _) => {
+            CliStartupAction::PrintUsageError("usage: nevi view <file>".to_string())
+        }
+        (Some("diff"), [left, right]) => CliStartupAction::DiffFiles {
+            left: left.clone(),
+            right: right.clone(),
         },
-        Some(arg) if arg.as_ref() == "diff" => match (args.next(), args.next(), args.next()) {
-            (Some(left), Some(right), None) => CliStartupAction::DiffFiles {
-                left: PathBuf::from(left.as_ref()),
-                right: PathBuf::from(right.as_ref()),
-            },
-            _ => CliStartupAction::PrintUsageError("usage: nevi diff <left> <right>".to_string()),
-        },
-        Some(arg) if arg.as_ref() == "pick" => match (args.next(), args.next()) {
-            (None, None) => CliStartupAction::PickFile(None),
-            (Some(path), None) => CliStartupAction::PickFile(Some(PathBuf::from(path.as_ref()))),
-            _ => CliStartupAction::PrintUsageError("usage: nevi pick [path]".to_string()),
-        },
-        Some(arg) => CliStartupAction::LaunchEditor(Some(PathBuf::from(arg.as_ref()))),
-        None => CliStartupAction::LaunchEditor(None),
+        (Some("diff"), _) => {
+            CliStartupAction::PrintUsageError("usage: nevi diff <left> <right>".to_string())
+        }
+        (Some("pick"), []) => CliStartupAction::PickFile(None),
+        (Some("pick"), [path]) => CliStartupAction::PickFile(Some(path.clone())),
+        (Some("pick"), _) => {
+            CliStartupAction::PrintUsageError("usage: nevi pick [path]".to_string())
+        }
+        _ => CliStartupAction::LaunchEditor(paths),
     }
 }
 
@@ -502,6 +645,28 @@ fn absolute_path_for_arg(path: &Path) -> PathBuf {
     }
 }
 
+/// Open the files named on the command line, in order, and show the first.
+/// A path that can't be opened, such as a folder matched by `nevi *`, is
+/// skipped and named in the status line.
+fn open_startup_files(editor: &mut Editor, paths: &[PathBuf]) {
+    let mut skipped = Vec::new();
+    for path in paths {
+        if editor.open_file(absolute_path_for_arg(path)).is_err() {
+            skipped.push(path.display().to_string());
+        }
+    }
+    // Opening a file focuses its buffer. Keep the argument order but show the first.
+    editor.first_buffer();
+    if !skipped.is_empty() {
+        let mut message = format!("Couldn't open, skipped: {}", skipped.join(", "));
+        // Keep an earlier startup message, such as a config error.
+        if let Some(earlier) = editor.status_message.take() {
+            message = format!("{earlier}; {message}");
+        }
+        editor.set_warning(message);
+    }
+}
+
 /// `?` for the event loop: an error ends the loop and takes the normal
 /// shutdown path, then `main` returns it.
 macro_rules! or_shut_down {
@@ -519,8 +684,8 @@ macro_rules! or_shut_down {
 fn main() -> anyhow::Result<()> {
     nevi::terminal::install_panic_hook();
     let process_start = Instant::now();
-    let (arg_path, read_only_view, diff_paths, pick_root) =
-        match startup_action_from_args(env::args().skip(1)) {
+    let (arg_paths, read_only_view, diff_paths, pick_root) =
+        match startup_action_from_args(env::args_os().skip(1)) {
             CliStartupAction::PrintVersion => {
                 println!("{}", version_output());
                 return Ok(());
@@ -533,10 +698,12 @@ fn main() -> anyhow::Result<()> {
                 eprintln!("{}", message);
                 std::process::exit(2);
             }
-            CliStartupAction::LaunchEditor(path) => (path, false, None, None),
-            CliStartupAction::ViewFile(path) => (Some(path), true, None, None),
-            CliStartupAction::DiffFiles { left, right } => (None, true, Some((left, right)), None),
-            CliStartupAction::PickFile(root) => (None, true, None, Some(root)),
+            CliStartupAction::LaunchEditor(paths) => (paths, false, None, None),
+            CliStartupAction::ViewFile(path) => (vec![path], true, None, None),
+            CliStartupAction::DiffFiles { left, right } => {
+                (Vec::new(), true, Some((left, right)), None)
+            }
+            CliStartupAction::PickFile(root) => (Vec::new(), true, None, Some(root)),
         };
     let pick_mode = pick_root.is_some();
 
@@ -673,12 +840,9 @@ fn main() -> anyhow::Result<()> {
         open_file_picker = true;
     }
 
-    if let Some(ref path) = arg_path {
-        // Absolute even when the file does not exist yet: canonicalize fails
-        // for it, and a relative parent would leave the project root empty.
-        let abs_path = absolute_path_for_arg(path);
-
+    if let Some(path) = arg_paths.first() {
         if read_only_view {
+            let abs_path = absolute_path_for_arg(path);
             if !abs_path.is_file() {
                 anyhow::bail!("view expects an existing file: {}", path.display());
             }
@@ -688,17 +852,21 @@ fn main() -> anyhow::Result<()> {
             }
             editor.open_file_read_only(abs_path.clone())?;
             editor.set_status(format!("Read-only view: {}", abs_path.display()));
-        } else if abs_path.is_dir() {
-            // Directory: set as project root and open file picker
-            editor.set_project_root(abs_path);
+        } else if path.is_dir() {
+            // A leading directory sets the project root and opens the file picker.
+            editor.set_project_root(absolute_path_for_arg(path));
             open_file_picker = true;
-        } else if abs_path.is_file() || !abs_path.exists() {
-            // File (or new file): open it and scope the project to its repo
-            initial_file = Some(abs_path.clone());
-            if let Some(parent) = abs_path.parent() {
+            open_startup_files(&mut editor, &arg_paths[1..]);
+            initial_file = editor.buffer().path.clone();
+        } else if path.is_file() || !path.exists() {
+            open_startup_files(&mut editor, &arg_paths);
+            initial_file = editor.buffer().path.clone();
+            let root_file = initial_file
+                .clone()
+                .unwrap_or_else(|| absolute_path_for_arg(path));
+            if let Some(parent) = root_file.parent() {
                 editor.set_project_root(project_root_for_file(parent));
             }
-            editor.open_file(abs_path)?;
         }
     }
 
@@ -718,7 +886,7 @@ fn main() -> anyhow::Result<()> {
     }
 
     // If no argument, use current directory as project root
-    if arg_path.is_none() && !pick_mode {
+    if arg_paths.is_empty() && !pick_mode {
         if let Ok(cwd) = env::current_dir() {
             editor.set_project_root(cwd);
         }
@@ -727,9 +895,9 @@ fn main() -> anyhow::Result<()> {
     // Initialize git repository for git signs
     editor.init_git();
 
-    // Update git diff for initial file if opened
+    // Files opened before Git was initialized still need their signs.
     if initial_file.is_some() {
-        editor.update_git_diff();
+        editor.update_all_git_diffs();
     }
 
     // Initialize terminal
@@ -1269,6 +1437,15 @@ fn main() -> anyhow::Result<()> {
                                                 col,
                                                 new_name,
                                                 editor.buffer().version(),
+                                            );
+                                        }
+                                        LspAction::ExecuteCommand(command) => {
+                                            run_server_command(
+                                                &mut editor,
+                                                mlsp,
+                                                command,
+                                                lsp_current_file.as_deref(),
+                                                &mut lsp_synced_version,
                                             );
                                         }
                                     }
@@ -2147,6 +2324,29 @@ fn main() -> anyhow::Result<()> {
                             }
                             needs_redraw = true;
                         }
+                        LspNotification::ApplyEdit(edit) => {
+                            apply_server_edit(
+                                &mut editor,
+                                mlsp,
+                                lang,
+                                edit,
+                                lsp_current_file.as_deref(),
+                                &mut lsp_synced_version,
+                            );
+                            needs_redraw = true;
+                        }
+                        LspNotification::ServerEditRefused { reason } => {
+                            show_refused_server_edit(&mut editor, &reason);
+                            needs_redraw = true;
+                        }
+                        LspNotification::CommandFailed {
+                            title,
+                            edited,
+                            message,
+                        } => {
+                            show_failed_command(&mut editor, &title, edited, &message);
+                            needs_redraw = true;
+                        }
                         LspNotification::CompletionResolved {
                             item_id,
                             label,
@@ -2408,6 +2608,13 @@ fn main() -> anyhow::Result<()> {
                 "finder_list_files",
                 walk_duration
             );
+        }
+
+        // Live git gutter: queue a background diff when the current buffer
+        // changed, and apply any diff that finished since the last pass.
+        editor.request_git_diff();
+        if editor.poll_git_diffs() {
+            needs_redraw = true;
         }
 
         // Apply a finished background git status scan (explorer markers).
@@ -3466,6 +3673,374 @@ while read -r line; do :; done"#,
         assert_eq!(stand_in.spawn_count_settles_at(1), 1);
     }
 
+    /// `main.rs` open on a server that records what it is sent and, when it is
+    /// sent a command, asks for one edit to that file after the other.
+    #[cfg(unix)]
+    struct CommandLsp {
+        stand_in: StandInLsp,
+        open: OpenCheck,
+        editor: Editor,
+    }
+
+    #[cfg(unix)]
+    impl CommandLsp {
+        fn new(prefix: &str, edits: &[&str]) -> Self {
+            let frame = |body: &str| format!("Content-Length: {}\r\n\r\n{body}", body.len());
+            let ready = frame(r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#);
+            let mut script = format!(
+                r#"read -r header
+printf '%s' '{ready}'
+exec 3<&0
+cat <&3 > "$0.sent" &
+until grep -q workspace/executeCommand "$0.sent"; do sleep 0.01; done
+"#
+            );
+            for number in 0..edits.len() {
+                script.push_str(&format!(
+                    r#"cat "$0.{number}"
+until grep -q '"id":{number},"result"' "$0.sent"; do sleep 0.01; done
+"#
+                ));
+            }
+            script.push_str("wait");
+            let stand_in = StandInLsp::new(prefix, &script);
+            let dir = nevi::lsp::path_to_uri(&stand_in.dir);
+            for (number, edit) in edits.iter().enumerate() {
+                let request = format!(
+                    r#"{{"jsonrpc":"2.0","id":{number},"method":"workspace/applyEdit","params":{{"label":"Sort","edit":{}}}}}"#,
+                    edit.replace("DIR", &dir)
+                );
+                let file = stand_in.dir.join(format!("stand-in-lsp.{number}"));
+                std::fs::write(file, frame(&request)).unwrap();
+            }
+
+            let mut lsp = Self {
+                open: OpenCheck::new(&stand_in),
+                editor: stand_in.editor(),
+                stand_in,
+            };
+            let file = &lsp.stand_in.file;
+            lsp.open.mlsp.ensure_server_for_file(file).unwrap();
+            lsp.wait_for(|n| matches!(n, nevi::LspNotification::Initialized));
+            assert!(lsp.open.run(&mut lsp.editor, false));
+            lsp
+        }
+
+        fn wait_for(
+            &mut self,
+            wanted: impl Fn(&nevi::LspNotification) -> bool,
+        ) -> nevi::LspNotification {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut others = Vec::new();
+            while Instant::now() < deadline {
+                match self.open.mlsp.poll_notifications_limited(Some(1)).pop() {
+                    Some((_, notification)) if wanted(&notification) => return notification,
+                    Some((_, notification)) => others.push(notification),
+                    None => std::thread::sleep(Duration::from_millis(5)),
+                }
+            }
+            panic!("the notification did not come, only {others:?}");
+        }
+
+        /// Opens the picker with an action that has an edit to `main.rs` and
+        /// a command.
+        fn offer(&mut self) {
+            let uri = nevi::lsp::path_to_uri(&self.stand_in.file);
+            let title = "Organize imports".to_string();
+            let action = nevi::lsp::CodeActionItem {
+                title: title.clone(),
+                kind: None,
+                is_preferred: false,
+                edits: vec![(
+                    uri.clone(),
+                    vec![nevi::lsp::TextEdit {
+                        start_line: 0,
+                        start_col: 3,
+                        end_line: 0,
+                        end_col: 7,
+                        new_text: "picked".to_string(),
+                    }],
+                )],
+                command: Some(nevi::lsp::ServerCommand {
+                    title,
+                    name: "organize.imports".to_string(),
+                    arguments: Some(serde_json::json!([{"deep": [1, null]}, "two"])),
+                    uri,
+                    after_edit: true,
+                }),
+            };
+            self.editor.show_code_actions_picker(vec![action]);
+        }
+
+        /// Picks the action and does what the loop does with its command.
+        fn pick(&mut self) {
+            self.press(KeyCode::Enter);
+            let command = self.editor.pending_lsp_action.take();
+            let Some(super::LspAction::ExecuteCommand(command)) = command else {
+                panic!("the command of the picked action should wait for the loop");
+            };
+            self.run(command);
+        }
+
+        fn run(&mut self, command: nevi::lsp::ServerCommand) {
+            super::run_server_command(
+                &mut self.editor,
+                &mut self.open.mlsp,
+                command,
+                self.open.current.as_deref(),
+                &mut self.open.synced,
+            );
+        }
+
+        fn open_other_file(&mut self) {
+            let other = self.stand_in.dir.join("other.rs");
+            std::fs::write(&other, "fn other() {}\n").unwrap();
+            self.editor.open_file(other).unwrap();
+            self.editor.insert_char('/');
+        }
+
+        fn press(&mut self, code: KeyCode) {
+            let key = KeyEvent::new(code, KeyModifiers::NONE);
+            super::handle_key(&mut self.editor, key);
+        }
+
+        /// Takes the server's next edit like the loop does. Returns what the
+        /// server was sent up to the answer.
+        fn next_edit(&mut self, number: usize) -> String {
+            let edit = self.wait_for(|n| matches!(n, nevi::LspNotification::ApplyEdit(_)));
+            let nevi::LspNotification::ApplyEdit(edit) = edit else {
+                unreachable!()
+            };
+            self.editor.clear_status();
+            super::apply_server_edit(
+                &mut self.editor,
+                &mut self.open.mlsp,
+                nevi::LanguageId::Rust,
+                edit,
+                self.open.current.as_deref(),
+                &mut self.open.synced,
+            );
+            self.sent(&format!(r#""id":{number},"result":"#))
+        }
+
+        fn sent(&self, last: &str) -> String {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let sent = std::fs::read_to_string(self.stand_in.dir.join("stand-in-lsp.sent"))
+                    .unwrap_or_default();
+                if sent.contains(last) && sent.ends_with('}') {
+                    return sent;
+                }
+                assert!(Instant::now() < deadline, "no {last} in {sent}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+
+    /// Puts a line in front of `main.rs`.
+    #[cfg(unix)]
+    const INSERT: &str = r#"{"changes":{"DIR/main.rs":[{"newText":"// new\n","range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}}}]}}"#;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_picked_command_reaches_the_server_with_its_arguments_after_its_edit() {
+        let mut lsp = CommandLsp::new("nevi_lsp_command", &[]);
+        lsp.offer();
+
+        lsp.pick();
+
+        let sent = lsp.sent("workspace/executeCommand");
+        for param in [
+            r#""command":"organize.imports""#,
+            r#""arguments":[{"deep":[1,null]},"two"]"#,
+        ] {
+            assert!(sent.contains(param), "{sent}");
+        }
+        let edit = sent.find("fn picked() {}").expect("the edit is sent");
+        assert!(edit < sent.find("workspace/executeCommand").unwrap());
+    }
+
+    // A jump back shows the file before the loop has opened it on the server.
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_is_not_sent_for_a_file_the_server_does_not_have_open() {
+        let mut lsp = CommandLsp::new("nevi_lsp_jump_back", &[INSERT]);
+        lsp.offer();
+        lsp.pick();
+        lsp.open.current = None;
+
+        let sent = lsp.next_edit(0);
+
+        assert_eq!(lsp.editor.buffer().content(), "// new\nfn picked() {}\n");
+        assert!(sent.contains(r#""applied":true"#), "{sent}");
+        assert!(!sent.contains("// new"), "{sent}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn edits_of_a_running_command_change_the_buffer_and_are_answered_applied() {
+        let mut lsp = CommandLsp::new("nevi_lsp_apply_edit", &[INSERT, INSERT]);
+        lsp.offer();
+        lsp.pick();
+
+        for (number, text) in [
+            "// new\nfn picked() {}\n",
+            "// new\n// new\nfn picked() {}\n",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let sent = lsp.next_edit(number);
+
+            assert_eq!(lsp.editor.buffer().content(), text);
+            assert_eq!(
+                lsp.editor.status_message.as_deref(),
+                Some("Applied 'Sort' (1 edits in 1 file(s))")
+            );
+            // The server has the new text before it reads the answer, and the
+            // loop does not send it again.
+            let answer = format!(r#""id":{number},"result":{{"applied":true}}"#);
+            let answer = sent.find(&answer).unwrap_or_else(|| panic!("{sent}"));
+            let text = serde_json::to_string(text).unwrap();
+            assert!(sent.find(&text).expect("the new text is sent") < answer);
+            assert_eq!(lsp.open.synced, Some(lsp.editor.buffer().version()));
+        }
+    }
+
+    // As for a rename: the edit was made for the text at the pick.
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_is_refused_when_the_user_changed_the_text_or_the_file() {
+        let typed = |lsp: &mut CommandLsp| {
+            for key in ['i', '/'] {
+                lsp.press(KeyCode::Char(key));
+            }
+        };
+        // Another text with the version of the pick: a reload counts from 0.
+        let reloaded = |lsp: &mut CommandLsp| {
+            let picked = lsp.editor.buffer().version();
+            lsp.editor.reload().unwrap();
+            while lsp.editor.buffer().version() < picked {
+                lsp.editor.insert_char('/');
+            }
+        };
+        let cases: [(&str, &dyn Fn(&mut CommandLsp)); 3] = [
+            ("nevi_lsp_typed", &typed),
+            ("nevi_lsp_left", &CommandLsp::open_other_file),
+            ("nevi_lsp_reloaded", &reloaded),
+        ];
+        let reason = "the text or the file changed since 'Organize imports' was picked";
+        for (prefix, go_on) in cases {
+            let mut lsp = CommandLsp::new(prefix, &[INSERT]);
+            lsp.offer();
+            lsp.pick();
+            go_on(&mut lsp);
+            let before: Vec<_> = lsp.editor.buffers().iter().map(|b| b.content()).collect();
+
+            let sent = lsp.next_edit(0);
+
+            let after: Vec<_> = lsp.editor.buffers().iter().map(|b| b.content()).collect();
+            assert_eq!(after, before);
+            assert_eq!(
+                lsp.editor.status_message,
+                Some(format!("Server edit refused: {reason}"))
+            );
+            let answer = format!(r#""result":{{"applied":false,"failureReason":"{reason}"}}"#);
+            assert!(sent.contains(&answer), "{sent}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_that_could_not_be_written_whole_is_answered_not_applied() {
+        let line = r#"[{"newText":"// new\n","range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}}}]"#;
+        // No room is left for the suffix of the save's temp file.
+        let name = format!("{}.rs", "b".repeat(250));
+        let long = format!(r#"{{"changes":{{"DIR/{name}":{line}}}}}"#);
+        let both = format!(r#"{{"changes":{{"DIR/main.rs":{line},"DIR/{name}":{line}}}}}"#);
+        let mut lsp = CommandLsp::new("nevi_lsp_long_name", &[&long, &both]);
+        std::fs::write(lsp.stand_in.dir.join(&name), "fn b() {}\n").unwrap();
+        lsp.offer();
+        lsp.pick();
+
+        let nothing = lsp.next_edit(0);
+        let applied = lsp.editor.applied_server_edit.clone();
+        let half = lsp.next_edit(1);
+
+        let failed = "failed to edit 1 file(s): ";
+        let answer =
+            format!(r#""applied":false,"failureReason":"Action 'Sort' applied no edits, {failed}"#);
+        assert!(nothing.contains(&answer), "{nothing}");
+        assert!(applied.unwrap().starts_with("Applied 'Organize imports'"));
+        let answer = format!(
+            r#""applied":false,"failureReason":"Applied 'Sort' (1 edits in 1 file(s)), {failed}"#
+        );
+        assert!(half.contains(&answer), "{half}");
+        assert_eq!(lsp.editor.buffer().content(), "// new\nfn picked() {}\n");
+    }
+
+    // A server that does not wait for the answer sends them all at once.
+    #[cfg(unix)]
+    #[test]
+    fn a_refusal_or_a_failure_does_not_hide_an_edit_that_was_applied() {
+        let mut lsp = CommandLsp::new("nevi_lsp_hidden_edit", &[INSERT]);
+        let own = "Applied 'Organize imports' (1 edits in 1 file(s))";
+        let applied = "Applied 'Sort' (1 edits in 1 file(s))";
+        let refuse = |lsp: &mut CommandLsp, reason: &str| {
+            super::show_refused_server_edit(&mut lsp.editor, reason);
+            lsp.editor.status_message.clone().unwrap()
+        };
+        let fail = |lsp: &mut CommandLsp, edited: bool| {
+            super::show_failed_command(&mut lsp.editor, "Fix all", edited, "timed out");
+            lsp.editor.status_message.clone().unwrap()
+        };
+
+        lsp.offer();
+        lsp.pick();
+        let expected = format!("{own}; Server edit refused: at once");
+        assert_eq!(refuse(&mut lsp, "at once"), expected);
+
+        lsp.next_edit(0);
+        for reason in ["first", "second"] {
+            let expected = format!("{applied}; Server edit refused: {reason}");
+            assert_eq!(refuse(&mut lsp, reason), expected);
+        }
+        // A key takes the line away, and what was applied is no news later.
+        lsp.press(KeyCode::Char('l'));
+        assert_eq!(refuse(&mut lsp, "third"), "Server edit refused: third");
+
+        let expected = format!("{applied}; Action 'Fix all' failed: timed out");
+        assert_eq!(fail(&mut lsp, false), expected);
+        let expected = "Action 'Fix all' applied its edit, then failed: timed out";
+        assert_eq!(fail(&mut lsp, true), expected);
+
+        lsp.run(nevi::lsp::ServerCommand {
+            title: "Fix all".to_string(),
+            name: "fix.all".to_string(),
+            arguments: None,
+            uri: nevi::lsp::path_to_uri(&lsp.stand_in.file),
+            after_edit: false,
+        });
+        assert_eq!(fail(&mut lsp, false), "Action 'Fix all' failed: timed out");
+    }
+
+    // ESLint keeps its fixes from the last time it checked the file.
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_for_an_older_document_version_is_refused() {
+        let edit = r#"{"documentChanges":[{"textDocument":{"uri":"DIR/main.rs","version":1},"edits":[]}]}"#;
+        let mut lsp = CommandLsp::new("nevi_lsp_old_edit", &[edit]);
+        lsp.offer();
+        // The edit of the action makes this version 2.
+        lsp.pick();
+
+        let sent = lsp.next_edit(0);
+
+        assert_eq!(lsp.editor.buffer().content(), "fn picked() {}\n");
+        assert!(sent.contains(r#""applied":false"#), "{sent}");
+        assert!(sent.contains("older version of the text"), "{sent}");
+    }
+
     #[test]
     fn shut_down_saves_the_session_state_and_recent_files() {
         let dir = unique_temp_dir("nevi_shut_down");
@@ -3596,8 +4171,112 @@ while read -r line; do :; done"#,
     fn cli_regular_argument_opens_file_path() {
         assert_eq!(
             startup_action_from_args(["README.md"]),
-            CliStartupAction::LaunchEditor(Some(PathBuf::from("README.md")))
+            CliStartupAction::LaunchEditor(vec![PathBuf::from("README.md")])
         );
+    }
+
+    #[test]
+    fn cli_keeps_all_file_arguments() {
+        assert_eq!(
+            startup_action_from_args(["a.rs", "b.rs"]),
+            CliStartupAction::LaunchEditor(vec![PathBuf::from("a.rs"), PathBuf::from("b.rs")])
+        );
+    }
+
+    #[test]
+    fn cli_double_dash_ends_option_and_subcommand_parsing() {
+        let names = ["view", "diff", "pick", "--help", "-draft", "+10", "--"];
+        assert_eq!(
+            startup_action_from_args(["--"].into_iter().chain(names)),
+            CliStartupAction::LaunchEditor(names.map(PathBuf::from).to_vec())
+        );
+        assert_eq!(
+            startup_action_from_args(["view", "--", "-draft"]),
+            CliStartupAction::ViewFile(PathBuf::from("-draft"))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cli_keeps_non_utf8_paths() {
+        use std::os::unix::ffi::OsStringExt;
+        let name = std::ffi::OsString::from_vec(b"file-\xff".to_vec());
+        assert_eq!(
+            startup_action_from_args([name.clone()]),
+            CliStartupAction::LaunchEditor(vec![PathBuf::from(name)])
+        );
+    }
+
+    #[test]
+    fn cli_opens_files_in_order_with_the_first_active() {
+        let dir = unique_temp_dir("nevi_cli_buffers");
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = dir.join("first file.txt");
+        let second = dir.join("second.txt");
+        let new_file = dir.join("new.txt");
+        std::fs::write(&first, "first\n").unwrap();
+        std::fs::write(&second, "second\n").unwrap();
+
+        let mut editor = test_editor();
+        let paths = [first, second, new_file];
+        super::open_startup_files(&mut editor, &paths);
+
+        assert_eq!(editor.current_buffer_index(), 0);
+        assert_eq!(editor.buffer_count(), paths.len());
+        for (buffer, path) in editor.buffers().iter().zip(&paths) {
+            assert_eq!(buffer.path, Some(absolute_path_for_arg(path)));
+        }
+        assert!(!paths[2].exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cli_skips_paths_it_cannot_open_and_names_them() {
+        let dir = unique_temp_dir("nevi_cli_skip");
+        let folder = dir.join("folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        let first = dir.join("first.txt");
+        let last = dir.join("last.txt");
+        std::fs::write(&first, "first\n").unwrap();
+        std::fs::write(&last, "last\n").unwrap();
+
+        // The folder may come after the first file or before every file.
+        for paths in [
+            [first.clone(), folder.clone(), last.clone()],
+            [folder.clone(), first.clone(), last.clone()],
+        ] {
+            let mut editor = test_editor();
+            super::open_startup_files(&mut editor, &paths);
+
+            assert_eq!(editor.current_buffer_index(), 0);
+            let opened: Vec<_> = editor.buffers().iter().map(|b| b.path.clone()).collect();
+            assert_eq!(
+                opened,
+                [&first, &last].map(|path| Some(absolute_path_for_arg(path)))
+            );
+            let status = editor.status_message.clone().unwrap_or_default();
+            assert!(status.contains(&folder.display().to_string()), "{status}");
+            assert!(!status.contains("first.txt"), "{status}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cli_view_rejects_extra_paths() {
+        assert!(matches!(
+            startup_action_from_args(["view", "a.rs", "b.rs"]),
+            CliStartupAction::PrintUsageError(_)
+        ));
+    }
+
+    #[test]
+    fn cli_rejects_unknown_flags_and_line_numbers() {
+        for args in [vec!["--foo"], vec!["+10", "a.rs"], vec!["a.rs", "-x"]] {
+            let CliStartupAction::PrintUsageError(message) = startup_action_from_args(&args) else {
+                panic!("expected a usage error for {args:?}");
+            };
+            assert!(message.contains("usage: nevi"));
+        }
     }
 
     #[test]
