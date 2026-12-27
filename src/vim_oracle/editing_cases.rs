@@ -1343,6 +1343,21 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         keys: "$i<C-o>yyZ<Esc>",
     },
     OracleCase {
+        name: "ctrl-o k uses the current column, not one from before the insert",
+        initial_text: "original\nsecond line\n",
+        keys: "jA<Esc>ki<C-o>kZ<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o caret on a one-character line resumes before the character",
+        initial_text: "original\n",
+        keys: "O!<C-o>^Z<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o zero on a one-character line resumes before the character",
+        initial_text: "original\n",
+        keys: "o!<C-o>0Z<Esc>",
+    },
+    OracleCase {
         name: "dot after ctrl-o prefers text typed after the one-shot change",
         initial_text: "aaa\nbbb\nccc\n",
         keys: "i<C-o>r#zz<Esc>j0.",

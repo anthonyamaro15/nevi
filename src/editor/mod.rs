@@ -6265,10 +6265,11 @@ impl Editor {
         self.insert_normal_eol_line = at_eol.then_some(self.cursor.line);
         self.insert_normal_past_end = None;
         // Vim's curswant: at the end of the line `j`/`k` aim past the last
-        // character, and a `$` from before this insert no longer counts.
+        // character. Elsewhere they start from the current column, not from one
+        // set before this insert.
         if at_eol {
             self.desired_col = Some(self.desired_col_record(col));
-        } else if self.desired_col.is_some_and(|d| d.goal == usize::MAX) {
+        } else {
             self.desired_col = None;
         }
     }
