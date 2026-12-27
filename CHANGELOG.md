@@ -9,6 +9,7 @@
 
 ### Vim Compatibility
 
+- With `wrap` on, `H`, `M` and `L` now count screen rows instead of file lines. Before, `L` could aim at a line below the window, which scrolled that line to the top like a page down, and `dL` and `yL` reached past the last visible line. Moving down past the bottom row now scrolls only as far as needed instead of putting the cursor line at the top.
 - In Visual mode, `Home` and `End` extend the selection like `0` and `$`. Both `End` and `$` include the line break in a character selection and reach the end of each line in a block. (#514) Verified against real Neovim.
 - Added `:set ignorecase` (`:set ic`) and `:set smartcase` (`:set scs`), both off by default like Neovim. With `ignorecase` on, `/foo` also finds `Foo` and `FOO`, and `?`, `n`, `N`, `*`, `#`, the search highlights, the match counter and the pattern of `:s` follow it. With `smartcase` on as well, a typed pattern that has an uppercase letter matches case again, so `/Foo` finds only `Foo`; `*` and `#` keep ignoring case. `smartcase` does nothing while `ignorecase` is off. The `no`, `!`, `inv` and `?` forms work as for the other flags, and `ignore_case` and `smart_case` under `[editor]` set them in the config. (#515) Verified against real Neovim.
 - A count before `Ctrl+o` or `Ctrl+i` now moves that many positions in the jump list. If the count is larger than the list, the cursor stays where it is. (#506) Verified against real Neovim.

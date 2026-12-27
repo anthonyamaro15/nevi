@@ -51,7 +51,7 @@ until you set it. Every key below is optional.
 | `smart_case` | `false` | Vim's `smartcase`: with `ignore_case` on, a typed pattern that has an uppercase letter matches case. It does nothing on its own, and `*` and `#` are not affected. `:set smartcase` switches it for the session. |
 | `auto_indent` | `true` | Smart indentation on new lines |
 | `wrap` | `false` | Soft wrap |
-| `wrap_width` | `80` | Column to wrap at |
+| `wrap_width` | `80` | Max column to wrap at; the pane edge wins if narrower |
 | `auto_pairs` | `true` | Auto-close brackets and quotes |
 | `format_on_save` | `false` | Formats before `:w`, `Ctrl-S`, `:wa`, and `:w!`: the `languages.toml` formatter takes precedence, otherwise LSP. Write-and-quit commands use only an external formatter. Save-as and autosave skip formatting. |
 | `autosave` | `"off"` | `"off"`, `"after_delay"`, or `"on_focus_change"` |

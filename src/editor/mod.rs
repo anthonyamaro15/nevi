@@ -5001,6 +5001,22 @@ impl Editor {
             let bottom_margin = bottom_margin.min(text_rows.saturating_sub(1));
             let rows_above_cursor = text_rows.saturating_sub(bottom_margin + 1);
             self.h_offset = cursor_segment_idx.saturating_sub(rows_above_cursor);
+
+            // Scroll no further than needed: keep the whole lines that fit
+            // above the cursor.
+            let mut free_rows = rows_above_cursor.saturating_sub(cursor_segment_idx);
+            while free_rows > 0 && self.viewport_offset > 0 {
+                let Some(line) = self.buffer().line(self.viewport_offset - 1) else {
+                    break;
+                };
+                let (rows, _) =
+                    Self::capped_wrapped_segment_rows(line, wrap_width, tab_width, free_rows + 1);
+                if rows > free_rows {
+                    break;
+                }
+                free_rows -= rows;
+                self.viewport_offset -= 1;
+            }
             return;
         }
 
@@ -12118,6 +12134,9 @@ impl Editor {
         count: usize,
         honour_scroll_off: bool,
     ) -> usize {
+        if self.settings.editor.wrap && self.effective_wrap_width() > 0 {
+            return self.wrapped_screen_motion_target_line(motion, count, honour_scroll_off);
+        }
         let text_rows = self.active_pane_text_rows();
         let top = self.viewport_offset;
         let last = last_addressable_line(self.buffer());
@@ -12139,6 +12158,83 @@ impl Editor {
                 (top + (shown + 1) / 2 - 1).min(last)
             }
         }
+    }
+
+    /// `screen_motion_target_line` for 'wrap', where a line can take several
+    /// rows. L is the last line that fits whole, like Vim.
+    fn wrapped_screen_motion_target_line(
+        &self,
+        motion: Motion,
+        count: usize,
+        honour_scroll_off: bool,
+    ) -> usize {
+        let text_rows = self.active_pane_text_rows();
+        let last = last_addressable_line(self.buffer());
+        let top = self.viewport_offset.min(last);
+        let row_ends = self.wrapped_line_row_ends(top, last, text_rows);
+        let bottom = top + row_ends.len().saturating_sub(1);
+
+        let (safe_top, safe_bottom) = if honour_scroll_off {
+            let scroll_off = self.settings.editor.scroll_off;
+            // Same margin as scroll_wrapped_view_to_cursor, so that landing
+            // here does not scroll.
+            let margin = scroll_off.min(text_rows.saturating_sub(1) / 2);
+            let safe_bottom = (top + 1..=bottom)
+                .rev()
+                .find(|line| row_ends[line - top - 1] + margin.min(last - line) < text_rows)
+                .unwrap_or(top);
+            let safe_top = if top == 0 {
+                0
+            } else {
+                (top + scroll_off.min(text_rows / 2)).min(safe_bottom)
+            };
+            (safe_top, safe_bottom)
+        } else {
+            (0, last)
+        };
+
+        match motion {
+            Motion::ScreenTop => top
+                .saturating_add(count.saturating_sub(1))
+                .clamp(safe_top, safe_bottom),
+            Motion::ScreenBottom => bottom
+                .saturating_sub(count.saturating_sub(1))
+                .clamp(safe_top, safe_bottom),
+            _ => {
+                let used_rows = match row_ends.last() {
+                    Some(&end) if bottom == last => end.min(text_rows),
+                    _ => text_rows,
+                };
+                let middle = used_rows.div_ceil(2);
+                (top + row_ends.partition_point(|&end| end < middle)).min(bottom)
+            }
+        }
+    }
+
+    /// Rows used from the top of the view through the end of each line, for
+    /// the lines from `top` that fit whole in `text_rows`.
+    fn wrapped_line_row_ends(&self, top: usize, last: usize, text_rows: usize) -> Vec<usize> {
+        let wrap_width = self.effective_wrap_width();
+        let tab_width = self.get_effective_tab_width();
+        // With 'wrap', h_offset is the number of rows of the top line
+        // scrolled off above the view.
+        let hidden_rows = self.h_offset;
+        let mut row_ends = Vec::new();
+        let mut end = 0;
+        for line_idx in top..=last {
+            let Some(line) = self.buffer().line(line_idx) else {
+                break;
+            };
+            let hidden = if line_idx == top { hidden_rows } else { 0 };
+            let cap = text_rows + hidden + 1;
+            let (rows, _) = Self::capped_wrapped_segment_rows(line, wrap_width, tab_width, cap);
+            end += rows.saturating_sub(hidden);
+            if end > text_rows {
+                break;
+            }
+            row_ends.push(end);
+        }
+        row_ends
     }
 
     /// Repeat last change (. command)

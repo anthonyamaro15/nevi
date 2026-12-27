@@ -258,7 +258,7 @@ pub struct EditorSettings {
     pub auto_indent: bool,
     /// Enable soft word wrap (default: false)
     pub wrap: bool,
-    /// Column to wrap at (default: 80)
+    /// Max column to wrap at; the pane edge wins if narrower (default: 80)
     pub wrap_width: usize,
     /// Enable auto-pairs (auto-close brackets/quotes) (default: true)
     pub auto_pairs: bool,
@@ -1215,7 +1215,7 @@ fn default_config_template() -> &'static str {
 # smart_case = false         # With ignore_case, an uppercase letter in the pattern matches case
 # auto_indent = true         # Smart indentation on new lines
 # wrap = false               # Soft word wrap
-# wrap_width = 80            # Column to wrap at
+# wrap_width = 80            # Max column to wrap at; the pane edge wins if narrower
 # auto_pairs = true          # Auto-close brackets and quotes
 # format_on_save = false     # External formatter, otherwise LSP; quit writes: external only
 #                            # Save-as and autosave skip formatting
