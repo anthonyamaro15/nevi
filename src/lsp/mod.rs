@@ -234,12 +234,19 @@ impl LspManager {
     }
 
     /// Request hover
-    pub fn hover(&self, path: &PathBuf, line: u32, character: u32) -> anyhow::Result<()> {
+    pub fn hover(
+        &self,
+        path: &PathBuf,
+        line: u32,
+        character: u32,
+        buffer_version: u64,
+    ) -> anyhow::Result<()> {
         let uri = path_to_uri(path);
         self.send(LspRequest::Hover {
             uri,
             line,
             character,
+            buffer_version,
         })
     }
 
@@ -573,8 +580,9 @@ fn run_lsp_thread(
                         uri,
                         line,
                         character,
+                        buffer_version,
                     } => {
-                        if let Err(e) = client.hover(&uri, line, character) {
+                        if let Err(e) = client.hover(&uri, line, character, buffer_version) {
                             let _ = notification_tx.send(LspNotification::Error {
                                 message: format!("Failed to request hover: {}", e),
                             });

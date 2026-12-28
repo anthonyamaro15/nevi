@@ -58,6 +58,7 @@ pub enum RequestKind {
         uri: String,
         line: u32,
         character: u32,
+        buffer_version: u64,
     },
     SignatureHelp {
         uri: String,
@@ -192,6 +193,7 @@ pub enum LspRequest {
         uri: String,
         line: u32,
         character: u32,
+        buffer_version: u64,
     },
 
     /// Request signature help
@@ -325,6 +327,7 @@ pub enum LspNotification {
         request_uri: String,
         request_line: u32,
         request_character: u32,
+        request_version: u64,
     },
 
     /// Signature help result

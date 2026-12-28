@@ -488,7 +488,13 @@ impl LspClient {
     }
 
     /// Request hover information
-    pub fn hover(&mut self, uri: &str, line: u32, character: u32) -> Result<u64> {
+    pub fn hover(
+        &mut self,
+        uri: &str,
+        line: u32,
+        character: u32,
+        buffer_version: u64,
+    ) -> Result<u64> {
         let params = HoverParams {
             text_document_position_params: TextDocumentPositionParams {
                 text_document: TextDocumentIdentifier {
@@ -505,6 +511,7 @@ impl LspClient {
                 uri: uri.to_string(),
                 line,
                 character,
+                buffer_version,
             },
         )
     }
@@ -1203,15 +1210,17 @@ fn handle_message(
             uri,
             line,
             character,
+            buffer_version,
         } => match msg.result {
             Some(result) if !result.is_null() => {
-                handle_hover_response(result, uri, line, character)
+                handle_hover_response(result, uri, line, character, buffer_version)
             }
             _ => Some(LspNotification::Hover {
                 contents: None,
                 request_uri: uri,
                 request_line: line,
                 request_character: character,
+                request_version: buffer_version,
             }),
         },
         RequestKind::SignatureHelp {
@@ -1847,6 +1856,7 @@ fn handle_hover_response(
     request_uri: String,
     request_line: u32,
     request_character: u32,
+    request_version: u64,
 ) -> Option<LspNotification> {
     let contents = result.get("contents")?;
 
@@ -1882,6 +1892,7 @@ fn handle_hover_response(
         request_uri,
         request_line,
         request_character,
+        request_version,
     })
 }
 
@@ -3613,6 +3624,51 @@ mod tests {
                 );
             }
             other => panic!("expected prepareRename result, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn hover_replies_carry_the_requested_position_and_version() {
+        for (result, expected) in [
+            (serde_json::json!({ "contents": "docs" }), Some("docs")),
+            (Value::Null, None),
+        ] {
+            let pending = Arc::new(Mutex::new(HashMap::new()));
+            pending.lock().unwrap().insert(
+                7,
+                RequestKind::Hover {
+                    uri: "file:///tmp/test.rs".to_string(),
+                    line: 1,
+                    character: 4,
+                    buffer_version: 3,
+                },
+            );
+            let response = JsonRpcResponse {
+                jsonrpc: "2.0".to_string(),
+                id: Some(JsonRpcId::Num(7)),
+                result: Some(result),
+                error: None,
+                method: None,
+                params: None,
+            };
+
+            match handle_message(response, &pending, None).0 {
+                Some(LspNotification::Hover {
+                    contents,
+                    request_uri,
+                    request_line,
+                    request_character,
+                    request_version,
+                }) => {
+                    assert_eq!(contents.as_deref(), expected);
+                    assert_eq!(request_uri, "file:///tmp/test.rs");
+                    assert_eq!(
+                        (request_version, request_line, request_character),
+                        (3, 1, 4)
+                    );
+                }
+                other => panic!("expected a hover reply, got {other:?}"),
+            }
         }
     }
 

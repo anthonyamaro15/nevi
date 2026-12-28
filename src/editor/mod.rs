@@ -8379,12 +8379,18 @@ impl Editor {
 
     /// Get the word under the cursor
     pub fn get_word_under_cursor(&self) -> Option<String> {
+        let (start, end) = self.word_range_under_cursor()?;
         let line = self.buffers[self.current_buffer_idx].line(self.cursor.line)?;
-        let line_str: String = line.chars().collect();
+        Some(line.chars().skip(start).take(end - start).collect())
+    }
+
+    /// First column and the column after the last of the word under the cursor.
+    pub fn word_range_under_cursor(&self) -> Option<(usize, usize)> {
+        let line = self.buffers[self.current_buffer_idx].line(self.cursor.line)?;
         let col = self.cursor.col;
 
         // Check if cursor is on a word character
-        let chars: Vec<char> = line_str.chars().collect();
+        let chars: Vec<char> = line.chars().collect();
         if col >= chars.len() {
             return None;
         }
@@ -8404,11 +8410,7 @@ impl Editor {
             end += 1;
         }
 
-        if start < end {
-            Some(chars[start..end].iter().collect())
-        } else {
-            None
-        }
+        Some((start, end))
     }
 
     /// Resolve a path-like token under the cursor for `gf`.

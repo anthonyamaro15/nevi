@@ -751,14 +751,22 @@ impl MultiLspManager {
     }
 
     /// Request hover information for a file
-    pub fn hover(&mut self, path: &PathBuf, line: u32, character: u32) -> anyhow::Result<()> {
+    pub fn hover(
+        &mut self,
+        path: &PathBuf,
+        line: u32,
+        character: u32,
+        buffer_version: u64,
+    ) -> anyhow::Result<()> {
         let lang = self
             .language_for_path(path)
             .ok_or_else(|| anyhow::anyhow!("Unknown language for {:?}", path))?;
 
         if let Some(instance) = self.get_instance_mut(lang) {
             if instance.ready {
-                instance.manager.hover(path, line, character)?;
+                instance
+                    .manager
+                    .hover(path, line, character, buffer_version)?;
             }
         }
         Ok(())
