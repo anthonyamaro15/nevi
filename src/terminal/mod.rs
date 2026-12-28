@@ -7095,6 +7095,21 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
     let register_before_action = editor.input_state.selected_register;
     let action = editor.input_state.process_normal_key(key);
 
+    // Vim: `0` and `^` cancel the end-of-line rule of insert-mode `<C-o>`.
+    if matches!(
+        action,
+        KeyAction::Motion(
+            crate::input::Motion::LineStart | crate::input::Motion::FirstNonBlank,
+            _
+        ) | KeyAction::OperatorMotion(
+            _,
+            crate::input::Motion::LineStart | crate::input::Motion::FirstNonBlank,
+            _
+        )
+    ) {
+        editor.forget_insert_normal_eol();
+    }
+
     match action {
         KeyAction::Pending => {
             // Key was consumed, waiting for more input
@@ -23011,6 +23026,29 @@ mod tests {
         handle_key(&mut editor, key('"'));
 
         assert_eq!(editor.buffer().content(), "\"hello world\"\n");
+    }
+
+    #[test]
+    fn ds_and_cs_find_no_pair_in_an_empty_buffer() {
+        // A new file, and a file emptied with `dG`.
+        for (text, keys) in [
+            ("", "ds("),
+            ("", "cs(["),
+            ("a\nb\n", "dGds("),
+            ("a\nb\n", "dGcs(["),
+        ] {
+            let mut editor = Editor::default();
+            editor.replace_buffer_content(text);
+            for key in crate::input::key_notation::parse_key_sequence(keys).expect("keys") {
+                handle_key(&mut editor, key);
+            }
+            assert_eq!(editor.buffer().content(), "", "{keys}");
+            assert_eq!(
+                editor.status_message.as_deref(),
+                Some("No surrounding ( found"),
+                "{keys}"
+            );
+        }
     }
 
     fn without_ansi(raw: &str) -> String {
