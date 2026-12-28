@@ -7095,6 +7095,21 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
     let register_before_action = editor.input_state.selected_register;
     let action = editor.input_state.process_normal_key(key);
 
+    // Vim: `0` and `^` cancel the end-of-line rule of insert-mode `<C-o>`.
+    if matches!(
+        action,
+        KeyAction::Motion(
+            crate::input::Motion::LineStart | crate::input::Motion::FirstNonBlank,
+            _
+        ) | KeyAction::OperatorMotion(
+            _,
+            crate::input::Motion::LineStart | crate::input::Motion::FirstNonBlank,
+            _
+        )
+    ) {
+        editor.forget_insert_normal_eol();
+    }
+
     match action {
         KeyAction::Pending => {
             // Key was consumed, waiting for more input
