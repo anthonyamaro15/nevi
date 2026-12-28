@@ -101,6 +101,11 @@ pub(super) const VISUAL_CASES: &[OracleCase] = &[
         initial_text: "if (x) {\n  y\n}\nz\n",
         keys: "V$%d",
     },
+    OracleCase {
+        name: "visual percent from a closing bracket selects both brackets",
+        initial_text: "f(a, [b])\n",
+        keys: "$v%d",
+    },
     // Case operators.
     OracleCase {
         name: "visual lowercase charwise",
