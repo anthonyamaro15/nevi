@@ -3173,7 +3173,7 @@ impl Editor {
         let from_path = self.buffer().path.clone();
         if self.buffer_index_for_path(&path) != Some(self.current_buffer_idx) {
             if let Err(err) = self.open_file(path.clone()) {
-                self.set_error(format!("Cannot open {}: {err:#}", path.display()));
+                self.set_error(format!("Couldn't open {}: {err:#}", path.display()));
                 return false;
             }
         }
@@ -16945,14 +16945,20 @@ six
         let mut editor = Editor::default();
         editor.set_size(80, 24);
         editor.open_file(path.clone()).expect("open");
-        editor.buffer_mut().set_content("one\ntwo\nunsaved\n");
+        editor.buffer_mut().set_content(&"line\n".repeat(100));
+        editor.goto_line(60);
+        let from = editor.cursor.line;
+        let scroll = editor.viewport_offset;
+        assert!(scroll > 0);
 
-        assert!(editor.jump_to_lsp_location(path.clone(), 2, 0));
+        assert!(editor.jump_to_lsp_location(path.clone(), from - 2, 0));
         std::fs::remove_file(&path).expect("remove fixture");
 
-        assert_eq!(editor.cursor.line, 2);
+        assert_eq!(editor.cursor.line, from - 2);
+        // opening the file again would reset the scroll position
+        assert_eq!(editor.viewport_offset, scroll);
         assert!(editor.jump_back(1));
-        assert_eq!(editor.cursor.line, 0);
+        assert_eq!(editor.cursor.line, from);
     }
 
     #[test]

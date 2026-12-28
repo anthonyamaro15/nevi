@@ -2,10 +2,6 @@
 
 ## Unreleased
 
-### Fixes
-
-- A go to definition, declaration, implementation or references jump into a file that cannot be opened (no read permission, not valid UTF-8) now shows an error and leaves the buffer, cursor and jump list as they were. Before, go to definition exited Nevi, and a references jump moved the cursor in the buffer that was already open. A definition inside the current file now only moves the cursor. (#534)
-
 ### Performance
 
 - Re-indenting many lines with `=` no longer counts the brackets again from the top of the file for every line, which made large files slow. `gg=G` on a 2,100 line Rust file with scrambled indentation went from about 1.03 seconds to about 0.14. The resulting indentation is the same as before.
@@ -48,6 +44,7 @@
 
 ### Fixed
 
+- A go to definition, declaration, implementation or references jump into a file that cannot be opened (no read permission, not valid UTF-8) now shows an error and leaves the buffer, cursor and jump list as they were. Before, go to definition exited Nevi, and a references jump moved the cursor in the buffer that was already open. A definition inside the current file now only moves the cursor. (#534)
 - If a language server failed to start or stopped, `:LspRestart` lets you retry for the current file without quitting Nevi. (#462)
 - Delayed autosave now saves the file you edited even if you switch buffers or leave the explorer open. A save due while a prompt or picker has focus runs when you return to editing. (#535)
 - External formatters now read and write concurrently so large buffers and formatter error output no longer stall formatting. The configured timeout covers sending input, collecting output, and waiting for the formatter to exit. Nevi stops the formatter with an error if its combined output exceeds 64 MiB. (#543)
