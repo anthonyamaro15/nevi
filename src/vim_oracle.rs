@@ -300,6 +300,33 @@ const MOTION_CASES: &[OracleCase] = &[
         initial_text: "abcade\n",
         keys: "$Ta",
     },
+    // After t or T the cursor is already next to the character, so ; and ,
+    // go on to the one after it, unless they have a count.
+    OracleCase {
+        name: "repeat till char",
+        initial_text: "xxaxxaxxaxx\n",
+        keys: "ta;;",
+    },
+    OracleCase {
+        name: "counted repeat till char",
+        initial_text: "xxaxxaxxaxx\n",
+        keys: "ta2;",
+    },
+    OracleCase {
+        name: "reverse repeat till char",
+        initial_text: "xxaxxaxxaxx\n",
+        keys: "ta;;,,",
+    },
+    OracleCase {
+        name: "counted repeat till char backward",
+        initial_text: "xxaxxaxxaxx\n",
+        keys: "$Ta2;",
+    },
+    OracleCase {
+        name: "repeat till char backward at line start",
+        initial_text: "xa\n",
+        keys: "Ta;",
+    },
     OracleCase {
         name: "repeat find char",
         initial_text: "abcabcabc\n",

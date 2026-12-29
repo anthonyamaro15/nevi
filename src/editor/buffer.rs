@@ -349,6 +349,12 @@ impl Buffer {
         self.version
     }
 
+    /// Cheap snapshot of the text for handing to another thread: a Rope
+    /// clone shares its storage (Arc), it does not copy the content.
+    pub fn rope_snapshot(&self) -> Rope {
+        self.text.clone()
+    }
+
     /// Get the full content of the buffer as a string
     pub fn content(&self) -> String {
         self.text.to_string()

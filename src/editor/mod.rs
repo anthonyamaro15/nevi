@@ -43,7 +43,8 @@ use crate::input::{
     motion::{change_word_end, last_addressable_line},
 };
 use crate::lsp::types::{
-    CodeActionItem, CompletionItem, Diagnostic, Location, PrepareRenameOutcome, TextEdit,
+    CodeActionItem, CompletionItem, Diagnostic, Location, PrepareRenameOutcome, ServerCommand,
+    TextEdit,
 };
 use crate::syntax::SyntaxManager;
 use crate::theme::ThemeManager;
@@ -183,6 +184,8 @@ pub enum LspAction {
     PrepareRename,
     /// Rename symbol
     RenameSymbol(String),
+    /// Run the command of the picked code action
+    ExecuteCommand(ServerCommand),
 }
 
 /// Rectangle representing a screen region
@@ -1346,6 +1349,9 @@ pub struct Editor {
     pub completion: CompletionState,
     /// Pending LSP action to execute (handled by main loop)
     pub pending_lsp_action: Option<LspAction>,
+    /// The message for the last edit that was applied for a picked command:
+    /// its action's own, or one the server asked for (set by main loop)
+    pub applied_server_edit: Option<String>,
     /// Jump list for Ctrl+o/Ctrl+i navigation
     pub jump_list: JumpList,
     /// Change list for g;/g, navigation (positions where edits occurred)
@@ -1412,6 +1418,17 @@ pub struct Editor {
     git_status_receiver: Option<std::sync::mpsc::Receiver<GitStatusScan>>,
     /// Generation guard so stale background scans are discarded on arrival
     git_status_generation: u64,
+    /// Background thread computing live gutter diffs; spawned on first use
+    git_diff_worker: Option<crate::git::diff_worker::DiffWorker>,
+    /// HEAD text per path (None = untracked/binary). Only changes with git
+    /// state, so it is cached instead of hitting git2 on every keystroke.
+    git_head_cache: HashMap<String, Option<std::sync::Arc<str>>>,
+    /// Buffer version whose diff was last requested (or computed) per path;
+    /// results for any other version are stale and dropped on arrival.
+    git_diff_requested: HashMap<String, u64>,
+    /// Bumped whenever HEAD may have changed; in-flight diffs computed
+    /// against the old HEAD are dropped.
+    git_diff_epoch: u64,
     /// Dirty regions recorded for future partial-rendering passes.
     pub render_damage: crate::render_damage::RenderDamage,
     /// Last project-wide replace preview, pending explicit apply.
@@ -1462,6 +1479,11 @@ pub struct Editor {
     expression_register_value: Option<String>,
     /// Insert mode temporarily handed control to one normal-mode command after `<C-o>`.
     pub pending_insert_normal_once: bool,
+    /// Line on which that `<C-o>` was pressed at the end of the line.
+    insert_normal_eol_line: Option<usize>,
+    /// Where the one-shot command's cursor was last pulled back from past the
+    /// end of its line.
+    insert_normal_past_end: Option<(usize, usize)>,
     /// Previous jump position for `''` command (path, line, col)
     /// This is the position from which the last jump was made
     pub previous_jump_position: Option<(Option<std::path::PathBuf>, usize, usize)>,
@@ -1968,6 +1990,7 @@ impl Editor {
             diag_rollup: HashMap::new(),
             completion: CompletionState::default(),
             pending_lsp_action: None,
+            applied_server_edit: None,
             jump_list: JumpList::default(),
             change_list: ChangeList::default(),
             hover: None,
@@ -2000,6 +2023,10 @@ impl Editor {
             flight_recorder: crate::perf::FlightRecorder::default(),
             git_status_receiver: None,
             git_status_generation: 0,
+            git_diff_worker: None,
+            git_head_cache: HashMap::new(),
+            git_diff_requested: HashMap::new(),
+            git_diff_epoch: 0,
             render_damage: crate::render_damage::RenderDamage::full(),
             project_replace_preview: None,
             labeled_jump: None,
@@ -2024,6 +2051,8 @@ impl Editor {
             expression_register_input: String::new(),
             expression_register_value: None,
             pending_insert_normal_once: false,
+            insert_normal_eol_line: None,
+            insert_normal_past_end: None,
             previous_jump_position: None,
             languages_config: crate::config::load_languages_config(),
             startup_errors,
@@ -2951,22 +2980,11 @@ impl Editor {
             return;
         }
 
-        // Sort edits by position (reverse order) so we can apply from end to start
-        let mut sorted_edits: Vec<(usize, &TextEdit)> = edits.iter().enumerate().collect();
-        sorted_edits.sort_by(|(a_idx, a), (b_idx, b)| {
-            b.start_line
-                .cmp(&a.start_line)
-                .then_with(|| b.start_col.cmp(&a.start_col))
-                .then_with(|| b.end_line.cmp(&a.end_line))
-                .then_with(|| b.end_col.cmp(&a.end_col))
-                .then_with(|| b_idx.cmp(a_idx))
-        });
-
         // Begin an undo group for all formatting changes
         self.begin_change();
 
         // Apply each edit
-        for (_, edit) in sorted_edits {
+        for edit in workspace_edit::from_the_end(edits) {
             let start_col = self.lsp_utf16_col_to_buffer_col(edit.start_line, edit.start_col);
             let end_col = self.lsp_utf16_col_to_buffer_col(edit.end_line, edit.end_col);
 
@@ -3404,6 +3422,7 @@ impl Editor {
         if let Some(root) = &self.project_root {
             self.git_repo = crate::git::GitRepo::open(root);
         }
+        self.invalidate_git_head_cache();
         self.git_branch = self.git_repo.as_ref().and_then(|r| r.branch_name());
         self.refresh_explorer_git_statuses();
     }
@@ -3450,11 +3469,24 @@ impl Editor {
         diff.status_for_line(line)
     }
 
-    /// Update git diff for the current buffer
+    /// Update git diff for the current buffer, synchronously. Edits go
+    /// through request_git_diff instead, which diffs on a background thread.
     pub fn update_git_diff(&mut self) {
         let Some(repo) = &self.git_repo else { return };
 
+        // This reads HEAD fresh, so HEAD may have moved without a focus
+        // change (a commit from another tmux pane). Drop the cached HEAD
+        // text too, or the next background diff would bring back signs
+        // against the old HEAD.
+        if let Some(path) = self.buffers[self.current_buffer_idx].path.as_ref() {
+            self.git_head_cache.remove(path.to_string_lossy().as_ref());
+        }
+
         if let Some((path, diff)) = Self::git_diff_for_buffer(repo, self.buffer()) {
+            // Mark this version as done so the main loop does not diff it
+            // again, and so older in-flight results are dropped.
+            let version = self.buffer().version();
+            self.git_diff_requested.insert(path.clone(), version);
             self.set_git_diff(path, diff);
         } else if let Some(path) = self.buffer().path.as_ref() {
             // File not tracked by git or new file - clear any existing diff
@@ -3468,6 +3500,8 @@ impl Editor {
 
     /// Update git diffs for every open buffer.
     pub fn update_all_git_diffs(&mut self) {
+        // Called when git state may have changed (commit, checkout, ...).
+        self.invalidate_git_head_cache();
         let Some(repo) = &self.git_repo else {
             self.git_diffs.clear();
             return;
@@ -3476,6 +3510,8 @@ impl Editor {
         let mut git_diffs = HashMap::new();
         for buffer in &self.buffers {
             if let Some((path, diff)) = Self::git_diff_for_buffer(repo, buffer) {
+                self.git_diff_requested
+                    .insert(path.clone(), buffer.version());
                 git_diffs.insert(path, diff);
             }
         }
@@ -3490,6 +3526,91 @@ impl Editor {
         if changed {
             self.sign_column_width_changed();
         }
+    }
+
+    /// Forget cached HEAD texts and invalidate in-flight diffs computed
+    /// against them.
+    fn invalidate_git_head_cache(&mut self) {
+        self.git_head_cache.clear();
+        self.git_diff_requested.clear();
+        self.git_diff_epoch = self.git_diff_epoch.wrapping_add(1);
+    }
+
+    /// Queue a background diff for the current buffer if it changed since
+    /// the last request. Called every main-loop pass; when nothing changed
+    /// it is a single map lookup.
+    pub fn request_git_diff(&mut self) {
+        let Some(repo) = self.git_repo.as_ref() else {
+            return;
+        };
+        let buffer = &self.buffers[self.current_buffer_idx];
+        let Some(path) = buffer.path.as_ref() else {
+            return;
+        };
+        let key = path.to_string_lossy().to_string();
+        let version = buffer.version();
+        if self.git_diff_requested.get(&key) == Some(&version) {
+            return;
+        }
+        self.git_diff_requested.insert(key.clone(), version);
+
+        // Disjoint field borrows: repo (git_repo) and buffer (buffers) stay
+        // borrowed while git_head_cache is borrowed mutably.
+        let head = self
+            .git_head_cache
+            .entry(key.clone())
+            .or_insert_with(|| repo.head_content(path).map(std::sync::Arc::from))
+            .clone();
+
+        let Some(head) = head else {
+            // Not in HEAD (untracked, new, binary): no signs, as before.
+            if self.git_diffs.contains_key(&key) {
+                let buffer_idx = Some(self.current_buffer_idx);
+                self.with_sign_column_repaint(buffer_idx, |editor| {
+                    editor.git_diffs.remove(&key);
+                });
+            }
+            return;
+        };
+
+        let job = crate::git::diff_worker::DiffJob {
+            path: key,
+            version,
+            epoch: self.git_diff_epoch,
+            head,
+            text: buffer.rope_snapshot(),
+        };
+        self.git_diff_worker
+            .get_or_insert_with(crate::git::diff_worker::DiffWorker::spawn)
+            .submit(job);
+    }
+
+    /// Apply finished background diffs. Returns true when a redraw is needed.
+    pub fn poll_git_diffs(&mut self) -> bool {
+        let mut changed = false;
+        // Stale results (buffer changed again, or HEAD moved after the job
+        // was sent) are dropped; a newer result is on its way or already set.
+        while let Some(result) = self.git_diff_worker.as_ref().and_then(|w| w.try_recv()) {
+            changed |= self.apply_git_diff_result(result);
+        }
+        changed
+    }
+
+    /// Apply one finished background diff. Returns true when the signs
+    /// changed and a redraw is needed.
+    fn apply_git_diff_result(&mut self, result: crate::git::diff_worker::DiffResult) -> bool {
+        if result.epoch != self.git_diff_epoch
+            || self.git_diff_requested.get(&result.path) != Some(&result.version)
+        {
+            return false;
+        }
+        // Typing within an already changed line yields the same hunks:
+        // the gutter would not change, so skip the redraw.
+        if self.git_diffs.get(&result.path) == Some(&result.diff) {
+            return false;
+        }
+        self.set_git_diff(result.path, result.diff);
+        true
     }
 
     fn git_diff_for_buffer(
@@ -4798,6 +4919,9 @@ impl Editor {
 
         if self.cursor.col > max_col && line_len > 0 {
             self.cursor.col = max_col;
+            if self.pending_insert_normal_once {
+                self.insert_normal_past_end = Some((self.cursor.line, max_col));
+            }
         } else if line_len == 0 {
             self.cursor.col = 0;
         }
@@ -5559,6 +5683,11 @@ impl Editor {
             let text = self.get_range_text(start_line, start_col, end_line, end_col);
             self.registers.yank(register, RegisterContent::Chars(text));
             self.set_yank_marks(start_line, start_col, end_line, end_col, false);
+            // Like Vim, the cursor goes to the start of the yanked text, so
+            // a backward motion such as y% or yb moves it.
+            self.cursor.line = start_line;
+            self.cursor.col = start_col;
+            self.scroll_to_cursor();
             self.set_status("Yanked");
         }
     }
@@ -6158,12 +6287,47 @@ impl Editor {
     pub fn enter_insert_normal_once(&mut self) {
         self.pending_insert_register = false;
         self.pending_insert_normal_once = true;
+        let col = self.cursor.col;
+        let at_eol = col >= self.buffer().line_len(self.cursor.line);
         self.enter_normal_mode();
+        self.insert_normal_eol_line = at_eol.then_some(self.cursor.line);
+        self.insert_normal_past_end = None;
+        // Vim's curswant: at the end of the line `j`/`k` aim past the last
+        // character. Elsewhere they start from the current column, not from one
+        // set before this insert.
+        if at_eol {
+            self.desired_col = Some(self.desired_col_record(col));
+        } else {
+            self.desired_col = None;
+        }
+    }
+
+    /// Resume at the cursor's column even if `<C-o>` was at the end of the line.
+    pub(crate) fn forget_insert_normal_eol(&mut self) {
+        self.insert_normal_eol_line = None;
     }
 
     /// Return to insert mode after the one-shot normal command has completed.
     pub fn finish_insert_normal_once(&mut self) {
         self.pending_insert_normal_once = false;
+        // Vim `:h i_CTRL-O`: on the last character, Insert resumes after it if
+        // `<C-o>` was pressed at the end of this line, or the cursor wants to
+        // be further right than the line allows.
+        let line_len = self.buffer().line_len(self.cursor.line);
+        let past_end =
+            self.insert_normal_past_end.take() == Some((self.cursor.line, self.cursor.col));
+        let after_dollar = self.desired_col.is_some_and(|d| {
+            d.goal == usize::MAX
+                && d.at == self.cursor
+                && d.buffer_idx == self.current_buffer_idx
+                && d.buffer_version == self.buffer().version()
+        });
+        let at_eol_line = self.insert_normal_eol_line.take() == Some(self.cursor.line);
+        if self.cursor.col + 1 == line_len && (at_eol_line || past_end || after_dollar) {
+            self.cursor.col = line_len;
+        }
+        // Back in Insert mode, a later `j`/`k` starts from where typing ends.
+        self.desired_col = None;
         self.last_insert_position = Some((self.cursor.line, self.cursor.col));
         self.mode = Mode::Insert;
         self.begin_insert_session();
@@ -11829,7 +11993,7 @@ impl Editor {
         let line_content: String = buffer.line(line)?.chars().collect();
         let chars: Vec<char> = line_content.chars().collect();
 
-        for i in (0..=col.min(chars.len().saturating_sub(1))).rev() {
+        for i in (0..(col + 1).min(chars.len())).rev() {
             if chars[i] == close {
                 depth += 1;
             } else if chars[i] == open {
@@ -13273,6 +13437,8 @@ impl Editor {
                 | Motion::LastNonBlank
                 | Motion::FindChar(_)
                 | Motion::FindCharBack(_)
+                | Motion::TillChar(_)
+                | Motion::RepeatTillChar(_)
                 | Motion::MatchingBracket
         )
     }
@@ -13370,7 +13536,10 @@ impl Editor {
         }
 
         let forward = (target_line, target_col) >= (self.cursor.line, self.cursor.col);
-        let mut inclusive = forward && Self::motion_is_inclusive(motion);
+        // Backward F and T leave the character under the cursor alone, but %
+        // is inclusive whichever way it jumps (:h %).
+        let mut inclusive =
+            Self::motion_is_inclusive(motion) && (forward || motion == Motion::MatchingBracket);
 
         // :h w special case: an operator with `w` on the last word of the
         // buffer operates through the end of that word. The motion itself
@@ -13505,44 +13674,40 @@ impl Editor {
         self.code_actions_picker = None;
     }
 
-    /// Apply the selected code action's edits
+    /// Apply the selected code action: its edits, then its command
     pub fn apply_selected_code_action(&mut self) -> Option<String> {
         let picker = self.code_actions_picker.take()?;
         let action = picker.items.get(picker.selected)?;
 
         let title = action.title.clone();
+        // A late jump can have opened another file under the picker, and a
+        // command may edit only the text it was picked on.
+        let current_uri = self.buffer().path.as_ref().map(crate::lsp::path_to_uri);
+        let in_its_file =
+            |command: &ServerCommand| current_uri.as_deref() == Some(command.uri.as_str());
         if action.edits.iter().all(|(_, edits)| edits.is_empty()) {
-            return if action.command.is_some() {
-                Some(format!("Action '{}' requires server-side command", title))
-            } else {
-                Some(format!("Applied '{}'", title))
+            return match action.command.clone() {
+                Some(command) if in_its_file(&command) => {
+                    self.pending_lsp_action = Some(LspAction::ExecuteCommand(command));
+                    Some(format!("Action '{}' sent to the language server", title))
+                }
+                Some(_) => Some(format!(
+                    "Action '{}' not run: it is for another file",
+                    title
+                )),
+                None => Some(format!("Applied '{}'", title)),
             };
         }
 
         let outcome = self.apply_workspace_edit(&action.edits);
-        let mut message = if outcome.total_edits > 0 {
-            format!(
-                "Applied '{}' ({} edits in {} file(s))",
-                title, outcome.total_edits, outcome.files_changed
-            )
-        } else {
-            format!("Action '{}' applied no edits", title)
-        };
-        if outcome.skipped_edits > 0 {
-            message.push_str(&format!(", {} skipped", outcome.skipped_edits));
-        }
-        if !outcome.errors.is_empty() {
-            message.push_str(&format!(
-                ", failed to edit {} file(s): {}",
-                outcome.errors.len(),
-                outcome.errors.join("; ")
-            ));
-        }
-        if outcome.other_buffers_modified > 0 {
-            message.push_str(&format!(
-                ", {} other buffer(s) unsaved (:wa)",
-                outcome.other_buffers_modified
-            ));
+        let mut message = outcome.titled_summary(&title);
+        if let Some(command) = action.command.clone() {
+            // The command builds on the text its edit leaves.
+            if outcome.is_complete() && in_its_file(&command) {
+                self.pending_lsp_action = Some(LspAction::ExecuteCommand(command));
+            } else {
+                message.push_str(", command not run");
+            }
         }
         Some(message)
     }
@@ -13581,10 +13746,11 @@ mod tests {
     mod special_marks;
     mod viewport_scroll;
 
-    use super::{Editor, JumpList, JumpLocation, Mode, SearchDirection, SplitLayout};
+    use super::{Editor, JumpList, JumpLocation, LspAction, Mode, SearchDirection, SplitLayout};
     use crate::input::Motion;
     use crate::lsp::types::{
-        CodeActionItem, CompletionItem, CompletionKind, Diagnostic, DiagnosticSeverity, TextEdit,
+        CodeActionItem, CompletionItem, CompletionKind, Diagnostic, DiagnosticSeverity,
+        ServerCommand, TextEdit,
     };
     use std::path::{Path, PathBuf};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -13604,6 +13770,16 @@ mod tests {
             is_preferred: false,
             edits,
             command: None,
+        }
+    }
+
+    fn organize_imports(path: &Path) -> ServerCommand {
+        ServerCommand {
+            title: "Organize imports".to_string(),
+            name: "organize.imports".to_string(),
+            arguments: None,
+            uri: crate::lsp::path_to_uri(&path.to_path_buf()),
+            after_edit: false,
         }
     }
 
@@ -16533,20 +16709,43 @@ six
     }
 
     #[test]
-    fn code_action_with_empty_edit_groups_preserves_command_only_status() {
+    fn code_action_with_empty_edit_groups_runs_its_command() {
+        let path = std::env::temp_dir().join("a.rs");
         let mut editor = Editor::default();
+        editor.buffer_mut().path = Some(path.clone());
         let mut action = code_action(
             "Organize imports",
             vec![("file:///tmp/a.rs".to_string(), vec![])],
         );
-        action.command = Some("organize.imports".to_string());
+        action.command = Some(organize_imports(&path));
         editor.show_code_actions_picker(vec![action]);
 
         let status = editor.apply_selected_code_action().expect("status");
         assert_eq!(
             status,
-            "Action 'Organize imports' requires server-side command"
+            "Action 'Organize imports' sent to the language server"
         );
+        assert_eq!(
+            editor.pending_lsp_action,
+            Some(LspAction::ExecuteCommand(organize_imports(&path)))
+        );
+    }
+
+    #[test]
+    fn code_action_command_is_not_run_when_a_late_jump_opened_another_file() {
+        let path = |name: &str| std::env::temp_dir().join(name);
+        let mut editor = Editor::default();
+        editor.buffer_mut().path = Some(path("a.rs"));
+        let mut action = code_action("Organize imports", Vec::new());
+        action.command = Some(organize_imports(&path("a.rs")));
+        editor.show_code_actions_picker(vec![action]);
+        editor.buffer_mut().path = Some(path("b.rs"));
+
+        assert_eq!(
+            editor.apply_selected_code_action().as_deref(),
+            Some("Action 'Organize imports' not run: it is for another file")
+        );
+        assert_eq!(editor.pending_lsp_action, None);
     }
 
     #[test]
@@ -16561,23 +16760,49 @@ six
         assert_eq!(status, "Applied 'No-op action'");
     }
 
+    // The command builds on the edit it comes with.
     #[test]
-    fn code_action_command_only_reports_server_side_command() {
-        let mut editor = Editor::default();
-        editor.show_code_actions_picker(vec![CodeActionItem {
-            title: "Organize imports".to_string(),
-            kind: None,
-            is_preferred: false,
-            edits: Vec::new(),
-            command: Some("organize.imports".to_string()),
-        }]);
+    fn code_action_runs_its_command_only_when_all_its_edits_applied() {
+        let tmp = unique_temp_dir("nevi_code_action_command");
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        let path = tmp.join("main.rs");
+        std::fs::write(&path, "old\n").expect("write file");
+        let edit = |line| TextEdit {
+            start_line: line,
+            start_col: 0,
+            end_line: line,
+            end_col: 3,
+            new_text: "new".to_string(),
+        };
 
-        let status = editor.apply_selected_code_action();
+        let gone = crate::lsp::path_to_uri(&tmp.join("gone.rs"));
+        let uri = crate::lsp::path_to_uri(&path);
+        let other = tmp.join("other.rs");
+        for (edits, file, runs) in [
+            (vec![(uri.clone(), vec![edit(0)])], &path, true),
+            (vec![(uri.clone(), vec![edit(0)])], &other, false),
+            (vec![(uri.clone(), vec![edit(0), edit(9)])], &path, false),
+            (
+                vec![(uri, vec![edit(0)]), (gone, vec![edit(0)])],
+                &path,
+                false,
+            ),
+        ] {
+            let mut editor = Editor::default();
+            editor.open_file(path.clone()).expect("open file");
+            let mut action = code_action("Organize imports", edits);
+            action.command = Some(organize_imports(file));
+            editor.show_code_actions_picker(vec![action]);
 
-        assert_eq!(
-            status.as_deref(),
-            Some("Action 'Organize imports' requires server-side command")
-        );
+            let status = editor.apply_selected_code_action().expect("status");
+            assert!(status.starts_with("Applied 'Organize imports' (1 edits in 1 file(s))"));
+            assert_eq!(status.ends_with(", command not run"), !runs, "{status}");
+            assert_eq!(editor.buffer().content(), "new\n");
+            let command = LspAction::ExecuteCommand(organize_imports(file));
+            assert_eq!(editor.pending_lsp_action, runs.then_some(command));
+        }
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
@@ -16870,6 +17095,251 @@ six
 
         // Only the newest generation applies; polling again finds nothing.
         assert!(!editor.poll_git_state());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Poll until a background git diff lands, like the main loop does.
+    fn wait_for_git_diff(editor: &mut Editor) {
+        for _ in 0..200 {
+            if editor.poll_git_diffs() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("background git diff did not finish");
+    }
+
+    /// Block until the worker sends its next result and apply it, the way
+    /// poll_git_diffs would. Returns whether it asked for a redraw.
+    fn apply_next_git_diff(editor: &mut Editor) -> bool {
+        let result = editor
+            .git_diff_worker
+            .as_ref()
+            .expect("a diff was queued")
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("background git diff did not finish");
+        editor.apply_git_diff_result(result)
+    }
+
+    fn git_diff_jobs_submitted(editor: &Editor) -> usize {
+        editor.git_diff_worker.as_ref().map_or(0, |w| w.submitted())
+    }
+
+    fn open_committed_file(prefix: &str, content: &str) -> (PathBuf, PathBuf, Editor) {
+        let tmp = unique_temp_dir(prefix);
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        // crate::paths::canonicalize, not std's: on Windows std returns the
+        // verbatim \\?\C:\... form, which never matches git2's workdir, so
+        // head_content would treat the committed file as untracked.
+        let root = crate::paths::canonicalize(&tmp).expect("canonical temp dir");
+        let path = root.join("a.rs");
+        std::fs::write(&path, content).expect("write");
+        let repo = git2::Repository::init(&root).expect("init repo");
+        commit_file(&repo, Path::new("a.rs"), "initial");
+
+        let mut editor = Editor::default();
+        editor.set_project_root(root.clone());
+        editor.init_git();
+        editor.open_file(path.clone()).expect("open file");
+        (tmp, path, editor)
+    }
+
+    #[test]
+    fn edit_updates_git_signs_in_the_background() {
+        let (tmp, path, mut editor) = open_committed_file("nevi_live_git_diff", "one\ntwo\n");
+        assert_eq!(editor.git_status_for_line(2), None);
+
+        // Opening diffed this version synchronously: nothing to queue.
+        editor.request_git_diff();
+        assert!(editor.git_diff_worker.is_none());
+
+        editor.buffer_mut().insert_str(2, 0, "three\n");
+        editor.request_git_diff();
+        wait_for_git_diff(&mut editor);
+        assert_eq!(
+            editor.git_status_for_line_in_file(&path, 2),
+            Some(crate::git::GitLineStatus::Added)
+        );
+
+        // Same version again: no second request. The only job sent has
+        // been applied, so nothing else can arrive.
+        assert_eq!(git_diff_jobs_submitted(&editor), 1);
+        editor.request_git_diff();
+        assert_eq!(git_diff_jobs_submitted(&editor), 1);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn stale_background_git_diff_is_discarded() {
+        let (tmp, path, mut editor) = open_committed_file("nevi_stale_git_diff", "one\ntwo\n");
+
+        // v1 adds a line; v2 instead changes the first one. Results arrive
+        // in order, so if v1 were applied, the first successful poll would
+        // show its Added sign. (v2 must differ from the clean diff shown
+        // after opening, or applying it would not report a redraw.)
+        editor.buffer_mut().insert_str(2, 0, "three\n");
+        editor.request_git_diff();
+        editor.buffer_mut().set_content("ONE\ntwo\n");
+        editor.request_git_diff();
+        wait_for_git_diff(&mut editor);
+
+        assert_eq!(editor.git_status_for_line_in_file(&path, 2), None);
+        assert_eq!(
+            editor.git_status_for_line_in_file(&path, 0),
+            Some(crate::git::GitLineStatus::Modified)
+        );
+        assert_eq!(editor.current_git_diff_totals(), Some((0, 1)));
+
+        // A HEAD change (epoch bump) also invalidates in-flight diffs. The
+        // commit makes the in-flight result (against the old HEAD) differ
+        // from the refreshed one, so only the epoch check can drop it.
+        editor.buffer_mut().insert_str(0, 0, "zero\n");
+        editor.request_git_diff();
+        let root = path.parent().expect("root").to_path_buf();
+        commit_buffer_without_focus_change(&editor, &root, "a.rs");
+        editor.update_all_git_diffs();
+        assert_eq!(editor.current_git_diff_totals(), Some((0, 0)));
+        assert!(!apply_next_git_diff(&mut editor));
+        assert_eq!(editor.current_git_diff_totals(), Some((0, 0)));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn background_git_diff_with_unchanged_signs_does_not_redraw() {
+        let (tmp, path, mut editor) = open_committed_file("nevi_same_git_diff", "one\ntwo\n");
+
+        editor.buffer_mut().insert_str(2, 0, "three\n");
+        editor.request_git_diff();
+        wait_for_git_diff(&mut editor);
+        assert_eq!(
+            editor.git_status_for_line_in_file(&path, 2),
+            Some(crate::git::GitLineStatus::Added)
+        );
+
+        // Typing on the added line: a new version is diffed, but its hunks
+        // are the same, so applying it must not ask for a redraw.
+        editor.buffer_mut().insert_str(2, 5, "!");
+        editor.request_git_diff();
+        assert!(!apply_next_git_diff(&mut editor));
+        assert_eq!(
+            editor.git_status_for_line_in_file(&path, 2),
+            Some(crate::git::GitLineStatus::Added)
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn undo_back_to_the_committed_text_clears_the_sign() {
+        let (tmp, path, mut editor) = open_committed_file("nevi_undo_git_diff", "one\ntwo\n");
+
+        // An undoable edit moves the buffer away from HEAD: a line is added.
+        editor.replace_buffer_content_with_undo("one\ntwo\nthree\n");
+        editor.request_git_diff();
+        wait_for_git_diff(&mut editor);
+        assert_eq!(
+            editor.git_status_for_line_in_file(&path, 2),
+            Some(crate::git::GitLineStatus::Added)
+        );
+
+        // Undo restores the committed text, so the next background diff is
+        // empty and the sign must disappear.
+        editor.undo();
+        editor.request_git_diff();
+        wait_for_git_diff(&mut editor);
+        assert_eq!(editor.git_status_for_line_in_file(&path, 2), None);
+        assert_eq!(editor.current_git_diff_totals(), Some((0, 0)));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Write the buffer to disk and commit it, as if from a shell that never
+    /// takes focus away from the editor (so no FocusGained refresh).
+    fn commit_buffer_without_focus_change(editor: &Editor, root: &Path, name: &str) {
+        let path = root.join(name);
+        std::fs::write(&path, editor.buffer().content()).expect("write");
+        let repo = git2::Repository::open(root).expect("open repo");
+        commit_file(&repo, Path::new(name), "commit from another pane");
+    }
+
+    #[test]
+    fn commit_without_focus_change_does_not_bring_back_stale_signs() {
+        // :w after the commit: only the current buffer is re-diffed.
+        assert_commit_does_not_bring_back_stale_signs(
+            "nevi_commit_no_focus",
+            Editor::update_git_diff,
+        );
+    }
+
+    #[test]
+    fn commit_then_focus_gain_does_not_bring_back_stale_signs() {
+        // FocusGained: every buffer is re-diffed and the HEAD cache cleared.
+        assert_commit_does_not_bring_back_stale_signs(
+            "nevi_commit_focus",
+            Editor::update_all_git_diffs,
+        );
+    }
+
+    fn assert_commit_does_not_bring_back_stale_signs(prefix: &str, refresh: fn(&mut Editor)) {
+        let (tmp, path, mut editor) = open_committed_file(prefix, "one\ntwo\n");
+        let root = path.parent().expect("root").to_path_buf();
+
+        // The edit caches HEAD ("one\ntwo\n") and marks line 2 as added.
+        editor.buffer_mut().insert_str(2, 0, "three\n");
+        editor.request_git_diff();
+        wait_for_git_diff(&mut editor);
+        assert_eq!(
+            editor.git_status_for_line_in_file(&path, 2),
+            Some(crate::git::GitLineStatus::Added)
+        );
+
+        // Commit, then refresh: the synchronous diff sees the new HEAD.
+        commit_buffer_without_focus_change(&editor, &root, "a.rs");
+        refresh(&mut editor);
+        assert_eq!(editor.git_status_for_line_in_file(&path, 2), None);
+
+        // Editing another line must diff against the new HEAD, not the
+        // cached old one, so the committed line stays clean.
+        editor.buffer_mut().insert_str(0, 0, "x");
+        editor.request_git_diff();
+        wait_for_git_diff(&mut editor);
+        assert_eq!(
+            editor.git_status_for_line_in_file(&path, 0),
+            Some(crate::git::GitLineStatus::Modified)
+        );
+        assert_eq!(editor.git_status_for_line_in_file(&path, 2), None);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn file_committed_without_focus_change_after_first_edit_gets_signs() {
+        let (tmp, path, mut editor) = open_committed_file("nevi_commit_untracked", "x\n");
+        let root = path.parent().expect("root").to_path_buf();
+        let new_path = root.join("b.rs");
+        std::fs::write(&new_path, "one\n").expect("write untracked");
+        editor.open_file(new_path.clone()).expect("open untracked");
+
+        // Untracked: the edit caches "not in HEAD" and shows no signs.
+        editor.buffer_mut().insert_str(1, 0, "two\n");
+        editor.request_git_diff();
+        assert_eq!(editor.git_status_for_line_in_file(&new_path, 1), None);
+
+        commit_buffer_without_focus_change(&editor, &root, "b.rs");
+        editor.update_git_diff();
+        assert_eq!(editor.current_git_diff_totals(), Some((0, 0)));
+
+        // Now tracked: a further edit must be diffed and get its sign.
+        editor.buffer_mut().insert_str(2, 0, "three\n");
+        editor.request_git_diff();
+        wait_for_git_diff(&mut editor);
+        assert_eq!(
+            editor.git_status_for_line_in_file(&new_path, 2),
+            Some(crate::git::GitLineStatus::Added)
+        );
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

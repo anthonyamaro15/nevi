@@ -1006,6 +1006,37 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         initial_text: "abc# def\n",
         keys: "cwX<Esc>",
     },
+    // t{char} under an operator covers everything before the character.
+    OracleCase {
+        name: "delete till char",
+        initial_text: "foo(bar, baz)\n",
+        keys: "dt(",
+    },
+    OracleCase {
+        name: "delete till the next char",
+        initial_text: "foo\n",
+        keys: "dto",
+    },
+    OracleCase {
+        name: "counted delete till char",
+        initial_text: "xxaxxaxx\n",
+        keys: "d2ta",
+    },
+    OracleCase {
+        name: "yank till char",
+        initial_text: "foo(bar, baz)\n",
+        keys: "yt($p",
+    },
+    OracleCase {
+        name: "dot repeats change till char",
+        initial_text: "foo(bar)\nqux(quux)\n",
+        keys: "ct(X<Esc>j0.",
+    },
+    OracleCase {
+        name: "delete to the repeated till char",
+        initial_text: "xxaxxaxx\n",
+        keys: "tad;",
+    },
     // Insert-mode <C-v> takes the next key literally (issue #281's repro
     // inserted "vy" instead of the 0x19 control byte).
     OracleCase {
@@ -1250,6 +1281,81 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         name: "dot after ctrl-o repeats the one-shot change",
         initial_text: "original\nsecond\n",
         keys: "i!<C-o>r#<Esc>j.",
+    },
+    OracleCase {
+        name: "ctrl-o at end of line resumes after the replaced last character",
+        initial_text: "original\n",
+        keys: "A!<C-o>r#Z<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o at end of line resumes at the end after typing",
+        initial_text: "original\n",
+        keys: "A!<C-o>zzZ<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o dollar resumes after the last character",
+        initial_text: "original\n",
+        keys: "i!<C-o>$Z<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o x on the last character resumes after the new last one",
+        initial_text: "original\n",
+        keys: "$i<C-o>xZ<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o delete to end resumes after the remaining text",
+        initial_text: "original\n",
+        keys: "i!<C-o>DZ<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o k from a longer line resumes after the shorter line",
+        initial_text: "original\nsecond line\n",
+        keys: "jA!<C-o>kZ<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o h at end of line resumes where the cursor moved",
+        initial_text: "original\n",
+        keys: "A!<C-o>hZ<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o zero at end of line resumes at the start",
+        initial_text: "original\n",
+        keys: "A!<C-o>0Z<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o delete to line start on the last character stays before it",
+        initial_text: "original\n",
+        keys: "A!<C-o>d0Z<Esc>",
+    },
+    OracleCase {
+        name: "j after leaving insert resumed by ctrl-o uses the new column",
+        initial_text: "ab\na much longer line\n",
+        keys: "A<C-o>yy<Esc>jiZ<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o j from the end of a line keeps the column past it",
+        initial_text: "ab\na much longer line\n",
+        keys: "A<C-o>jZ<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o yank after an earlier dollar stays before the last character",
+        initial_text: "original\n",
+        keys: "$i<C-o>yyZ<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o k uses the current column, not one from before the insert",
+        initial_text: "original\nsecond line\n",
+        keys: "jA<Esc>ki<C-o>kZ<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o caret on a one-character line resumes before the character",
+        initial_text: "original\n",
+        keys: "O!<C-o>^Z<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o zero on a one-character line resumes before the character",
+        initial_text: "original\n",
+        keys: "o!<C-o>0Z<Esc>",
     },
     OracleCase {
         name: "dot after ctrl-o prefers text typed after the one-shot change",
@@ -1498,5 +1604,58 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         name: "counted insert keeps its count after a blocked arrow",
         initial_text: "abc\n",
         keys: "3i<Left>X<Esc>",
+    },
+    // `%` under an operator is inclusive whichever way it jumps (:h %).
+    // Most of these jump back to an earlier bracket, so the character under
+    // the cursor is included too (#575).
+    OracleCase {
+        name: "d percent from a closing bracket deletes both brackets",
+        initial_text: "f(a, [b])\n",
+        keys: "$d%",
+    },
+    OracleCase {
+        name: "c percent from a closing bracket changes both brackets",
+        initial_text: "f(a, [b])\n",
+        keys: "$c%!<Esc>",
+    },
+    OracleCase {
+        name: "d percent from an inner closing bracket deletes both brackets",
+        initial_text: "f(a, [b])\n",
+        keys: "$hd%",
+    },
+    OracleCase {
+        name: "d percent before a closing bracket deletes back to its partner",
+        initial_text: "f(a, [b])\n",
+        keys: "$hhd%",
+    },
+    OracleCase {
+        name: "y percent from a closing bracket moves to the opening bracket",
+        initial_text: "x = [1, 2]\n",
+        keys: "$y%P",
+    },
+    OracleCase {
+        name: "y back word moves to the start of the yanked text",
+        initial_text: "abc def\n",
+        keys: "$yb",
+    },
+    OracleCase {
+        name: "d percent inside brackets deletes back to the opening bracket",
+        initial_text: "(a) b\n",
+        keys: "ld%",
+    },
+    OracleCase {
+        name: "d percent before a closing bracket across lines",
+        initial_text: "a (b\nc) d\n",
+        keys: "jd%",
+    },
+    OracleCase {
+        name: "d percent from a closing bracket across lines",
+        initial_text: "a (b\nc) d\n",
+        keys: "jld%",
+    },
+    OracleCase {
+        name: "d percent from an opening bracket deletes both brackets",
+        initial_text: "(a) b\n",
+        keys: "d%",
     },
 ];

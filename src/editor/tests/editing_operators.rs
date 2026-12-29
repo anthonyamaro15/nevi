@@ -263,3 +263,41 @@ fn change_big_word_excludes_trailing_whitespace() {
     assert_eq!(editor.buffer().content(), " c.d  e\n");
     assert_eq!((editor.cursor.line, editor.cursor.col), (0, 0));
 }
+
+#[test]
+fn delete_backward_matching_bracket_includes_the_cursor_bracket() {
+    let mut editor = Editor::default();
+    editor.replace_buffer_content("f(a, [b])\n");
+    editor.cursor.col = 8;
+
+    editor.delete_motion(Motion::MatchingBracket, 1, None);
+
+    assert_eq!(editor.buffer().content(), "f\n");
+    assert_eq!((editor.cursor.line, editor.cursor.col), (0, 0));
+}
+
+#[test]
+fn delete_find_char_back_still_leaves_the_cursor_character() {
+    let mut editor = Editor::default();
+    editor.replace_buffer_content("f(a, [b])\n");
+    editor.cursor.col = 8;
+
+    editor.delete_motion(Motion::FindCharBack('('), 1, None);
+
+    assert_eq!(editor.buffer().content(), "f)\n");
+}
+
+#[test]
+fn yank_backward_matching_bracket_moves_to_the_opening_bracket() {
+    let mut editor = Editor::default();
+    editor.replace_buffer_content("x = [1, 2]\n");
+    editor.cursor.col = 9;
+
+    editor.yank_motion(Motion::MatchingBracket, 1, Some('a'));
+
+    assert_eq!(
+        editor.registers.get(Some('a')),
+        Some(&RegisterContent::Chars("[1, 2]".to_string()))
+    );
+    assert_eq!((editor.cursor.line, editor.cursor.col), (0, 4));
+}
