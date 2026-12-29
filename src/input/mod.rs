@@ -1270,6 +1270,11 @@ impl InputState {
                 self.reset();
                 KeyAction::EnterReplace(count)
             }
+            // J, ~ and & are not motions, so they cancel a pending operator.
+            (_, KeyCode::Char('J' | '~' | '&')) if self.pending_operator.is_some() => {
+                self.reset();
+                KeyAction::Unknown
+            }
             (KeyModifiers::SHIFT, KeyCode::Char('J')) => {
                 // J - join lines
                 self.reset();
@@ -1630,6 +1635,11 @@ impl InputState {
                 let action = self.motion_or_operator(Motion::MiddleOfLine, count);
                 self.reset();
                 action
+            }
+            // gJ and g& are not motions either.
+            ('g', _, KeyCode::Char('J' | '&')) if self.pending_operator.is_some() => {
+                self.reset();
+                KeyAction::Unknown
             }
             // gJ - join lines without space
             ('g', KeyModifiers::SHIFT, KeyCode::Char('J')) => {
@@ -2465,6 +2475,27 @@ mod tests {
             action = input.process_normal_key(*key);
         }
         action
+    }
+
+    #[test]
+    fn operator_before_a_non_motion_is_cancelled() {
+        for keys in [
+            vec![key('d'), shift('J')],
+            vec![key('c'), shift('~')],
+            vec![key('y'), shift('&')],
+            vec![key('d'), key('g'), shift('J')],
+            vec![key('d'), key('g'), shift('&')],
+            vec![key('2'), key('d'), key('3'), shift('J')],
+        ] {
+            let mut input = InputState::new();
+            let mut action = KeyAction::Pending;
+            for k in &keys {
+                action = input.process_normal_key(*k);
+            }
+            assert!(matches!(action, KeyAction::Unknown), "{keys:?}: {action:?}");
+            assert!(!input.has_pending_sequence(), "{keys:?}");
+            assert_eq!(input.count, None, "{keys:?}");
+        }
     }
 
     fn assert_motion(keys: &[KeyEvent], expected_motion: Motion, expected_count: usize) {
