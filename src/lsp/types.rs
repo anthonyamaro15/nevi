@@ -428,6 +428,10 @@ pub enum LspNotification {
         percentage: Option<u64>,
         done: bool,
     },
+
+    /// Something the user should read once, shown on the message line. Comes
+    /// from Nevi itself, not from a server, and says nothing about its state.
+    Notice { message: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

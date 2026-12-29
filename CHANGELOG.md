@@ -48,6 +48,10 @@
 - The theme picker (`:Themes`, `<Space>ft`) now opens in a Normal mode, like the finder: `j` and `k` move the selection, and `g` and `G` jump to the first and last theme. `i` or `/` starts filtering, as does typing any other letter, and `Esc` stops filtering without closing the picker. The hint at the bottom now matches the mode and stays inside the popup in a narrow window. Before, it said `j/k nav` while `j` and `k` were typed into the filter. `github-light` is now last in the list, so stepping through the dark themes no longer flashes a light one. (#554)
 - Git gutter signs now update as you type, instead of only refreshing when a file is opened or saved. The diff runs on a background thread, and a burst of keystrokes coalesces into a single diff instead of one per key, so the gutter keeps up with your edits without slowing typing. (#463)
 
+### Languages And Tooling
+
+- The default TOML language server is now tombi instead of taplo, which is barely maintained. Install it with `npm install -g tombi` or `brew install tombi`. If tombi is not installed but taplo is, Nevi keeps using taplo and shows a one-line notice once per session. To keep taplo and silence the notice, put `preset = "taplo"` under `[lsp.servers.toml]` in `config.toml`. With neither installed, TOML language support does not start. tombi's formatter also reorders tables and keys when a schema defines an order, for example in `Cargo.toml`. taplo did not do that, so `:Format` and format-on-save can now change the order of a file. tombi also looks up each dependency of a `Cargo.toml` on crates.io, which taplo did not do. To turn network access off, set `command = "tombi"` and `args = ["lsp", "-q", "--offline"]` under `[lsp.servers.toml]`. (#564)
+
 ### Fixed
 
 - A go to definition, declaration, implementation or references jump into a file that cannot be opened (no read permission, not valid UTF-8) now shows an error and leaves the buffer, cursor and jump list as they were. Before, go to definition exited Nevi, and a references jump moved the cursor in the buffer that was already open. A definition inside the current file now only moves the cursor. (#534)

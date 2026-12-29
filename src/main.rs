@@ -131,6 +131,12 @@ fn flush_deferred_lsp_status_redraw(
     true
 }
 
+/// A notice is information, so it takes the plain status line and not the
+/// error color.
+fn show_lsp_notice(editor: &mut Editor, message: String) {
+    editor.set_status(message);
+}
+
 fn should_continue_input_batch(
     events_processed: usize,
     max_events_per_frame: usize,
@@ -2141,6 +2147,10 @@ fn main() -> anyhow::Result<()> {
                                 needs_redraw = true;
                             }
                         }
+                        LspNotification::Notice { message } => {
+                            show_lsp_notice(&mut editor, message);
+                            needs_redraw = true;
+                        }
                         LspNotification::Progress { .. } => {
                             let current_path = editor.buffer().path.clone();
                             editor.set_lsp_state(
@@ -3187,6 +3197,7 @@ mod tests {
         signature_help_trigger_col, startup_action_from_args, terminal_output_target_for_pick_mode,
     };
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use nevi::editor::MessageLevel;
     use nevi::lsp::types::{Diagnostic, DiagnosticSeverity};
     use nevi::{Editor, Mode};
     use std::path::{Path, PathBuf};
@@ -4495,6 +4506,21 @@ until grep -q '"id":{number},"result"' "$0.sent"; do sleep 0.01; done
             now,
             Duration::from_millis(100),
         ));
+    }
+
+    #[test]
+    fn lsp_notice_shows_as_plain_information() {
+        let mut editor = test_editor();
+        // An error shown earlier must not leave its color on the notice.
+        editor.set_error("Couldn't open a.toml");
+
+        super::show_lsp_notice(&mut editor, "Using taplo for TOML.".to_string());
+
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("Using taplo for TOML.")
+        );
+        assert_eq!(editor.status_level, MessageLevel::Info);
     }
 
     #[test]
