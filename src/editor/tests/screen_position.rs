@@ -653,3 +653,90 @@ fn resizing_viewport_resets_remembered_half_page_distance() {
         (before.0 + 5, before.1 + 5)
     );
 }
+
+/// Bottom split, 80 columns, where every third line wraps onto a second row.
+fn wrapped_split_editor(scroll_off: usize) -> Editor {
+    let mut editor = Editor::default();
+    editor.set_size(80, 43);
+    editor.settings.editor.scroll_off = scroll_off;
+    editor.settings.editor.wrap = true;
+    editor.settings.editor.wrap_width = 1000;
+    let content = (1..=100)
+        .map(|line| "x".repeat(if line % 3 == 0 { 100 } else { 10 }) + "\n")
+        .collect::<String>();
+    editor.replace_buffer_content(&content);
+    editor.hsplit(None).expect("split");
+    assert_eq!(editor.panes[editor.active_pane].rect.height, 20);
+    editor
+}
+
+#[test]
+fn wrapped_screen_motions_land_on_visible_lines_without_scrolling() {
+    let mut editor = wrapped_split_editor(0);
+
+    // Lines 1-15 fill exactly 20 rows; row 10 is the first row of line 8.
+    for (motion, count, line) in [
+        (Motion::ScreenBottom, 1, 14),
+        (Motion::ScreenBottom, 3, 12),
+        (Motion::ScreenMiddle, 1, 7),
+        (Motion::ScreenTop, 1, 0),
+    ] {
+        editor.apply_motion(motion, count);
+        assert_eq!(editor.cursor.line, line, "{motion:?} x{count}");
+        assert_eq!(editor.viewport_offset, 0, "{motion:?} x{count}");
+    }
+}
+
+#[test]
+fn wrapped_screen_bottom_keeps_scrolloff_rows_without_scrolling() {
+    let mut editor = wrapped_split_editor(8);
+
+    // Line 9 starts on row 11 of 20, line 10 on row 13: 8 rows stay below 9.
+    editor.apply_motion(Motion::ScreenBottom, 1);
+
+    assert_eq!((editor.cursor.line, editor.viewport_offset), (8, 0));
+}
+
+#[test]
+fn wrapped_screen_bottom_operator_stops_at_last_visible_line() {
+    let mut editor = wrapped_split_editor(0);
+
+    assert_eq!(
+        editor.motion_range(Motion::ScreenBottom, 1).map(|r| r.2),
+        Some(14)
+    );
+}
+
+#[test]
+fn wrapped_line_down_past_bottom_scrolls_only_as_far_as_needed() {
+    // Lines 1-15 fill the 20 rows. Lines 16 and 17 take one row each, and
+    // line 18 takes two, so the top advances just enough to fit each one.
+    let mut editor = wrapped_split_editor(0);
+    editor.apply_motion(Motion::ScreenBottom, 1);
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        editor.apply_motion(Motion::Down, 1);
+        seen.push((editor.cursor.line, editor.viewport_offset));
+    }
+    assert_eq!(seen, [(15, 1), (16, 2), (17, 3)]);
+
+    // With 'scrolloff', the cursor row stops 8 rows above the bottom.
+    let mut editor = wrapped_split_editor(8);
+    editor.apply_motion(Motion::ScreenBottom, 1);
+    editor.apply_motion(Motion::Down, 1);
+    assert_eq!((editor.cursor.line, editor.viewport_offset), (9, 1));
+}
+
+#[test]
+fn wrapped_line_down_from_line_taller_than_view_keeps_cursor_visible() {
+    let mut editor = wrapped_split_editor(0);
+    editor.replace_buffer_content(&format!("{}\nnext\nlast\n", "x".repeat(80 * 40)));
+    editor.cursor.line = 0;
+    editor.apply_motion(Motion::LineEnd, 1);
+    assert!(editor.h_offset > 0);
+
+    editor.apply_motion(Motion::Down, 1);
+
+    assert_eq!((editor.cursor.line, editor.viewport_offset), (1, 1));
+    assert_eq!(editor.h_offset, 0);
+}
