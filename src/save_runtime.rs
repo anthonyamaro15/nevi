@@ -12,6 +12,7 @@ const FORMAT_TIMEOUT: Duration = Duration::from_secs(5);
 
 trait FormatTransport {
     fn has_server(&self, request: &FormatRequest) -> bool;
+    fn is_ready(&self, request: &FormatRequest) -> bool;
     fn prepare(&mut self, request: &FormatRequest) -> anyhow::Result<bool>;
     fn request(&mut self, request: &FormatRequest, tab_width: u32) -> anyhow::Result<()>;
     fn change(&mut self, path: &PathBuf, text: &str) -> anyhow::Result<()>;
@@ -20,6 +21,9 @@ trait FormatTransport {
 impl FormatTransport for MultiLspManager {
     fn has_server(&self, r: &FormatRequest) -> bool {
         self.has_server_for_file(&r.path, r.content.lines().next())
+    }
+    fn is_ready(&self, r: &FormatRequest) -> bool {
+        self.is_ready_for_file(&r.path)
     }
     fn prepare(&mut self, r: &FormatRequest) -> anyhow::Result<bool> {
         self.open_format_target(&r.path, &r.content)
@@ -123,12 +127,17 @@ impl SaveRuntime {
     ) -> bool {
         let mut changed = false;
         if let Some(p) = self.pending.as_ref() {
+            let timed_out = now.saturating_duration_since(p.started) >= FORMAT_TIMEOUT;
             if !e.format_request_is_active(p.request.token) {
                 self.release(e, &mut transport);
                 changed = true;
-            } else if now.saturating_duration_since(p.started) >= FORMAT_TIMEOUT {
-                let token = p.request.token;
-                let result = e.finish_format_request(token, Err("LSP formatting timed out".into()));
+            } else if timed_out || !transport.as_ref().is_some_and(|t| t.is_ready(&p.request)) {
+                let reason = if timed_out {
+                    "LSP formatting timed out"
+                } else {
+                    "LSP server stopped during formatting"
+                };
+                let result = e.finish_format_request(p.request.token, Err(reason.into()));
                 report(e, result);
                 self.release(e, &mut transport);
                 changed = true;
@@ -309,6 +318,7 @@ mod tests {
         events: Vec<String>,
         open_documents: std::collections::HashSet<PathBuf>,
         unavailable: bool,
+        stopped: Option<PathBuf>,
         no_server: bool,
         fail: bool,
         tab_widths: Vec<u32>,
@@ -316,6 +326,9 @@ mod tests {
     impl FormatTransport for Transport {
         fn has_server(&self, _r: &FormatRequest) -> bool {
             !self.no_server
+        }
+        fn is_ready(&self, r: &FormatRequest) -> bool {
+            self.stopped.as_ref() != Some(&r.path)
         }
         fn prepare(&mut self, r: &FormatRequest) -> anyhow::Result<bool> {
             if self.unavailable {
@@ -465,6 +478,35 @@ mod tests {
             assert_eq!(t.open_documents.contains(&a), promote);
         }
     }
+    #[test]
+    fn save_stops_waiting_when_its_formatter_exits() {
+        let f = Fixture::new();
+        let mut e = f.editor();
+        let mut rt = SaveRuntime::default();
+        let mut t = Transport::default();
+        let now = Instant::now();
+        e.begin_save_current(options(false)).unwrap();
+        rt.tick(&mut e, Some(&mut t), now);
+
+        let path = f.0.join("a.md");
+        t.stopped = Some(f.0.join("other.rs"));
+        rt.tick(&mut e, Some(&mut t), now);
+        assert!(e.has_pending_saves());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old\n");
+
+        t.stopped = Some(path.clone());
+        rt.tick(&mut e, Some(&mut t), now);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "foo\n");
+        assert!(!e.has_pending_saves());
+        assert!(rt.pending.is_none());
+        assert!(
+            e.status_message
+                .as_deref()
+                .unwrap()
+                .contains("LSP server stopped")
+        );
+    }
+
     #[test]
     fn lsp_failure_paths_still_save_without_formatting() {
         for mode in 0..6 {

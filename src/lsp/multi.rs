@@ -282,6 +282,10 @@ impl MultiLspManager {
     }
 
     fn is_fatal_error(message: &str) -> bool {
+        // Server logs and request errors can mention a different broken transport.
+        if message.starts_with("LSP stderr:") || message.starts_with("LSP error (") {
+            return false;
+        }
         let msg = message.to_ascii_lowercase();
         msg.contains("failed to start lsp server")
             || msg.contains("failed to get lsp server stdout")
@@ -2093,10 +2097,10 @@ mod tests {
         let path = Path::new("/tmp/nevi_lsp_test/src/main.rs");
         let mut manager = manager_with_rust_notifications(vec![
             LspNotification::Error {
-                message: "LSP error (-32603): request failed".into(),
+                message: "LSP error (-32603): upstream connection reset".into(),
             },
             LspNotification::Error {
-                message: "LSP stderr: rust-analyzer: using proc-macro server".into(),
+                message: "LSP stderr: proc-macro server channel closed".into(),
             },
         ]);
         let _ = manager.poll_notifications_limited(None);
