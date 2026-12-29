@@ -49,6 +49,7 @@
 
 ### Fixed
 
+- A go to definition, declaration, implementation or references jump into a file that cannot be opened (no read permission, not valid UTF-8) now shows an error and leaves the buffer, cursor and jump list as they were. Before, go to definition exited Nevi, and a references jump moved the cursor in the buffer that was already open. A definition inside the current file now only moves the cursor. (#534)
 - `nevi a.rs b.rs` now opens both files in order and shows the first one. Use `--` to open names like `view`, `-draft` or `+10` literally. A path that can't be opened, such as a folder matched by `nevi *`, is skipped and named in the status line. Unknown options, unsupported `+N` line jumps and extra arguments to `nevi view` now give a usage error. (#540)
 - `ds` and `cs` with a bracket crashed Nevi in an empty file, such as a new one or one emptied with `dG`. `ds(` and `cs([` now show `No surrounding ( found` there and change nothing.
 - If a language server failed to start or stopped, `:LspRestart` lets you retry for the current file without quitting Nevi. (#462)
