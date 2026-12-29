@@ -854,6 +854,7 @@ impl Default for LspServers {
                 preset: None,
                 command: "rust-analyzer".to_string(),
                 args: Vec::new(),
+                fallback: None,
                 root_patterns: vec!["Cargo.toml".to_string(), "rust-project.json".to_string()],
                 file_extensions: vec!["rs".to_string()],
             },
@@ -862,6 +863,7 @@ impl Default for LspServers {
                 preset: None,
                 command: "typescript-language-server".to_string(),
                 args: vec!["--stdio".to_string()],
+                fallback: None,
                 root_patterns: vec!["tsconfig.json".to_string(), "package.json".to_string()],
                 file_extensions: vec![
                     "ts".to_string(),
@@ -875,6 +877,7 @@ impl Default for LspServers {
                 preset: None,
                 command: "typescript-language-server".to_string(),
                 args: vec!["--stdio".to_string()],
+                fallback: None,
                 root_patterns: vec!["jsconfig.json".to_string(), "package.json".to_string()],
                 file_extensions: vec![
                     "js".to_string(),
@@ -888,6 +891,7 @@ impl Default for LspServers {
                 preset: None,
                 command: "vscode-css-language-server".to_string(),
                 args: vec!["--stdio".to_string()],
+                fallback: None,
                 root_patterns: vec!["package.json".to_string()],
                 file_extensions: vec![
                     "css".to_string(),
@@ -901,14 +905,19 @@ impl Default for LspServers {
                 preset: None,
                 command: "vscode-json-language-server".to_string(),
                 args: vec!["--stdio".to_string()],
+                fallback: None,
                 root_patterns: vec!["package.json".to_string()],
                 file_extensions: vec!["json".to_string(), "jsonc".to_string()],
             },
             toml: LspServerConfig {
                 enabled: true,
                 preset: None,
-                command: "taplo".to_string(),
-                args: vec!["lsp".to_string(), "stdio".to_string()],
+                command: "tombi".to_string(),
+                // `-q` because tombi logs to stderr on every edit, and each
+                // line would cost a status update and a redraw.
+                args: vec!["lsp".to_string(), "-q".to_string()],
+                // The default before tombi; keeps TOML working after an upgrade.
+                fallback: Some(LspPreset::Taplo),
                 root_patterns: vec!["Cargo.toml".to_string(), "pyproject.toml".to_string()],
                 file_extensions: vec!["toml".to_string()],
             },
@@ -917,6 +926,7 @@ impl Default for LspServers {
                 preset: None,
                 command: "marksman".to_string(),
                 args: vec!["server".to_string()],
+                fallback: None,
                 root_patterns: vec![".marksman.toml".to_string()],
                 file_extensions: vec!["md".to_string(), "markdown".to_string()],
             },
@@ -925,6 +935,7 @@ impl Default for LspServers {
                 preset: None,
                 command: "vscode-html-language-server".to_string(),
                 args: vec!["--stdio".to_string()],
+                fallback: None,
                 root_patterns: vec!["package.json".to_string()],
                 file_extensions: vec!["html".to_string(), "htm".to_string()],
             },
@@ -933,6 +944,7 @@ impl Default for LspServers {
                 preset: None,
                 command: "pyright-langserver".to_string(),
                 args: vec!["--stdio".to_string()],
+                fallback: None,
                 root_patterns: vec![
                     "pyproject.toml".to_string(),
                     "setup.py".to_string(),
@@ -947,6 +959,7 @@ impl Default for LspServers {
                 preset: None,
                 command: "phpactor".to_string(),
                 args: vec!["language-server".to_string()],
+                fallback: None,
                 root_patterns: vec![
                     "composer.json".to_string(),
                     ".phpactor.json".to_string(),
@@ -959,6 +972,7 @@ impl Default for LspServers {
                 preset: None,
                 command: "gopls".to_string(),
                 args: Vec::new(),
+                fallback: None,
                 root_patterns: vec!["go.work".to_string(), "go.mod".to_string()],
                 file_extensions: vec!["go".to_string()],
             },
@@ -967,6 +981,7 @@ impl Default for LspServers {
                 preset: None,
                 command: "ruby-lsp".to_string(),
                 args: Vec::new(),
+                fallback: None,
                 root_patterns: vec![
                     "Gemfile".to_string(),
                     ".ruby-version".to_string(),
@@ -986,6 +1001,7 @@ impl Default for LspServers {
                 preset: None,
                 command: "bash-language-server".to_string(),
                 args: vec!["start".to_string()],
+                fallback: None,
                 root_patterns: Vec::new(),
                 file_extensions: vec![
                     "sh".to_string(),
@@ -1002,6 +1018,7 @@ impl Default for LspServers {
                 preset: None,
                 command: "sourcekit-lsp".to_string(),
                 args: Vec::new(),
+                fallback: None,
                 root_patterns: vec!["Package.swift".to_string()],
                 file_extensions: vec!["swift".to_string()],
             },
@@ -1010,6 +1027,7 @@ impl Default for LspServers {
                 preset: None,
                 command: "tinymist".to_string(),
                 args: Vec::new(),
+                fallback: None,
                 root_patterns: vec!["typst.toml".to_string()],
                 file_extensions: vec!["typst".to_string(), "typ".to_string()],
             },
@@ -1041,6 +1059,10 @@ pub enum LspPreset {
     Swift,
     /// tinymist
     Typst,
+    /// tombi lsp -q (default for TOML)
+    Tombi,
+    /// taplo lsp stdio (alternative TOML LSP)
+    Taplo,
     /// Custom - use explicit command/args
     Custom,
 }
@@ -1059,6 +1081,8 @@ impl LspPreset {
             Self::Pyright => Some(("pyright-langserver", STDIO)),
             Self::RustAnalyzer => Some(("rust-analyzer", NONE)),
             Self::Swift => Some(("sourcekit-lsp", NONE)),
+            Self::Taplo => Some(("taplo", &["lsp", "stdio"])),
+            Self::Tombi => Some(("tombi", &["lsp", "-q"])),
             Self::Typescript => Some(("typescript-language-server", STDIO)),
             Self::Typst => Some(("tinymist", NONE)),
             Self::Custom => None,
@@ -1083,6 +1107,10 @@ pub struct LspServerConfig {
     /// Arguments to pass to the server (overrides preset if set)
     #[serde(default)]
     pub args: Vec<String>,
+    /// Server to start when the built-in default is not installed. Set only in
+    /// the built-in defaults, never read from the config file.
+    #[serde(skip)]
+    pub fallback: Option<LspPreset>,
     /// Files that indicate the project root
     #[serde(default)]
     pub root_patterns: Vec<String>,
@@ -1119,6 +1147,20 @@ impl LspServerConfig {
             return args.iter().map(|s| s.to_string()).collect();
         }
         self.args.clone()
+    }
+
+    /// Command and args of the fallback, when it is what Nevi starts: the
+    /// server's own command is not installed and the fallback's is.
+    pub fn fallback_in_use(
+        &self,
+        is_command_available: impl Fn(&str) -> bool,
+    ) -> Option<(&'static str, &'static [&'static str])> {
+        if !self.enabled {
+            return None;
+        }
+        let (command, args) = self.fallback.as_ref()?.resolve()?;
+        (!is_command_available(self.effective_command()) && is_command_available(command))
+            .then_some((command, args))
     }
 }
 
@@ -1718,7 +1760,7 @@ fn default_config_template() -> &'static str {
 # ============================================================================
 # LSP servers are auto-detected and enabled by default.
 # Supported: rust-analyzer, typescript-language-server, vscode-css-language-server,
-# vscode-json-language-server, taplo, vscode-html-language-server, pyright-langserver,
+# vscode-json-language-server, tombi, vscode-html-language-server, pyright-langserver,
 # phpactor, gopls, ruby-lsp, bash-language-server, swift, typst
 # Optional: marksman for Markdown (disabled by default)
 #
@@ -1730,7 +1772,8 @@ fn default_config_template() -> &'static str {
 # LSP Presets
 # ----------------------------------------------------------------------------
 # Use presets for quick configuration of alternative LSP servers.
-# Available presets: typescript, biome, deno, eslint, rust_analyzer, pyright, pylsp
+# Available presets: typescript, biome, deno, eslint, rust_analyzer, pyright, pylsp,
+# swift, typst, tombi, taplo
 #
 # Example: Use Biome LSP instead of typescript-language-server for faster linting
 # [lsp.servers.typescript]
@@ -1739,6 +1782,11 @@ fn default_config_template() -> &'static str {
 # Example: Use Deno LSP for Deno projects
 # [lsp.servers.typescript]
 # preset = "deno"
+#
+# Example: Use taplo instead of tombi for TOML
+# (without this, taplo is used only when tombi is not installed)
+# [lsp.servers.toml]
+# preset = "taplo"
 #
 # ----------------------------------------------------------------------------
 # Custom LSP Configuration
@@ -1850,7 +1898,7 @@ pub fn load_config() -> Settings {
     }
 }
 
-fn merge_lsp_servers_with_defaults(user: LspServers) -> LspServers {
+pub(crate) fn merge_lsp_servers_with_defaults(user: LspServers) -> LspServers {
     let defaults = LspServers::default();
 
     LspServers {
@@ -1888,6 +1936,14 @@ fn merge_lsp_server_config(default: LspServerConfig, user: LspServerConfig) -> L
             default.args
         } else {
             user.args
+        },
+        // A section from the config file never has a fallback of its own, so
+        // this drops it when the user picked a server. A section the user did
+        // not write is a copy of the defaults and keeps it.
+        fallback: if user_has_command || user_has_preset {
+            user.fallback
+        } else {
+            default.fallback
         },
         root_patterns: if user.root_patterns.is_empty() {
             default.root_patterns
@@ -2141,6 +2197,120 @@ mod tests {
         assert_eq!(
             settings.lsp.servers.rust.preset,
             Some(LspPreset::RustAnalyzer)
+        );
+    }
+
+    #[test]
+    fn toml_lsp_defaults_use_tombi() {
+        let settings = Settings::default();
+
+        assert_eq!(settings.lsp.servers.toml.effective_command(), "tombi");
+        assert_eq!(
+            settings.lsp.servers.toml.effective_args(),
+            vec!["lsp".to_string(), "-q".to_string()]
+        );
+        assert_eq!(
+            settings.lsp.servers.toml.root_patterns,
+            vec!["Cargo.toml".to_string(), "pyproject.toml".to_string()]
+        );
+        assert_eq!(
+            settings.lsp.servers.toml.file_extensions,
+            vec!["toml".to_string()]
+        );
+    }
+
+    #[test]
+    fn taplo_preset_replaces_the_default_toml_server() {
+        let mut settings: Settings = toml::from_str(
+            r#"
+            [lsp.servers.toml]
+            preset = "taplo"
+            "#,
+        )
+        .expect("parse settings");
+
+        settings.lsp.servers = merge_lsp_servers_with_defaults(settings.lsp.servers);
+
+        assert_eq!(settings.lsp.servers.toml.effective_command(), "taplo");
+        assert_eq!(
+            settings.lsp.servers.toml.effective_args(),
+            vec!["lsp".to_string(), "stdio".to_string()]
+        );
+        assert_eq!(
+            settings.lsp.servers.toml.root_patterns,
+            vec!["Cargo.toml".to_string(), "pyproject.toml".to_string()]
+        );
+        assert_eq!(
+            settings.lsp.servers.toml.file_extensions,
+            vec!["toml".to_string()]
+        );
+    }
+
+    #[test]
+    fn tombi_preset_resolves_to_tombi_lsp() {
+        let mut settings: Settings = toml::from_str(
+            r#"
+            [lsp.servers.toml]
+            preset = "tombi"
+            "#,
+        )
+        .expect("parse settings");
+
+        settings.lsp.servers = merge_lsp_servers_with_defaults(settings.lsp.servers);
+
+        // No explicit command after the merge, so the values come from the preset.
+        assert!(settings.lsp.servers.toml.command.is_empty());
+        assert_eq!(settings.lsp.servers.toml.effective_command(), "tombi");
+        assert_eq!(
+            settings.lsp.servers.toml.effective_args(),
+            vec!["lsp".to_string(), "-q".to_string()]
+        );
+    }
+
+    #[test]
+    fn toml_fallback_lasts_until_the_user_picks_a_server() {
+        let fallback = |config: &str| {
+            let settings: Settings = toml::from_str(config).expect("parse settings");
+            merge_lsp_servers_with_defaults(settings.lsp.servers)
+                .toml
+                .fallback
+        };
+
+        for untouched in [
+            "",
+            "[lsp.servers.rust]\ncommand = \"ra-multiplex\"",
+            "[lsp.servers.toml]\nroot_patterns = [\"tombi.toml\"]",
+        ] {
+            assert_eq!(fallback(untouched), Some(LspPreset::Taplo), "{untouched}");
+        }
+        for picked in [
+            "preset = \"taplo\"",
+            "preset = \"tombi\"",
+            "command = \"tombi\"",
+            "command = \"taplo\"",
+        ] {
+            let config = format!("[lsp.servers.toml]\n{picked}");
+            assert_eq!(fallback(&config), None, "{picked}");
+        }
+    }
+
+    #[test]
+    fn explicit_taplo_command_is_kept() {
+        let mut settings: Settings = toml::from_str(
+            r#"
+            [lsp.servers.toml]
+            command = "taplo"
+            args = ["lsp", "stdio"]
+            "#,
+        )
+        .expect("parse settings");
+
+        settings.lsp.servers = merge_lsp_servers_with_defaults(settings.lsp.servers);
+
+        assert_eq!(settings.lsp.servers.toml.effective_command(), "taplo");
+        assert_eq!(
+            settings.lsp.servers.toml.effective_args(),
+            vec!["lsp".to_string(), "stdio".to_string()]
         );
     }
 

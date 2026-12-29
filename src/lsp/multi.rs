@@ -3,7 +3,7 @@
 //! Manages multiple language servers simultaneously, routing requests
 //! to the appropriate server based on file type.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -118,11 +118,34 @@ impl LanguageId {
             Self::Typst => "typst",
         }
     }
+
+    /// Name for messages the user reads
+    fn display_name(&self) -> &'static str {
+        match self {
+            Self::Rust => "Rust",
+            Self::TypeScript => "TypeScript",
+            Self::JavaScript => "JavaScript",
+            Self::Css => "CSS",
+            Self::Json => "JSON",
+            Self::Toml => "TOML",
+            Self::Markdown => "Markdown",
+            Self::Html => "HTML",
+            Self::Python => "Python",
+            Self::Php => "PHP",
+            Self::Go => "Go",
+            Self::Ruby => "Ruby",
+            Self::Shell => "Shell",
+            Self::Swift => "Swift",
+            Self::Typst => "Typst",
+        }
+    }
 }
 
 /// State for a single language server
 struct LspInstance {
     manager: LspManager,
+    /// The command that was started, which can be the config's fallback
+    command: String,
     started_at: Instant,
     ready: bool,
     /// Analysis readiness reported via `experimental/serverStatus`:
@@ -141,6 +164,8 @@ struct LspProgressState {
     started_at: Instant,
 }
 
+type StartServerFn = fn(&str, &[String], PathBuf, Option<LspManager>) -> anyhow::Result<LspManager>;
+
 /// Manages multiple language servers
 pub struct MultiLspManager {
     /// Active language server instances
@@ -151,6 +176,14 @@ pub struct MultiLspManager {
     workspace_root: PathBuf,
     /// Shebang-detected languages for extensionless files (cleared on did_close)
     shebang_languages: HashMap<PathBuf, LanguageId>,
+    /// Notices waiting for the next poll
+    pending_notices: Vec<(LanguageId, LspNotification)>,
+    /// Languages whose fallback notice was already given this session
+    fallback_noticed: HashSet<LanguageId>,
+    /// Whether a command is installed, and how to start one. Fields so tests
+    /// depend on neither PATH nor real servers.
+    command_available: fn(&str) -> bool,
+    start: StartServerFn,
 }
 
 impl MultiLspManager {
@@ -273,6 +306,17 @@ impl MultiLspManager {
 
     fn install_hint_for_command(command: &str) -> Option<&'static str> {
         crate::tool_installer::install_command_for(command)
+    }
+
+    fn fallback_notice(lang: LanguageId, fallback: &str, default: &str) -> String {
+        let mut notice = format!(
+            "Using {fallback} for {}. The default is now {default}.",
+            lang.display_name()
+        );
+        if let Some(hint) = Self::install_hint_for_command(default) {
+            notice.push_str(&format!(" Install: {hint}"));
+        }
+        notice
     }
 
     fn is_missing_command_error(message: &str) -> bool {
@@ -425,6 +469,10 @@ impl MultiLspManager {
             configs,
             workspace_root,
             shebang_languages: HashMap::new(),
+            pending_notices: Vec::new(),
+            fallback_noticed: HashSet::new(),
+            command_available: crate::command_resolver::command_available,
+            start: LspManager::start_after,
         }
     }
 
@@ -465,22 +513,24 @@ impl MultiLspManager {
 
     fn start_server(&mut self, lang: LanguageId, file_path: Option<&Path>) -> anyhow::Result<bool> {
         // Get config data without holding the borrow across server startup.
-        let (enabled, command, args) = {
+        let (command, args, fallback_notice) = {
             let config = self
                 .configs
                 .get(&lang)
                 .ok_or_else(|| anyhow::anyhow!("No config for language {:?}", lang))?;
-            (
-                config.enabled,
-                config.effective_command().to_string(),
-                config.effective_args(),
-            )
+            if !config.enabled {
+                return Ok(false);
+            }
+            let command = config.effective_command();
+            match config.fallback_in_use(self.command_available) {
+                Some((fallback, args)) => (
+                    fallback.to_string(),
+                    args.iter().map(|arg| arg.to_string()).collect(),
+                    Some(Self::fallback_notice(lang, fallback, command)),
+                ),
+                None => (command.to_string(), config.effective_args(), None),
+            }
         };
-
-        // Check if enabled
-        if !enabled {
-            return Ok(false);
-        }
 
         let root_path = self.resolve_server_root(lang, file_path);
 
@@ -488,12 +538,19 @@ impl MultiLspManager {
             .instances
             .remove(&lang)
             .map(|instance| instance.manager);
-        match LspManager::start_after(&command, &args, root_path, previous) {
+        match (self.start)(&command, &args, root_path, previous) {
             Ok(manager) => {
+                if let Some(message) = fallback_notice {
+                    if self.fallback_noticed.insert(lang) {
+                        self.pending_notices
+                            .push((lang, LspNotification::Notice { message }));
+                    }
+                }
                 self.instances.insert(
                     lang,
                     LspInstance {
                         manager,
+                        command,
                         started_at: Instant::now(),
                         ready: false,
                         analysis_ready: None,
@@ -570,7 +627,7 @@ impl MultiLspManager {
         &mut self,
         limit: Option<usize>,
     ) -> Vec<(LanguageId, LspNotification)> {
-        let mut notifications = Vec::new();
+        let mut notifications = std::mem::take(&mut self.pending_notices);
 
         for (&lang, instance) in &mut self.instances {
             if limit.map_or(false, |limit| notifications.len() >= limit) {
@@ -620,13 +677,8 @@ impl MultiLspManager {
                     if Self::is_fatal_error(message) {
                         instance.ready = false;
                         instance.analysis_ready = None;
-                        let command = self
-                            .configs
-                            .get(&lang)
-                            .map(|config| config.effective_command())
-                            .unwrap_or(lang.as_lsp_id());
                         instance.last_error =
-                            Some(Self::format_error_for_display(command, message));
+                            Some(Self::format_error_for_display(&instance.command, message));
                     }
                 }
                 notifications.push((lang, notification));
@@ -1043,12 +1095,7 @@ impl MultiLspManager {
         if let Some(p) = path {
             if let Some(lang) = self.language_for_path(p) {
                 if let Some(instance) = self.instances.get(&lang) {
-                    // Get the server name from config
-                    let server_name = self
-                        .configs
-                        .get(&lang)
-                        .map(|c| c.effective_command())
-                        .unwrap_or("unknown");
+                    let server_name = &instance.command;
 
                     // `ready` (handshake) gates requests; `analysis_ready == Some(false)`
                     // means the server is up but still indexing, so don't claim "ready".
@@ -1121,11 +1168,9 @@ impl MultiLspManager {
     }
 
     pub fn user_facing_error(&self, lang: LanguageId, message: &str) -> String {
-        let command = self
-            .configs
-            .get(&lang)
-            .map(|config| config.effective_command())
-            .unwrap_or(lang.as_lsp_id());
+        let running = self.instances.get(&lang).map(|i| i.command.as_str());
+        let configured = || self.configs.get(&lang).map(|c| c.effective_command());
+        let command = running.or_else(configured).unwrap_or(lang.as_lsp_id());
         Self::format_error_for_display(command, message)
     }
 }
@@ -1144,7 +1189,13 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn make_manager(workspace_root: PathBuf) -> MultiLspManager {
-        let servers = crate::config::LspServers::default();
+        make_manager_with(workspace_root, crate::config::LspServers::default())
+    }
+
+    fn make_manager_with(
+        workspace_root: PathBuf,
+        servers: crate::config::LspServers,
+    ) -> MultiLspManager {
         MultiLspManager::new(
             workspace_root,
             servers.rust,
@@ -1194,6 +1245,7 @@ mod tests {
                     thread_handle: None,
                     status: crate::lsp::LspStatus::Ready,
                 },
+                command: "rust-analyzer".to_string(),
                 started_at: Instant::now(),
                 ready: true,
                 analysis_ready: Some(true),
@@ -1686,6 +1738,234 @@ mod tests {
             MultiLspManager::format_error_for_display("gopls", "LSP error (-32603): boom"),
             "gopls: LSP error (-32603): boom"
         );
+    }
+
+    const TAPLO_NOTICE: &str =
+        "Using taplo for TOML. The default is now tombi. Install: npm install -g tombi";
+
+    /// Accepts the start without running anything.
+    fn fake_start(
+        command: &str,
+        args: &[String],
+        _root: PathBuf,
+        _previous: Option<LspManager>,
+    ) -> anyhow::Result<LspManager> {
+        match command {
+            "tombi" => assert_eq!(args, ["lsp", "-q"]),
+            "taplo" => assert_eq!(args, ["lsp", "stdio"]),
+            other => assert_eq!(other, "my-toml-server"),
+        }
+        Ok(LspManager {
+            request_tx: mpsc::channel().0,
+            notification_rx: mpsc::channel().1,
+            thread_handle: None,
+            status: LspStatus::Starting,
+        })
+    }
+
+    /// A manager with this `config.toml` that has just opened a TOML file.
+    fn open_toml_with(config: &str, command_available: fn(&str) -> bool) -> MultiLspManager {
+        let settings: crate::config::Settings = toml::from_str(config).expect("parse settings");
+        let servers = crate::config::merge_lsp_servers_with_defaults(settings.lsp.servers);
+        let mut manager = make_manager_with(PathBuf::from("/tmp/nevi_lsp_test"), servers);
+        manager.command_available = command_available;
+        manager.start = fake_start;
+        manager
+            .ensure_server_for_file(Path::new("/tmp/nevi_lsp_test/a.toml"))
+            .expect("start server");
+        manager
+    }
+
+    fn started_toml_server(manager: &MultiLspManager) -> Option<&str> {
+        let instance = manager.instances.get(&LanguageId::Toml)?;
+        Some(&instance.command)
+    }
+
+    fn poll_notices(manager: &mut MultiLspManager) -> Vec<String> {
+        manager
+            .poll_notifications()
+            .into_iter()
+            .map(|(lang, notification)| match notification {
+                LspNotification::Notice { message } if lang == LanguageId::Toml => message,
+                other => panic!("unexpected {other:?} for {lang:?}"),
+            })
+            .collect()
+    }
+
+    fn toml_not_found_error(manager: &MultiLspManager) -> String {
+        manager.user_facing_error(
+            LanguageId::Toml,
+            "Failed to start LSP server: No such file or directory (os error 2)",
+        )
+    }
+
+    #[test]
+    fn default_toml_server_is_tombi_when_installed() {
+        for available in [
+            (|command| command == "tombi") as fn(&str) -> bool,
+            |command| matches!(command, "tombi" | "taplo"),
+        ] {
+            let mut manager = open_toml_with("", available);
+            assert_eq!(started_toml_server(&manager), Some("tombi"));
+            assert!(poll_notices(&mut manager).is_empty());
+        }
+    }
+
+    #[test]
+    fn default_toml_server_falls_back_to_taplo_with_a_notice() {
+        // The last one is a section that does not pick a server.
+        for config in [
+            "",
+            "[lsp.servers.rust]\ncommand = \"ra-multiplex\"",
+            "[lsp.servers.toml]\nroot_patterns = [\"tombi.toml\"]",
+        ] {
+            let mut manager = open_toml_with(config, |command| command == "taplo");
+            assert_eq!(started_toml_server(&manager), Some("taplo"), "{config}");
+            assert_eq!(poll_notices(&mut manager), [TAPLO_NOTICE], "{config}");
+            // The notice leaves the server's state alone, and what is shown
+            // about the server names the one that runs.
+            assert_eq!(
+                manager.status_and_lifecycle(Some(Path::new("a.toml"))),
+                (
+                    LspStatus::Starting,
+                    "LSP: starting taplo (toml)...".to_string()
+                )
+            );
+            assert_eq!(
+                manager.user_facing_error(LanguageId::Toml, "channel closed"),
+                "taplo stopped unexpectedly"
+            );
+        }
+        assert!(TAPLO_NOTICE.len() <= 80);
+    }
+
+    #[test]
+    fn default_toml_server_missing_with_no_fallback_reports_tombi() {
+        let mut manager = open_toml_with("", |_| false);
+        assert_eq!(started_toml_server(&manager), Some("tombi"));
+        assert!(poll_notices(&mut manager).is_empty());
+        assert_eq!(
+            toml_not_found_error(&manager),
+            "tombi not found. Install: npm install -g tombi"
+        );
+    }
+
+    #[test]
+    fn a_toml_server_the_user_picked_never_falls_back() {
+        let only_taplo: fn(&str) -> bool = |command| command == "taplo";
+        let only_tombi: fn(&str) -> bool = |command| command == "tombi";
+        let tombi_error = "tombi not found. Install: npm install -g tombi";
+        let taplo_error = "taplo not found. Install: cargo install taplo-cli --locked";
+        let custom_error = "my-toml-server not found. Add it to PATH or update config.toml";
+        for (picked, server, error) in [
+            ("preset = \"tombi\"", "tombi", tombi_error),
+            ("preset = \"taplo\"", "taplo", taplo_error),
+            (
+                "command = \"tombi\"\nargs = [\"lsp\", \"-q\"]",
+                "tombi",
+                tombi_error,
+            ),
+            (
+                "command = \"taplo\"\nargs = [\"lsp\", \"stdio\"]",
+                "taplo",
+                taplo_error,
+            ),
+            (
+                "command = \"my-toml-server\"",
+                "my-toml-server",
+                custom_error,
+            ),
+        ] {
+            let config = format!("[lsp.servers.toml]\n{picked}");
+            for available in [only_taplo, only_tombi] {
+                let mut manager = open_toml_with(&config, available);
+                assert_eq!(started_toml_server(&manager), Some(server), "{picked}");
+                assert!(poll_notices(&mut manager).is_empty(), "{picked}");
+                assert_eq!(toml_not_found_error(&manager), error, "{picked}");
+            }
+        }
+    }
+
+    #[test]
+    fn disabled_toml_server_starts_no_fallback() {
+        let mut manager = open_toml_with("[lsp.servers.toml]\nenabled = false", |command| {
+            command == "taplo"
+        });
+        let file = Path::new("/tmp/nevi_lsp_test/a.toml");
+        assert!(!manager.restart_server_for_file(file).unwrap());
+        assert_eq!(started_toml_server(&manager), None);
+        assert!(poll_notices(&mut manager).is_empty());
+    }
+
+    #[test]
+    fn fallback_notice_is_given_once_per_session() {
+        let mut manager = open_toml_with("", |command| command == "taplo");
+        assert_eq!(poll_notices(&mut manager), [TAPLO_NOTICE]);
+
+        let second = Path::new("/tmp/nevi_lsp_test/b.toml");
+        manager.ensure_server_for_file(second).unwrap();
+        assert!(poll_notices(&mut manager).is_empty(), "second file");
+
+        let toml = &LanguageId::Toml;
+        manager.instances.get_mut(toml).unwrap().ready = true;
+        assert!(manager.restart_server_for_file(second).unwrap());
+        assert_eq!(started_toml_server(&manager), Some("taplo"));
+        assert!(poll_notices(&mut manager).is_empty(), ":LspRestart");
+
+        // Installing tombi takes effect on the next start.
+        manager.command_available = |_| true;
+        manager.instances.get_mut(toml).unwrap().ready = true;
+        assert!(manager.restart_server_for_file(second).unwrap());
+        assert_eq!(started_toml_server(&manager), Some("tombi"));
+        assert!(poll_notices(&mut manager).is_empty(), "tombi installed");
+    }
+
+    #[test]
+    fn fallback_notice_arrives_through_a_limited_poll() {
+        // The main loop polls with this limit while the user is typing.
+        let mut manager = open_toml_with("", |command| command == "taplo");
+        let notifications = manager.poll_notifications_limited(Some(4));
+        assert!(
+            matches!(
+                notifications.as_slice(),
+                [(LanguageId::Toml, LspNotification::Notice { message })]
+                    if message == TAPLO_NOTICE
+            ),
+            "{notifications:?}"
+        );
+        assert!(manager.poll_notifications_limited(Some(4)).is_empty());
+    }
+
+    #[test]
+    fn fatal_errors_name_the_fallback_server_that_is_running() {
+        for (message, shown) in [
+            (
+                "LSP server exited: channel closed",
+                "taplo stopped unexpectedly",
+            ),
+            (
+                "Failed to initialize LSP: bad root",
+                "taplo didn't start: bad root",
+            ),
+        ] {
+            let mut manager = open_toml_with("", |command| command == "taplo");
+            assert_eq!(poll_notices(&mut manager), [TAPLO_NOTICE]);
+
+            let (tx, rx) = mpsc::channel();
+            let instance = manager.instances.get_mut(&LanguageId::Toml).unwrap();
+            instance.manager.notification_rx = rx;
+            tx.send(LspNotification::Error {
+                message: message.to_string(),
+            })
+            .unwrap();
+            assert_eq!(manager.poll_notifications().len(), 1);
+
+            assert_eq!(
+                manager.status_and_lifecycle(Some(Path::new("a.toml"))),
+                (LspStatus::Error, format!("LSP: {shown}"))
+            );
+            assert_eq!(manager.user_facing_error(LanguageId::Toml, message), shown);
+        }
     }
 
     #[test]

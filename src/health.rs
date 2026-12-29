@@ -86,6 +86,8 @@ pub struct LspServerHealth {
     pub language: &'static str,
     pub enabled: bool,
     pub command: String,
+    /// Set when `command` stands in for this missing default server.
+    pub fallback_for: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -101,6 +103,8 @@ pub struct CommandToolHealth {
     pub label: String,
     pub command: String,
     pub found: bool,
+    /// Set when `command` stands in for this missing default server.
+    pub fallback_for: Option<String>,
 }
 
 pub fn parse_profile_summary(contents: &str) -> Vec<ProfileMetricSummary> {
@@ -333,8 +337,13 @@ pub fn build_health_report(input: &HealthReportInput) -> String {
     } else {
         report.push_str("- Configured servers:\n");
         for server in &input.lsp_servers {
+            let fallback_note = server
+                .fallback_for
+                .as_ref()
+                .map(|default| format!(", fallback for {default}"))
+                .unwrap_or_default();
             report.push_str(&format!(
-                "  - {}: {} ({})\n",
+                "  - {}: {} ({}{fallback_note})\n",
                 server.language,
                 if server.enabled {
                     "enabled"
@@ -405,7 +414,7 @@ pub fn collect_health_report(
         profile_log_status: inspect_profile_log(&profile_log_path),
         profile_log_path,
         lsp_enabled: settings.lsp.enabled,
-        lsp_servers: lsp_server_health(settings),
+        lsp_servers: lsp_server_health(settings, &command_exists_on_path),
         ui_minimal: settings.resolved_ui_style().is_minimal(),
         lsp_status_raw,
     })
@@ -557,6 +566,15 @@ where
         return None;
     }
 
+    if let Some((fallback, _)) = config.fallback_in_use(is_command_available) {
+        return Some(CommandToolHealth {
+            label: label.to_string(),
+            command: fallback.to_string(),
+            found: true,
+            fallback_for: Some(command.to_string()),
+        });
+    }
+
     Some(command_tool_health(label, command, is_command_available))
 }
 
@@ -595,6 +613,7 @@ where
         label: label.into(),
         command: command.to_string(),
         found: is_command_available(command),
+        fallback_for: None,
     }
 }
 
@@ -612,11 +631,20 @@ fn write_command_tool_group(
 
     for command in commands {
         report.push_str(&format!(
-            "  - {} (`{}`): {}\n",
+            "  - {} (`{}`): {}",
             command.label,
             command.command,
             if command.found { "found" } else { "missing" }
         ));
+        if let Some(default) = &command.fallback_for {
+            report.push_str(&format!(
+                ", used as a fallback. `{default}` is the new default but is missing."
+            ));
+            if let Some(install) = crate::tool_installer::install_command_for(default) {
+                report.push_str(&format!(" Install: `{install}`"));
+            }
+        }
+        report.push('\n');
     }
 }
 
@@ -686,35 +714,51 @@ fn inspect_profile_log(path: &PathBuf) -> ProfileLogStatus {
     }
 }
 
-fn lsp_server_health(settings: &crate::config::Settings) -> Vec<LspServerHealth> {
+fn lsp_server_health<F>(
+    settings: &crate::config::Settings,
+    is_command_available: &F,
+) -> Vec<LspServerHealth>
+where
+    F: Fn(&str) -> bool,
+{
     let servers = &settings.lsp.servers;
     vec![
-        server_health("rust", &servers.rust),
-        server_health("typescript", &servers.typescript),
-        server_health("javascript", &servers.javascript),
-        server_health("css", &servers.css),
-        server_health("json", &servers.json),
-        server_health("toml", &servers.toml),
-        server_health("markdown", &servers.markdown),
-        server_health("html", &servers.html),
-        server_health("python", &servers.python),
-        server_health("php", &servers.php),
-        server_health("go", &servers.go),
-        server_health("ruby", &servers.ruby),
-        server_health("shell", &servers.shell),
-        server_health("swift", &servers.swift),
-        server_health("typst", &servers.typst),
+        server_health("rust", &servers.rust, is_command_available),
+        server_health("typescript", &servers.typescript, is_command_available),
+        server_health("javascript", &servers.javascript, is_command_available),
+        server_health("css", &servers.css, is_command_available),
+        server_health("json", &servers.json, is_command_available),
+        server_health("toml", &servers.toml, is_command_available),
+        server_health("markdown", &servers.markdown, is_command_available),
+        server_health("html", &servers.html, is_command_available),
+        server_health("python", &servers.python, is_command_available),
+        server_health("php", &servers.php, is_command_available),
+        server_health("go", &servers.go, is_command_available),
+        server_health("ruby", &servers.ruby, is_command_available),
+        server_health("shell", &servers.shell, is_command_available),
+        server_health("swift", &servers.swift, is_command_available),
+        server_health("typst", &servers.typst, is_command_available),
     ]
 }
 
-fn server_health(
+fn server_health<F>(
     language: &'static str,
     config: &crate::config::LspServerConfig,
-) -> LspServerHealth {
+    is_command_available: &F,
+) -> LspServerHealth
+where
+    F: Fn(&str) -> bool,
+{
+    let configured = config.effective_command().to_string();
+    let (command, fallback_for) = match config.fallback_in_use(is_command_available) {
+        Some((fallback, _)) => (fallback.to_string(), Some(configured)),
+        None => (configured, None),
+    };
     LspServerHealth {
         language,
         enabled: config.enabled,
-        command: config.effective_command().to_string(),
+        command,
+        fallback_for,
     }
 }
 
@@ -856,6 +900,7 @@ mod tests {
                 language: "rust",
                 enabled: true,
                 command: "rust-analyzer".to_string(),
+                fallback_for: None,
             }],
         });
 
@@ -1074,16 +1119,19 @@ mod tests {
                     label: "LazyGit".to_string(),
                     command: "lazygit".to_string(),
                     found: false,
+                    fallback_for: None,
                 }],
                 lsp_commands: vec![CommandToolHealth {
                     label: "rust".to_string(),
                     command: "rust-analyzer".to_string(),
                     found: true,
+                    fallback_for: None,
                 }],
                 formatter_commands: vec![CommandToolHealth {
                     label: "typescript".to_string(),
                     command: "biome".to_string(),
                     found: false,
+                    fallback_for: None,
                 }],
             },
         });
@@ -1094,6 +1142,63 @@ mod tests {
         assert!(report.contains("LazyGit (`lazygit`): missing"));
         assert!(report.contains("rust (`rust-analyzer`): found"));
         assert!(report.contains("typescript (`biome`): missing"));
+    }
+
+    fn report_with_installed(settings: &Settings, installed: &[&str]) -> String {
+        let is_command_available = |command: &str| installed.contains(&command);
+        build_health_report(&HealthReportInput {
+            config_path: None,
+            config_status: FileCheckStatus::Unavailable,
+            languages_path: None,
+            languages_status: FileCheckStatus::Unavailable,
+            keymap: default_keymap_health(),
+            large_file: None,
+            profile_enabled: false,
+            profile_log_path: profile_log_path(),
+            profile_log_status: ProfileLogStatus::Missing,
+            lsp_enabled: true,
+            ui_minimal: false,
+            lsp_status_raw: None,
+            lsp_servers: lsp_server_health(settings, &is_command_available),
+            external_tools: external_tools_health_from_settings(
+                settings,
+                &LanguagesConfig::default(),
+                is_command_available,
+            ),
+        })
+    }
+
+    #[test]
+    fn health_report_explains_a_fallback_server() {
+        let mut settings = Settings::default();
+
+        let report = report_with_installed(&settings, &["taplo"]);
+        assert!(
+            report.contains("  - toml: enabled (taplo, fallback for tombi)\n"),
+            "{report}"
+        );
+        assert!(
+            report.contains(
+                "  - toml (`taplo`): found, used as a fallback. `tombi` is the new default but is missing. Install: `npm install -g tombi`\n"
+            ),
+            "{report}"
+        );
+        assert!(!report.contains("toml (`tombi`)"), "{report}");
+
+        // No fallback to explain: the default is there, or nothing is.
+        for (installed, tool_line) in [
+            (&["tombi", "taplo"][..], "  - toml (`tombi`): found\n"),
+            (&[][..], "  - toml (`tombi`): missing\n"),
+        ] {
+            let report = report_with_installed(&settings, installed);
+            assert!(report.contains("  - toml: enabled (tombi)\n"), "{report}");
+            assert!(report.contains(tool_line), "{report}");
+        }
+
+        settings.lsp.servers.toml.enabled = false;
+        let report = report_with_installed(&settings, &["taplo"]);
+        assert!(report.contains("  - toml: disabled (tombi)\n"), "{report}");
+        assert!(!report.contains("fallback"), "{report}");
     }
 
     #[test]
@@ -1139,17 +1244,20 @@ mod tests {
                 label: "LazyGit".to_string(),
                 command: "lazygit".to_string(),
                 found: true,
+                fallback_for: None,
             }]
         );
         assert!(health.lsp_commands.contains(&CommandToolHealth {
             label: "rust".to_string(),
             command: "ra-multiplex".to_string(),
             found: true,
+            fallback_for: None,
         }));
         assert!(health.lsp_commands.contains(&CommandToolHealth {
             label: "markdown".to_string(),
             command: "marksman".to_string(),
             found: false,
+            fallback_for: None,
         }));
         assert_eq!(
             health.formatter_commands,
@@ -1158,11 +1266,13 @@ mod tests {
                     label: "python".to_string(),
                     command: "black".to_string(),
                     found: false,
+                    fallback_for: None,
                 },
                 CommandToolHealth {
                     label: "typescript".to_string(),
                     command: "biome".to_string(),
                     found: true,
+                    fallback_for: None,
                 },
             ]
         );

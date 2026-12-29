@@ -216,6 +216,7 @@ pub fn install_command_for(command: &str) -> Option<&'static str> {
         | "vscode-json-language-server"
         | "vscode-html-language-server"
         | "vscode-eslint-language-server" => Some("npm install -g vscode-langservers-extracted"),
+        "tombi" | "tombi.exe" | "tombi.cmd" => Some("npm install -g tombi"),
         "taplo" | "taplo.exe" => Some("cargo install taplo-cli --locked"),
         "pyright-langserver" | "pyright-langserver.cmd" => Some("npm install -g pyright"),
         "phpactor" | "phpactor.bat" | "phpactor.cmd" => Some(
@@ -298,6 +299,21 @@ mod tests {
             Some(
                 "PHP 8.2+ is required. macOS/Homebrew: brew install php. Then install Phpactor: mkdir -p ~/.local/bin && curl -Lo phpactor.phar https://github.com/phpactor/phpactor/releases/latest/download/phpactor.phar && chmod +x phpactor.phar && mv phpactor.phar ~/.local/bin/phpactor"
             )
+        );
+    }
+
+    #[test]
+    fn install_command_for_toml_servers() {
+        for command in ["tombi", "tombi.exe", "tombi.cmd"] {
+            assert_eq!(
+                super::install_command_for(command),
+                Some("npm install -g tombi"),
+                "{command}"
+            );
+        }
+        assert_eq!(
+            super::install_command_for("taplo"),
+            Some("cargo install taplo-cli --locked")
         );
     }
 

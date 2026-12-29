@@ -219,7 +219,7 @@ CONFIGURATION.md.
 | CSS / SCSS | Yes | vscode-css-language-server | `npm install -g vscode-langservers-extracted` |
 | JSON | Yes | vscode-json-language-server | same package as CSS |
 | HTML | Yes | vscode-html-language-server | same package as CSS |
-| TOML | Yes | taplo | `cargo install taplo-cli --locked` |
+| TOML | Yes | tombi | `npm install -g tombi` |
 | Shell / Bash | Yes | bash-language-server | `npm install -g bash-language-server` |
 | Swift | Yes | sourcekit-lsp | Installed as part of the Swift Toolchain |
 | Markdown | Yes | marksman (off by default) | |

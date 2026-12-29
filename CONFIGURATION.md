@@ -216,7 +216,8 @@ enabled = true               # marksman is off by default
 
 Section names are the language ids listed under [languages.toml](#languagestoml).
 Available presets: `typescript`, `biome`, `deno`, `eslint`, `rust_analyzer`,
-`pyright`, `pylsp`.
+`pyright`, `pylsp`, `swift`, `typst`, `tombi`, `taplo`. TOML uses `tombi`, or
+`taplo` when only that one is installed.
 
 ### [copilot]
 

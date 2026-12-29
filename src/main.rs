@@ -131,6 +131,12 @@ fn flush_deferred_lsp_status_redraw(
     true
 }
 
+/// A notice is information, so it takes the plain status line and not the
+/// error color.
+fn show_lsp_notice(editor: &mut Editor, message: String) {
+    editor.set_status(message);
+}
+
 fn should_continue_input_batch(
     events_processed: usize,
     max_events_per_frame: usize,
@@ -2036,14 +2042,12 @@ fn main() -> anyhow::Result<()> {
                                     // Single result - jump directly
                                     let loc = &locations[0];
                                     if let Some(path) = lsp::uri_to_path(&loc.uri) {
-                                        // Record current position before jumping
-                                        editor.record_jump();
-                                        editor.open_file(path)?;
-                                        editor.goto_lsp_location(loc.line, loc.col);
-                                        editor.set_status(format!(
-                                            "Jumped to {}",
-                                            target_kind.label()
-                                        ));
+                                        if editor.jump_to_lsp_location(path, loc.line, loc.col) {
+                                            editor.set_status(format!(
+                                                "Jumped to {}",
+                                                target_kind.label()
+                                            ));
+                                        }
                                     }
                                 }
                                 n => {
@@ -2051,15 +2055,13 @@ fn main() -> anyhow::Result<()> {
                                     // TODO: Show picker when multiple definitions exist
                                     let loc = &locations[0];
                                     if let Some(path) = lsp::uri_to_path(&loc.uri) {
-                                        // Record current position before jumping
-                                        editor.record_jump();
-                                        editor.open_file(path)?;
-                                        editor.goto_lsp_location(loc.line, loc.col);
-                                        editor.set_status(format!(
-                                            "Jumped to {} (1 of {})",
-                                            target_kind.label(),
-                                            n
-                                        ));
+                                        if editor.jump_to_lsp_location(path, loc.line, loc.col) {
+                                            editor.set_status(format!(
+                                                "Jumped to {} (1 of {})",
+                                                target_kind.label(),
+                                                n
+                                            ));
+                                        }
                                     }
                                 }
                             }
@@ -2145,6 +2147,10 @@ fn main() -> anyhow::Result<()> {
                                 needs_redraw = true;
                             }
                         }
+                        LspNotification::Notice { message } => {
+                            show_lsp_notice(&mut editor, message);
+                            needs_redraw = true;
+                        }
                         LspNotification::Progress { .. } => {
                             let current_path = editor.buffer().path.clone();
                             editor.set_lsp_state(
@@ -2216,15 +2222,10 @@ fn main() -> anyhow::Result<()> {
                                 // Single reference - jump directly
                                 let loc = &locations[0];
                                 if let Some(path) = lsp::uri_to_path(&loc.uri) {
-                                    editor.record_jump();
-                                    // Open the file if different
-                                    let current_path = editor.buffer().path.clone();
-                                    if current_path.as_ref() != Some(&path) {
-                                        let _ = editor.open_file(path);
+                                    if editor.jump_to_lsp_location(path, loc.line, loc.col) {
+                                        editor.set_status("1 reference");
                                     }
-                                    editor.goto_lsp_location(loc.line, loc.col);
                                 }
-                                editor.set_status("1 reference");
                             } else {
                                 // Multiple references - show picker
                                 editor.show_references_picker(locations);
@@ -3196,6 +3197,7 @@ mod tests {
         signature_help_trigger_col, startup_action_from_args, terminal_output_target_for_pick_mode,
     };
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use nevi::editor::MessageLevel;
     use nevi::lsp::types::{Diagnostic, DiagnosticSeverity};
     use nevi::{Editor, Mode};
     use std::path::{Path, PathBuf};
@@ -4072,8 +4074,6 @@ until grep -q '"id":{number},"result"' "$0.sent"; do sleep 0.01; done
         let early_returns: Vec<&str> = event_loop
             .lines()
             .filter(|line| line.contains(")?") && !line.trim_start().starts_with("//"))
-            // Opening a jump target is tracked separately in #534.
-            .filter(|line| !line.contains(concat!("editor.open_file(", "path)?")))
             .collect();
         assert!(early_returns.is_empty(), "{early_returns:#?}");
         assert!(!event_loop.contains(concat!("return ", "Err")));
@@ -4506,6 +4506,21 @@ until grep -q '"id":{number},"result"' "$0.sent"; do sleep 0.01; done
             now,
             Duration::from_millis(100),
         ));
+    }
+
+    #[test]
+    fn lsp_notice_shows_as_plain_information() {
+        let mut editor = test_editor();
+        // An error shown earlier must not leave its color on the notice.
+        editor.set_error("Couldn't open a.toml");
+
+        super::show_lsp_notice(&mut editor, "Using taplo for TOML.".to_string());
+
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("Using taplo for TOML.")
+        );
+        assert_eq!(editor.status_level, MessageLevel::Info);
     }
 
     #[test]

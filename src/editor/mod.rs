@@ -1479,6 +1479,11 @@ pub struct Editor {
     expression_register_value: Option<String>,
     /// Insert mode temporarily handed control to one normal-mode command after `<C-o>`.
     pub pending_insert_normal_once: bool,
+    /// Line on which that `<C-o>` was pressed at the end of the line.
+    insert_normal_eol_line: Option<usize>,
+    /// Where the one-shot command's cursor was last pulled back from past the
+    /// end of its line.
+    insert_normal_past_end: Option<(usize, usize)>,
     /// Previous jump position for `''` command (path, line, col)
     /// This is the position from which the last jump was made
     pub previous_jump_position: Option<(Option<std::path::PathBuf>, usize, usize)>,
@@ -2046,6 +2051,8 @@ impl Editor {
             expression_register_input: String::new(),
             expression_register_value: None,
             pending_insert_normal_once: false,
+            insert_normal_eol_line: None,
+            insert_normal_past_end: None,
             previous_jump_position: None,
             languages_config: crate::config::load_languages_config(),
             startup_errors,
@@ -3169,6 +3176,29 @@ impl Editor {
         self.cursor.col = self.lsp_utf16_col_to_buffer_col(line, utf16_col);
         self.clamp_cursor();
         self.scroll_to_cursor();
+    }
+
+    /// Jump to an LSP location, opening its file if it is not the current
+    /// buffer. A file that cannot be opened reports an error and leaves the
+    /// buffer, cursor and jump list as they were.
+    pub fn jump_to_lsp_location(
+        &mut self,
+        path: std::path::PathBuf,
+        line: usize,
+        utf16_col: usize,
+    ) -> bool {
+        let from = (self.cursor.line, self.cursor.col);
+        let from_path = self.buffer().path.clone();
+        if self.buffer_index_for_path(&path) != Some(self.current_buffer_idx) {
+            if let Err(err) = self.open_file(path.clone()) {
+                self.set_error(format!("Couldn't open {}: {err:#}", path.display()));
+                return false;
+            }
+        }
+        self.previous_jump_position = Some((from_path.clone(), from.0, from.1));
+        self.jump_list.record(from_path, from.0, from.1);
+        self.goto_lsp_location(line, utf16_col);
+        true
     }
 
     fn lsp_utf16_col_to_buffer_col(&self, line: usize, utf16_col: usize) -> usize {
@@ -4889,6 +4919,9 @@ impl Editor {
 
         if self.cursor.col > max_col && line_len > 0 {
             self.cursor.col = max_col;
+            if self.pending_insert_normal_once {
+                self.insert_normal_past_end = Some((self.cursor.line, max_col));
+            }
         } else if line_len == 0 {
             self.cursor.col = 0;
         }
@@ -5666,6 +5699,11 @@ impl Editor {
             let text = self.get_range_text(start_line, start_col, end_line, end_col);
             self.registers.yank(register, RegisterContent::Chars(text));
             self.set_yank_marks(start_line, start_col, end_line, end_col, false);
+            // Like Vim, the cursor goes to the start of the yanked text, so
+            // a backward motion such as y% or yb moves it.
+            self.cursor.line = start_line;
+            self.cursor.col = start_col;
+            self.scroll_to_cursor();
             self.set_status("Yanked");
         }
     }
@@ -6265,12 +6303,47 @@ impl Editor {
     pub fn enter_insert_normal_once(&mut self) {
         self.pending_insert_register = false;
         self.pending_insert_normal_once = true;
+        let col = self.cursor.col;
+        let at_eol = col >= self.buffer().line_len(self.cursor.line);
         self.enter_normal_mode();
+        self.insert_normal_eol_line = at_eol.then_some(self.cursor.line);
+        self.insert_normal_past_end = None;
+        // Vim's curswant: at the end of the line `j`/`k` aim past the last
+        // character. Elsewhere they start from the current column, not from one
+        // set before this insert.
+        if at_eol {
+            self.desired_col = Some(self.desired_col_record(col));
+        } else {
+            self.desired_col = None;
+        }
+    }
+
+    /// Resume at the cursor's column even if `<C-o>` was at the end of the line.
+    pub(crate) fn forget_insert_normal_eol(&mut self) {
+        self.insert_normal_eol_line = None;
     }
 
     /// Return to insert mode after the one-shot normal command has completed.
     pub fn finish_insert_normal_once(&mut self) {
         self.pending_insert_normal_once = false;
+        // Vim `:h i_CTRL-O`: on the last character, Insert resumes after it if
+        // `<C-o>` was pressed at the end of this line, or the cursor wants to
+        // be further right than the line allows.
+        let line_len = self.buffer().line_len(self.cursor.line);
+        let past_end =
+            self.insert_normal_past_end.take() == Some((self.cursor.line, self.cursor.col));
+        let after_dollar = self.desired_col.is_some_and(|d| {
+            d.goal == usize::MAX
+                && d.at == self.cursor
+                && d.buffer_idx == self.current_buffer_idx
+                && d.buffer_version == self.buffer().version()
+        });
+        let at_eol_line = self.insert_normal_eol_line.take() == Some(self.cursor.line);
+        if self.cursor.col + 1 == line_len && (at_eol_line || past_end || after_dollar) {
+            self.cursor.col = line_len;
+        }
+        // Back in Insert mode, a later `j`/`k` starts from where typing ends.
+        self.desired_col = None;
         self.last_insert_position = Some((self.cursor.line, self.cursor.col));
         self.mode = Mode::Insert;
         self.begin_insert_session();
@@ -9859,9 +9932,12 @@ impl Editor {
 
         // For "around", include trailing whitespace (or leading if at end)
         if modifier == TextObjectModifier::Around {
-            // Try trailing whitespace first
+            // Prefer trailing whitespace on the same line, never the line break.
             let mut trailing = end + 1;
-            while trailing < chars.len() && chars[trailing].is_whitespace() {
+            while trailing < chars.len()
+                && chars[trailing] != '\n'
+                && chars[trailing].is_whitespace()
+            {
                 trailing += 1;
             }
             if trailing > end + 1 {
@@ -9872,7 +9948,8 @@ impl Editor {
                 while leading > 0 && chars[leading - 1].is_whitespace() {
                     leading -= 1;
                 }
-                if leading < start {
+                // Leave indentation alone when this is the only word on the line.
+                if leading > 0 && leading < start {
                     start = leading;
                 }
             }
@@ -13559,7 +13636,10 @@ impl Editor {
         }
 
         let forward = (target_line, target_col) >= (self.cursor.line, self.cursor.col);
-        let mut inclusive = forward && Self::motion_is_inclusive(motion);
+        // Backward F and T leave the character under the cursor alone, but %
+        // is inclusive whichever way it jumps (:h %).
+        let mut inclusive =
+            Self::motion_is_inclusive(motion) && (forward || motion == Motion::MatchingBracket);
 
         // :h w special case: an operator with `w` on the last word of the
         // buffer operates through the end of that word. The motion itself
@@ -17411,6 +17491,46 @@ six
 
     // LSP `Location.col` is in UTF-16 code units; the cursor column is a
     // character index. These go through the same helper the jump sites use.
+    #[test]
+    fn jump_to_lsp_location_into_unreadable_file_keeps_buffer_cursor_and_jump_list() {
+        let path = std::env::temp_dir().join(format!("nevi-jump-bad-{}.rs", std::process::id()));
+        std::fs::write(&path, [0xff, 0xfe, 0x00]).expect("write fixture");
+        let mut editor = Editor::default();
+        editor.set_size(80, 24);
+        editor.buffer_mut().set_content("one\ntwo\n");
+        editor.goto_line(2);
+
+        assert!(!editor.jump_to_lsp_location(path.clone(), 0, 0));
+        std::fs::remove_file(&path).expect("remove fixture");
+
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
+        assert_eq!(editor.buffer().path, None);
+        assert!(!editor.jump_back(1));
+    }
+
+    #[test]
+    fn jump_to_lsp_location_in_current_file_only_moves_the_cursor() {
+        let path = std::env::temp_dir().join(format!("nevi-jump-same-{}.rs", std::process::id()));
+        std::fs::write(&path, "one\ntwo\n").expect("write fixture");
+        let mut editor = Editor::default();
+        editor.set_size(80, 24);
+        editor.open_file(path.clone()).expect("open");
+        editor.buffer_mut().set_content(&"line\n".repeat(100));
+        editor.goto_line(60);
+        let from = editor.cursor.line;
+        let scroll = editor.viewport_offset;
+        assert!(scroll > 0);
+
+        assert!(editor.jump_to_lsp_location(path.clone(), from - 2, 0));
+        std::fs::remove_file(&path).expect("remove fixture");
+
+        assert_eq!(editor.cursor.line, from - 2);
+        // opening the file again would reset the scroll position
+        assert_eq!(editor.viewport_offset, scroll);
+        assert!(editor.jump_back(1));
+        assert_eq!(editor.cursor.line, from);
+    }
+
     #[test]
     fn goto_lsp_location_converts_utf16_column_past_emoji() {
         let mut editor = Editor::default();

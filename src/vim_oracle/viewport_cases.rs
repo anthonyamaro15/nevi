@@ -91,4 +91,9 @@ pub(super) const VIEWPORT_CASES: &[OracleCase] = &[
         initial_text: SCREEN_POSITION_TEXT,
         keys: "90Gx50Gu",
     },
+    OracleCase {
+        name: "y percent to a bracket above the screen scrolls up to it",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "r(G$r)y%",
+    },
 ];
