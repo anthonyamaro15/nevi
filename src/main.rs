@@ -234,6 +234,37 @@ fn open_rename_prompt_if_current(
     current
 }
 
+/// Shows a hover reply if the text has not changed and the cursor is still on
+/// the word that was asked about. Off a word, such as on an operator, the
+/// cursor must not have moved. A dropped reply leaves an open popup alone.
+/// Returns whether the screen needs a redraw.
+fn show_hover_if_current(
+    editor: &mut Editor,
+    contents: Option<String>,
+    request_uri: &str,
+    request_version: u64,
+    request_line: u32,
+    request_character: u32,
+) -> bool {
+    let line = editor.cursor.line;
+    let same_place = match editor.word_range_under_cursor() {
+        Some((start, end)) => (editor_lsp_col(editor, line, start)
+            ..editor_lsp_col(editor, line, end))
+            .contains(&request_character),
+        None => editor_lsp_cursor_col(editor) == request_character,
+    };
+    let current = line as u32 == request_line
+        && same_place
+        && lsp_response_matches_current_buffer(editor, request_uri, request_version);
+    if current {
+        editor.hover = contents.and_then(|text| nevi::hover::Hover::for_editor(editor, &text));
+        if editor.hover.is_none() {
+            editor.set_status("No hover info");
+        }
+    }
+    current
+}
+
 fn request_selected_completion_resolve(
     editor: &mut Editor,
     mlsp: &mut MultiLspManager,
@@ -1401,7 +1432,12 @@ fn main() -> anyhow::Result<()> {
                                             let _ = mlsp.goto_implementation(&path, line, col);
                                         }
                                         LspAction::Hover => {
-                                            let _ = mlsp.hover(&path, line, col);
+                                            let _ = mlsp.hover(
+                                                &path,
+                                                line,
+                                                col,
+                                                editor.buffer().version(),
+                                            );
                                         }
                                         LspAction::FindReferences => {
                                             let _ = mlsp.references(&path, line, col);
@@ -2072,34 +2108,18 @@ fn main() -> anyhow::Result<()> {
                             request_uri,
                             request_line,
                             request_character,
+                            request_version,
                         } => {
-                            // Validate response is for current file
-                            let current_uri =
-                                editor.buffer().path.as_ref().map(|p| lsp::path_to_uri(p));
-                            if current_uri.as_ref() != Some(&request_uri) {
-                                // Stale response - wrong file (no redraw needed)
-                                continue;
+                            if show_hover_if_current(
+                                &mut editor,
+                                contents,
+                                &request_uri,
+                                request_version,
+                                request_line,
+                                request_character,
+                            ) {
+                                needs_redraw = true;
                             }
-
-                            // Validate cursor position hasn't moved too far
-                            // Allow some tolerance (user might have moved slightly while waiting)
-                            let cursor_line = editor.cursor.line as u32;
-                            let cursor_col = editor_lsp_cursor_col(&editor);
-                            let line_diff = (cursor_line as i32 - request_line as i32).abs();
-                            let col_diff = (cursor_col as i32 - request_character as i32).abs();
-
-                            if line_diff > 2 || (line_diff == 0 && col_diff > 10) {
-                                // Cursor moved too far - discard stale hover (no redraw needed)
-                                continue;
-                            }
-
-                            // Handle hover - show popup with full content
-                            editor.hover = contents
-                                .and_then(|text| nevi::hover::Hover::for_editor(&editor, &text));
-                            if editor.hover.is_none() {
-                                editor.set_status("No hover info");
-                            }
-                            needs_redraw = true;
                         }
                         LspNotification::SignatureHelp {
                             help,
@@ -3194,7 +3214,8 @@ mod tests {
         lsp_completion_response_matches_current_cursor, lsp_response_matches_current_buffer,
         open_rename_prompt_if_current, pick_mode_action_for_key, profile_enabled_from_value,
         project_root_for_file, should_dismiss_signature_help, should_dismiss_signature_help_at,
-        signature_help_trigger_col, startup_action_from_args, terminal_output_target_for_pick_mode,
+        show_hover_if_current, signature_help_trigger_col, startup_action_from_args,
+        terminal_output_target_for_pick_mode,
     };
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use nevi::editor::MessageLevel;
@@ -4619,6 +4640,100 @@ until grep -q '"id":{number},"result"' "$0.sent"; do sleep 0.01; done
             0,
             request_col
         ));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn hover_reply_shows_only_on_the_word_it_was_asked_for() {
+        let tmp = unique_temp_dir("nevi_hover_context");
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        let path = tmp.join("main.rs");
+        // Each emoji is one column but two UTF-16 units.
+        std::fs::write(&path, "alpha beta\nbeta\n😀😀 alpha -> beta\n").expect("write file");
+        let uri = nevi::lsp::path_to_uri(&path);
+        let mut editor = test_editor();
+        editor.open_file(path.clone()).expect("open file");
+        let version = editor.buffer().version();
+        // Whether a reply to a request from `asked` shows with the cursor at `at`.
+        let mut shows = |asked: (usize, usize), at: (usize, usize)| {
+            (editor.cursor.line, editor.cursor.col) = asked;
+            let character = editor_lsp_cursor_col(&editor);
+            (editor.cursor.line, editor.cursor.col) = at;
+            editor.hover = None;
+            let docs = Some("docs".to_string());
+            let line = asked.0 as u32;
+            let redraw = show_hover_if_current(&mut editor, docs, &uri, version, line, character);
+            assert_eq!(redraw, editor.hover.is_some());
+            redraw
+        };
+
+        assert!(shows((0, 0), (0, 0)));
+        assert!(shows((0, 0), (0, 4)), "last letter of the same word");
+        assert!(shows((0, 4), (0, 0)), "first letter of the same word");
+        assert!(!shows((0, 0), (0, 5)), "the space after the word");
+        assert!(!shows((0, 0), (0, 6)), "a word nearby");
+        assert!(!shows((0, 0), (1, 0)), "a word on the next line");
+        assert!(shows((2, 3), (2, 7)), "the same word after wide characters");
+        assert!(
+            !shows((2, 7), (2, 12)),
+            "another word after wide characters"
+        );
+        assert!(shows((2, 9), (2, 9)), "an operator");
+        assert!(!shows((2, 9), (2, 10)), "off a word the cursor must stay");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn dropped_hover_reply_leaves_the_open_popup_alone() {
+        let tmp = unique_temp_dir("nevi_hover_dropped");
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        let path = tmp.join("main.rs");
+        std::fs::write(&path, "alpha beta\n").expect("write file");
+        let uri = nevi::lsp::path_to_uri(&path);
+        let mut editor = test_editor();
+        editor.open_file(path.clone()).expect("open file");
+        let version = editor.buffer().version();
+        let docs = |text: &str| Some(text.to_string());
+
+        // `KwK`: the reply for `beta` arrives first.
+        editor.cursor.col = 6;
+        assert!(show_hover_if_current(
+            &mut editor,
+            docs("beta docs"),
+            &uri,
+            version,
+            0,
+            6
+        ));
+        let shown = format!("{:?}", editor.hover);
+        for late in [docs("alpha docs"), None] {
+            assert!(!show_hover_if_current(
+                &mut editor,
+                late,
+                &uri,
+                version,
+                0,
+                0
+            ));
+            assert_eq!(format!("{:?}", editor.hover), shown);
+            assert_eq!(editor.status_message, None);
+        }
+
+        // An edit makes a reply for the same word stale.
+        editor.hover = None;
+        editor.insert_char('x');
+        editor.cursor.col = 6;
+        assert!(!show_hover_if_current(
+            &mut editor,
+            docs("beta docs"),
+            &uri,
+            version,
+            0,
+            6
+        ));
+        assert!(editor.hover.is_none());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
