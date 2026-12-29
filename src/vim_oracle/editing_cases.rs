@@ -827,6 +827,61 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         keys: "ji<BS><Esc>",
     },
     OracleCase {
+        name: "insert Home moves to the start of the line",
+        initial_text: "  alpha\n",
+        keys: "$iX<Home>Y<Esc>",
+    },
+    OracleCase {
+        name: "insert End moves past the end of the line",
+        initial_text: "alpha\n",
+        keys: "iX<End>Y<Esc>",
+    },
+    OracleCase {
+        name: "insert Del deletes the character under the cursor",
+        initial_text: "alpha\n",
+        keys: "li<Del><Del>X<Esc>",
+    },
+    OracleCase {
+        name: "insert Del at the end of a line joins the next line",
+        initial_text: "foo\n  bar\n",
+        keys: "A<Del>X<Esc>",
+    },
+    OracleCase {
+        name: "insert Del at the end of the last line does nothing",
+        initial_text: "foo\n",
+        keys: "A<Del>X<Esc>",
+    },
+    OracleCase {
+        name: "insert Del keeps the unnamed register",
+        initial_text: "ab cd\n",
+        keys: "yiwwi<Del><Esc>p",
+    },
+    OracleCase {
+        name: "dot repeats an insert Del",
+        initial_text: "abcdef\n",
+        keys: "iX<Del><Esc>l.",
+    },
+    OracleCase {
+        name: "dot after insert Home repeats only the new text",
+        initial_text: "alpha\nbeta\n",
+        keys: "AX<Home>Y<Esc>j.",
+    },
+    OracleCase {
+        name: "undo after insert End takes back only the text after it",
+        initial_text: "alpha\n",
+        keys: "iX<End>Y<Esc>u",
+    },
+    OracleCase {
+        name: "insert Home at the line start still starts a new undo step",
+        initial_text: "alpha\n",
+        keys: "i<Home>X<Home>Y<Esc>u",
+    },
+    OracleCase {
+        name: "one undo takes back an insert Del and the typed text",
+        initial_text: "foo\nbar\n",
+        keys: "AX<Del>Y<Esc>u",
+    },
+    OracleCase {
         name: "insert ctrl-w deletes word before cursor",
         initial_text: "z\n",
         keys: "ifoo bar<C-w>baz<Esc>",

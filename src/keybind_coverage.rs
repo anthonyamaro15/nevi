@@ -530,6 +530,21 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "insert backspace deletes typed chars",
     ),
     insert_oracle(
+        "<Del>",
+        "Delete character under cursor, or join the next line at the end of a line",
+        "insert Del deletes the character under the cursor",
+    ),
+    insert_oracle(
+        "<Home>",
+        "Move to start of line in insert",
+        "insert Home moves to the start of the line",
+    ),
+    insert_oracle(
+        "<End>",
+        "Move past end of line in insert",
+        "insert End moves past the end of the line",
+    ),
+    insert_oracle(
         "<C-w>",
         "Delete word before cursor in insert",
         "insert ctrl-w deletes word before cursor",

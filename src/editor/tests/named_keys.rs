@@ -179,3 +179,76 @@ fn ctrl_end_does_not_move_to_line_end() {
     press(&mut editor, KeyCode::End, KeyModifiers::CONTROL);
     assert_eq!((editor.cursor.line, editor.cursor.col), (0, 0));
 }
+
+#[test]
+fn insert_home_end_and_delete_edit_like_vim() {
+    use KeyCode::{Char, Delete, End, Esc, Home};
+    let cases: &[(&str, &[KeyCode], &str)] = &[
+        (
+            "  alpha\n",
+            &[Char('$'), Char('i'), Char('x'), Home, Char('y'), Esc],
+            "y  alphxa\n",
+        ),
+        (
+            "alpha\n",
+            &[Char('i'), Char('x'), End, Char('y'), Esc],
+            "xalphay\n",
+        ),
+        (
+            "alpha\n",
+            &[Char('l'), Char('i'), Delete, Delete, Char('x'), Esc],
+            "axha\n",
+        ),
+        // At the end of a line Del joins the next one and keeps its indent.
+        (
+            "foo\n  bar\n",
+            &[Char('$'), Char('a'), Delete, Char('x'), Esc],
+            "foox  bar\n",
+        ),
+        (
+            "foo\n",
+            &[Char('$'), Char('a'), Delete, Char('x'), Esc],
+            "foox\n",
+        ),
+        // `.` repeats Del as part of the insert.
+        (
+            "abcdef\n",
+            &[Char('i'), Char('x'), Delete, Esc, Char('l'), Char('.')],
+            "xxcdef\n",
+        ),
+        // One undo takes back Del together with the typed text.
+        (
+            "foo\nbar\n",
+            &[Char('$'), Char('a'), Char('x'), Delete, Esc, Char('u')],
+            "foo\nbar\n",
+        ),
+        // Home and End start a new undo step, also without moving.
+        (
+            "alpha\n",
+            &[Char('i'), Char('x'), End, Char('y'), Esc, Char('u')],
+            "xalpha\n",
+        ),
+        (
+            "\n",
+            &[Char('i'), Char('x'), End, Char('y'), Esc, Char('u')],
+            "x\n",
+        ),
+    ];
+    for (text, keys, expected) in cases {
+        let mut editor = editor_with(text);
+        for &key in *keys {
+            press(&mut editor, key, NONE);
+        }
+        assert_eq!(editor.buffer().content(), *expected, "{text:?} {keys:?}");
+    }
+}
+
+#[test]
+fn insert_delete_keeps_the_unnamed_register() {
+    let mut editor = editor_with("ab cd\n");
+    type_chars(&mut editor, "yiwi");
+    press(&mut editor, KeyCode::Delete, NONE);
+    press(&mut editor, KeyCode::Esc, NONE);
+    type_chars(&mut editor, "P");
+    assert_eq!(editor.buffer().content(), "abb cd\n");
+}

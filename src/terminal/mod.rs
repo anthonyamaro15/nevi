@@ -8256,6 +8256,11 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
             editor.delete_char_before();
         }
 
+        // Delete
+        (KeyModifiers::NONE, KeyCode::Delete) => {
+            editor.delete_char_under_insert_cursor();
+        }
+
         // Enter
         (KeyModifiers::NONE, KeyCode::Enter) => {
             editor.insert_char('\n');
@@ -8313,9 +8318,18 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
             editor.insert_char(c);
         }
 
-        (_, KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down) => {
+        (_, KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down)
+        | (KeyModifiers::NONE, KeyCode::Home | KeyCode::End) => {
             let previous = editor.cursor;
             match key.code {
+                KeyCode::Home => {
+                    editor.cursor.col = 0;
+                    editor.scroll_to_cursor();
+                }
+                KeyCode::End => {
+                    editor.cursor.col = editor.buffer().line_len(editor.cursor.line);
+                    editor.scroll_to_cursor();
+                }
                 KeyCode::Left => editor.cursor.col = editor.cursor.col.saturating_sub(1),
                 KeyCode::Right => {
                     let line_len = editor.buffer().line_len(editor.cursor.line);
@@ -8340,8 +8354,9 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
 
             // A real move ends the insertion for dot repeat and starts a new
             // undo step, as in Neovim. A blocked arrow does not split either,
-            // and neither arrow should be replayed.
-            if editor.cursor != previous {
+            // and neither arrow should be replayed. <Home> and <End> always
+            // split, also when the cursor is already there.
+            if editor.cursor != previous || matches!(key.code, KeyCode::Home | KeyCode::End) {
                 editor
                     .undo_stack
                     .end_undo_group(previous.line, previous.col);

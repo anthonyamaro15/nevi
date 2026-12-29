@@ -7067,6 +7067,22 @@ impl Editor {
         self.scroll_to_cursor();
     }
 
+    /// Delete the character under the insert-mode cursor, or the line break at
+    /// the end of a line (`:h i_<Del>`). No register is written, unlike `x`.
+    pub fn delete_char_under_insert_cursor(&mut self) {
+        let (line, col) = (self.cursor.line, self.cursor.col);
+        let buffer = &self.buffers[self.current_buffer_idx];
+        let deleted = if col < buffer.line_len(line) {
+            buffer.get_char_str(line, col)
+        } else if line + 1 < buffer.addressable_line_count() {
+            "\n".to_string()
+        } else {
+            return;
+        };
+        self.record_change(Change::delete(line, col, deleted));
+        self.buffers[self.current_buffer_idx].delete_char(line, col);
+    }
+
     /// Delete character at cursor (x in normal mode)
     pub fn delete_char_at(&mut self) {
         self.delete_chars_at(1, None);
