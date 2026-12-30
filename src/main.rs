@@ -1130,7 +1130,14 @@ fn main() -> anyhow::Result<()> {
         }
         loop_start = Instant::now();
 
-        if or_shut_down!('main_loop, loop_error, terminal.poll_key(poll_timeout)) {
+        let has_input = or_shut_down!('main_loop, loop_error, terminal.poll_key(poll_timeout));
+        if let Some(signal) = nevi::terminal::take_shutdown_signal() {
+            if signal == nevi::terminal::ShutdownSignal::HangUp {
+                terminal.forget_lost_tty();
+            }
+            break 'main_loop;
+        }
+        if has_input {
             let mut events_processed = 0usize;
             loop {
                 if events_processed >= max_key_events_per_frame {

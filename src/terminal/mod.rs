@@ -19,7 +19,7 @@ mod lsp_pickers;
 mod save_commands;
 mod session;
 pub use hover::scroll_hover;
-use session::{HangupProbe, ScreenTarget};
+use session::{HangupProbe, ProbeStatus, ScreenTarget};
 pub use session::{
     ShutdownSignal, SuspendOutcome, install_panic_hook, install_shutdown_signals,
     take_shutdown_signal,
@@ -6156,23 +6156,40 @@ impl Terminal {
     /// Check if a key is available (non-blocking)
     #[allow(dead_code)]
     pub fn poll_key(&self, timeout: std::time::Duration) -> anyhow::Result<bool> {
+        self.poll_key_with(timeout, event::poll)
+    }
+
+    pub(super) fn poll_key_with(
+        &self,
+        timeout: std::time::Duration,
+        mut poll_events: impl FnMut(std::time::Duration) -> io::Result<bool>,
+    ) -> anyhow::Result<bool> {
         let Some(probe) = self.hangup_probe.as_ref() else {
-            return Ok(event::poll(timeout)?);
+            return Ok(poll_events(timeout)?);
         };
         // Once the tty hangs up, crossterm's read loop spins forever instead
         // of returning, so it is only asked once the tty is known to be alive.
-        probe.check(std::time::Duration::ZERO)?;
-        if !probe.usable() {
-            return Ok(event::poll(timeout)?);
+        if probe.check(std::time::Duration::ZERO)? == ProbeStatus::Interrupted {
+            return Ok(false);
         }
-        if event::poll(std::time::Duration::ZERO)? {
+        if !probe.usable() {
+            return Ok(poll_events(timeout)?);
+        }
+        if poll_events(std::time::Duration::ZERO)? {
             return Ok(true);
         }
         if timeout.is_zero() {
             return Ok(false);
         }
-        probe.check(timeout)?;
-        Ok(event::poll(std::time::Duration::ZERO)?)
+        // Only hand off to crossterm when the probe actually saw readable tty
+        // input (or disabled itself). On EINTR (SIGHUP/SIGTERM/SIGWINCH) or
+        // timeout, return to the event loop so shutdown signals run before
+        // crossterm can spin on a dead tty, while SIGWINCH is picked up on
+        // the next pass.
+        if probe.check(timeout)? != ProbeStatus::Ready {
+            return Ok(false);
+        }
+        Ok(poll_events(std::time::Duration::ZERO)?)
     }
 }
 
