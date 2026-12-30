@@ -10,6 +10,7 @@
 ### Vim Compatibility
 
 - With `wrap` on, `H`, `M` and `L` now count screen rows instead of file lines. Before, `L` could aim at a line below the window, which scrolled that line to the top like a page down, and `dL` and `yL` reached past the last visible line. Moving down past the bottom row now scrolls only as far as needed instead of putting the cursor line at the top.
+- `J`, `~`, `&`, `gJ` and `g&` typed after an operator now cancel it, as in Vim. `dJ` used to join the lines, `d~` toggled case and `d&` repeated the last substitute. (#341)
 - `d%`, `c%` and `y%` no longer leave out the character under the cursor when `%` jumps back to an earlier bracket, such as from a closing bracket to its opening one. On `f(a, [b])`, `$d%` gives `f` instead of `f)`, and on `(a) b`, `ld%` gives `) b` instead of `a) b`. A charwise yank also leaves the cursor at the start of the yanked text, so `$y%` moves it to the opening bracket and `yb` to the start of the word. (#575) Verified against real Neovim.
 - Deleting, changing, yanking or visually selecting the last word with `aw` or `aW` no longer takes the line break. When there is no trailing space, the text object takes the preceding space instead, leaving indentation alone on a single-word line. (#574) Verified against real Neovim.
 - In Visual mode, `Home` and `End` extend the selection like `0` and `$`. Both `End` and `$` include the line break in a character selection and reach the end of each line in a block. (#514) Verified against real Neovim.
