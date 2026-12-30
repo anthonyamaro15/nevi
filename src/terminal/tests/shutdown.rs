@@ -354,7 +354,9 @@ mod interrupted_poll_tests {
         assert_eq!(calls.get(), 1);
 
         // A resize queued by SIGWINCH is returned immediately on the next pass.
-        let next = terminal.poll_key_with(Duration::ZERO, |_| Ok(true)).unwrap();
+        let next = terminal
+            .poll_key_with(Duration::ZERO, |_| Ok(true))
+            .unwrap();
         assert!(next);
     }
 }
