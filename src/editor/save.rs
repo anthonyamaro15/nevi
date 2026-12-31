@@ -12,10 +12,10 @@ impl Editor {
                 self.buffers[i].save()?;
                 self.note_written(i);
                 self.mark_bufferline_if_dirty_changed(i, was_dirty);
+                self.update_git_diff_for_buffer(i);
                 saved_count += 1;
             }
         }
-        self.update_git_diff();
         self.refresh_explorer_git_statuses();
         Ok(saved_count)
     }
@@ -51,6 +51,13 @@ impl Editor {
     }
 
     pub fn save_buffer(&mut self, buffer_idx: usize, force: bool) -> anyhow::Result<()> {
+        self.write_buffer(buffer_idx, force)?;
+        self.update_git_diff_for_buffer(buffer_idx);
+        self.refresh_explorer_git_statuses();
+        Ok(())
+    }
+
+    fn write_buffer(&mut self, buffer_idx: usize, force: bool) -> anyhow::Result<()> {
         self.ensure_buffer_can_save(buffer_idx, force)?;
         let was_dirty = self.buffers[buffer_idx].dirty;
         self.buffers[buffer_idx].save()?;
@@ -60,9 +67,6 @@ impl Editor {
             "\"{}\" written",
             self.buffers[buffer_idx].display_name()
         ));
-        // Update git diff after save (file now matches HEAD if no other changes)
-        self.update_git_diff();
-        self.refresh_explorer_git_statuses();
         Ok(())
     }
 
@@ -103,7 +107,10 @@ impl Editor {
 
 use super::{BufferFormatOutcome, FormatPolicy};
 use crate::lsp::types::TextEdit;
-use std::{collections::VecDeque, path::PathBuf};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::PathBuf,
+};
 
 #[derive(Debug, Clone, Copy)]
 pub struct WriteOptions {
@@ -207,6 +214,8 @@ pub(super) struct SaveState {
     summary: SaveSummary,
     next_token: u64,
     written: Vec<PathBuf>,
+    // The event loop can drain `written` while a later target awaits formatting.
+    pending_git_diffs: HashMap<u64, PathBuf>,
 }
 
 impl Editor {
@@ -223,6 +232,22 @@ impl Editor {
         self.save_state.queue.clear();
         self.save_state.pending = None;
         self.save_state.summary = SaveSummary::default();
+        self.refresh_git_after_saves();
+    }
+    fn refresh_git_after_saves(&mut self) {
+        let written = std::mem::take(&mut self.save_state.pending_git_diffs);
+        if written.is_empty() {
+            return;
+        }
+        for idx in 0..self.buffers.len() {
+            let buffer = &self.buffers[idx];
+            if let Some(path) = written.get(&buffer.id()) {
+                if buffer.path.as_ref() == Some(path) {
+                    self.update_git_diff_for_buffer(idx);
+                }
+            }
+        }
+        self.refresh_explorer_git_statuses();
     }
     pub fn note_failed_flush(&mut self, error: String) {
         self.save_state.summary.previous_error = Some(error);
@@ -417,10 +442,14 @@ impl Editor {
                     }
                 }
             }
-            self.save_buffer(idx, target.options.force)?;
+            self.write_buffer(idx, target.options.force)?;
+            self.save_state
+                .pending_git_diffs
+                .insert(target.id, target.path);
             self.save_state.queue.pop_front();
             self.save_state.summary.saved += 1;
         }
+        self.refresh_git_after_saves();
         Ok(SaveProgress::Complete(self.save_state.summary.clone()))
     }
     pub fn finish_format_request(

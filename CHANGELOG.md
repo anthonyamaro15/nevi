@@ -4,6 +4,7 @@
 
 ### Performance
 
+- With three modified buffers, `:wa` now starts one Git status scan instead of three. It also updates the gutter signs for every saved buffer. (#539)
 - Re-indenting many lines with `=` no longer counts the brackets again from the top of the file for every line, which made large files slow. `gg=G` on a 2,100 line Rust file with scrambled indentation went from about 1.03 seconds to about 0.14. The resulting indentation is the same as before.
 - Syntax highlighting copies the file's text much faster before each reparse. After a one-character edit in an 18,000 line Rust file, the reparse went from about 3ms to about 0.5ms.
 
