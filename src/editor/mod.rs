@@ -6,6 +6,7 @@ mod save;
 pub use formatting::{BufferFormatOutcome, FormatPolicy};
 pub use save::{FormatRequest, SaveProgress, SaveSummary, WriteOptions};
 mod increment;
+pub(crate) use increment::VisualNumberChange;
 mod macros;
 mod marks;
 mod mouse;
@@ -1445,8 +1446,7 @@ pub struct Editor {
     pub pending_visual_block_edit: Option<VisualBlockEdit>,
     /// Macro recording and playback state
     pub macros: MacroState,
-    /// Dot repeat (`.`): the last change's key sequence, captured in the
-    /// key dispatcher and replayed like a one-shot macro.
+    /// Dot repeat (`.`): the last change's keys or a Visual number change.
     pub dot_repeat: crate::dot_repeat::DotRepeat,
     /// Nesting of macro and dot-repeat playback, shared by both.
     pub(crate) replay: crate::replay::ReplayState,
@@ -8613,9 +8613,7 @@ impl Editor {
         let Some(change) = increment::add_to_number(&chars, self.cursor.col, delta) else {
             return;
         };
-        let mut new_line: String = chars[..change.start].iter().collect();
-        new_line.push_str(&change.text);
-        new_line.extend(&chars[change.start + change.len..]);
+        let new_line = change.apply(&chars);
 
         self.begin_change();
         self.record_change(Change::replace_line(
@@ -11700,16 +11698,33 @@ impl Editor {
         self.map_visual_selection_chars(|_| ch.to_string());
     }
 
-    /// Apply `map` to every character of the visual selection, honoring the
-    /// mode: whole lines for V, the inclusive span for v, and only the
-    /// column block for Ctrl-V (lines too short for it are left alone).
-    /// One undo group, and the cursor ends on the selection start like
-    /// Vim's visual operators. Leaves visual mode itself, through the path
-    /// that keeps the cursor put and remembers the selection for `gv`.
     fn map_visual_selection_chars(&mut self, map: impl Fn(char) -> String) {
-        let (start_line, start_col, end_line, end_col) = self.get_visual_range();
-        let linewise = self.mode == Mode::VisualLine;
-        let block = self.mode == Mode::VisualBlock;
+        self.map_visual_selection(self.mode, self.get_visual_range(), |line, from, to| {
+            Some(
+                line.chars()
+                    .enumerate()
+                    .map(|(col, c)| {
+                        if col >= from && col <= to {
+                            map(c)
+                        } else {
+                            c.to_string()
+                        }
+                    })
+                    .collect(),
+            )
+        });
+    }
+
+    /// Give each line and the inclusive columns selected on it to `map`.
+    /// Returning None skips the line. One undo group, cursor at the start.
+    fn map_visual_selection(
+        &mut self,
+        mode: Mode,
+        (start_line, start_col, end_line, end_col): (usize, usize, usize, usize),
+        mut map: impl FnMut(&str, usize, usize) -> Option<String>,
+    ) {
+        let linewise = mode == Mode::VisualLine;
+        let block = mode == Mode::VisualBlock;
         let buffer_idx = self.current_buffer_idx;
         self.exit_visual_mode();
 
@@ -11745,17 +11760,9 @@ impl Editor {
             if from > to {
                 continue;
             }
-            let new_line: String = line_str
-                .chars()
-                .enumerate()
-                .map(|(col, c)| {
-                    if col >= from && col <= to {
-                        map(c)
-                    } else {
-                        c.to_string()
-                    }
-                })
-                .collect();
+            let Some(new_line) = map(&line_str, from, to) else {
+                continue;
+            };
             if new_line != line_str {
                 self.record_change(Change::replace_line(line_idx, line_str, new_line.clone()));
                 self.buffers[buffer_idx].replace_line(line_idx, &new_line);

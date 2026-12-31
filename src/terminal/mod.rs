@@ -8907,6 +8907,11 @@ fn handle_search_mode(editor: &mut Editor, key: KeyEvent) {
     }
 }
 
+// Vim caps counts at nine digits. A number step can exceed the buffer length.
+fn visual_number_count(count: Option<usize>) -> i64 {
+    count.unwrap_or(1).min(999_999_999) as i64
+}
+
 fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
     use crate::input::Motion;
 
@@ -8931,14 +8936,16 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         return;
     }
 
-    // Handle g-prefixed keys (after g was pressed): gc, gu, gU, g~, gJ, gg
+    // Handle g-prefixed keys.
     if editor.input_state.pending_comment {
         editor.input_state.pending_comment = false;
-        // Nevi has no command for a Ctrl key after g. Ctrl-C leaves Visual
-        // mode, and the others must not run on their own below.
+        let count = editor.input_state.count.take();
         if let Some(c) = argument_char(key).filter(|c| c.is_control()) {
-            if c == '\x03' {
-                editor.exit_visual_mode();
+            match c {
+                '\x01' => editor.add_to_visual_numbers(visual_number_count(count), true),
+                '\x18' => editor.add_to_visual_numbers(-visual_number_count(count), true),
+                '\x03' => editor.exit_visual_mode(),
+                _ => {}
             }
             return;
         }
@@ -8968,7 +8975,11 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
             editor.enter_normal_mode();
             return;
         }
-        // If not 'c', fall through to normal handling (e.g., gg)
+        // A count precedes g. A digit after g belongs to the prefix
+        // and cannot become the next command's count.
+        if matches!(key.code, KeyCode::Char('1'..='9')) {
+            return;
+        }
         if matches!(key.code, KeyCode::Char('g')) {
             editor.apply_motion(Motion::FileStart, 1);
             return;
@@ -9028,10 +9039,8 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         editor.input_state.accumulate_count(digit);
         return;
     }
-    let count = editor
-        .input_state
-        .count
-        .take()
+    let typed_count = editor.input_state.count.take();
+    let count = typed_count
         .unwrap_or(1)
         .min(editor.buffer().len_chars().saturating_add(1));
 
@@ -9180,9 +9189,16 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
             editor.apply_motion(Motion::MatchingBracket, 1);
         }
 
-        // File motions and gc for comment toggle
+        (KeyModifiers::CONTROL, KeyCode::Char('a')) => {
+            editor.add_to_visual_numbers(visual_number_count(typed_count), false);
+        }
+        (KeyModifiers::CONTROL, KeyCode::Char('x')) => {
+            editor.add_to_visual_numbers(-visual_number_count(typed_count), false);
+        }
+
+        // File motions and g-prefixed commands
         (KeyModifiers::NONE, KeyCode::Char('g')) => {
-            // Set pending_comment flag for gc sequence in visual mode
+            editor.input_state.count = typed_count;
             editor.input_state.pending_comment = true;
         }
         (KeyModifiers::SHIFT, KeyCode::Char('G')) => {

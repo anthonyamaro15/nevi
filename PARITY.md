@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **415 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **267 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 226 verified against real Neovim (v0.11.3) by the Vim oracle
+- **419 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **108 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **271 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 230 verified against real Neovim (v0.11.3) by the Vim oracle
   - 40 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **942 oracle cases**: motions (186), editing (309), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (29), search (83), text-objects (41), undo-redo (2), viewport (17), visual (114)
+- **961 oracle cases**: motions (186), editing (309), increment (50), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (29), search (83), text-objects (41), undo-redo (2), viewport (17), visual (114)
 - **0 tracked coverage gaps**
-- **286 of 515 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **290 of 519 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -182,6 +182,10 @@ claim protection.
 | `P` | Paste over selection without changing the register | `visual uppercase P charwise keeps unnamed register` |
 | `*` | Search forward for the selected text | `visual star searches forward for the selection` |
 | `#` | Search backward for the selected text | `visual hash searches backward for the selection` |
+| `<C-a>` | Add count to the first selected number on each line | `visual increment on three lines` |
+| `<C-x>` | Subtract count from the first selected number on each line | `visual decrement on three lines` |
+| `g Ctrl+a` | Add a growing count to the first selected number on each line | `visual sequential increment on three lines` |
+| `g Ctrl+x` | Subtract a growing count from the first selected number on each line | `visual sequential decrement on three lines` |
 | `iw` | Inner/around word objects | `delete inner word` |
 | `iW` | Inner/around WORD objects | `delete inner big word` |
 | `i"` | Inner/around double-quote objects | `change inner double quotes from before the string` |

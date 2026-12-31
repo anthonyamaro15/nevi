@@ -7,17 +7,18 @@
 //! normal-mode state with the buffer version moved (or after an insert-mode
 //! session). New editing features therefore become repeatable without
 //! touching this module. Sequences that pass through visual, command, or
-//! search mode are never committed — Vim repeats visual changes structurally
-//! rather than as keys, and that variant is deferred.
+//! search mode are never committed as keys. Visual number changes store
+//! the shape of the selection instead.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::editor::Mode;
+use crate::editor::{Mode, VisualNumberChange};
 
 #[derive(Debug, Default)]
 pub struct DotRepeat {
     /// The committed last change, replayed by `.`.
     redo_keys: Vec<KeyEvent>,
+    pub(crate) visual_numbers: Option<VisualNumberChange>,
     /// Keys of the sequence currently being built.
     candidate: Vec<KeyEvent>,
     /// Buffer version when the candidate started.
@@ -94,6 +95,7 @@ impl DotRepeat {
         let changed = version != self.start_version || self.ran_insert_session;
         let same_buffer = buffer_idx == self.start_buffer_idx;
         if !self.candidate.is_empty() && changed && same_buffer && !self.poisoned {
+            self.visual_numbers = None;
             self.redo_keys = std::mem::take(&mut self.candidate);
             self.redo_pastes = std::mem::take(&mut self.candidate_pastes);
         } else {
@@ -105,6 +107,12 @@ impl DotRepeat {
         self.ran_insert_session = false;
         self.resumed_insert = false;
         self.poisoned = false;
+    }
+
+    pub(crate) fn record_visual_numbers(&mut self, change: VisualNumberChange) {
+        self.redo_keys.clear();
+        self.redo_pastes.clear();
+        self.visual_numbers = Some(change);
     }
 
     /// The keys `.` should replay. A count replaces the change's original
@@ -201,7 +209,7 @@ impl DotRepeat {
     }
 
     pub fn has_recorded_change(&self) -> bool {
-        !self.redo_keys.is_empty()
+        self.visual_numbers.is_some() || !self.redo_keys.is_empty()
     }
 }
 

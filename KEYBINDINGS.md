@@ -508,6 +508,10 @@ Moving the cursor cancels that restoration and counted replay history.
 | `J` / `gJ` | Join the selected lines with / without spaces, at least two |
 | `=` | Re-indent the selected lines |
 | `*` / `#` | Search forward / backward for the selected text |
+| `Ctrl+a` / `{n}Ctrl+a` | Add 1 (or count) to the first selected number on each line |
+| `Ctrl+x` / `{n}Ctrl+x` | Subtract 1 (or count) from the first selected number on each line |
+| `g Ctrl+a` / `{n}g Ctrl+a` | Add the count, twice the count, and so on, skipping lines without numbers |
+| `g Ctrl+x` / `{n}g Ctrl+x` | Subtract the count, twice the count, and so on, skipping lines without numbers |
 | `o` | Swap to other end of selection |
 | `O` | Swap to other corner in visual block mode |
 | `I` | Insert before the visual block on each selected line |
