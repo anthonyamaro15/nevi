@@ -261,4 +261,14 @@ pub(super) const INCREMENT_CASES: &[OracleCase] = &[
         initial_text: "1\n2\n3\n4\n",
         keys: "Vj<C-a>jj.gvd",
     },
+    OracleCase {
+        name: "undo after a numberless selection keeps the previous edit",
+        initial_text: "aaa\n12\n",
+        keys: "xV<C-a>u",
+    },
+    OracleCase {
+        name: "undo after dot on a numberless line keeps the original decrement",
+        initial_text: "5\nabc\n",
+        keys: "Vg<C-x>j.u",
+    },
 ];

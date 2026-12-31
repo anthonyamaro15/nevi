@@ -204,7 +204,8 @@ impl Editor {
         range: (usize, usize, usize, usize),
     ) {
         let mut delta = change.step;
-        self.map_visual_selection(change.mode, range, |line, from, to| {
+        // Vim saves the selection for undo even if it contains no number.
+        self.map_visual_selection(change.mode, range, true, |line, from, to| {
             let chars: Vec<char> = line.chars().collect();
             let mut number = add_to_number(&chars[from..=to], 0, delta)?;
             number.start += from;
@@ -240,6 +241,28 @@ mod tests {
         assert_eq!(editor.buffer().content(), "5\n");
         assert!(!editor.buffer().dirty);
         assert_eq!(editor.undo_stack.undo_count(), 0);
+    }
+
+    #[test]
+    fn undo_and_redo_of_a_numberless_selection_leave_the_buffer_clean() {
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("1\nabc\n");
+        editor.cursor.line = 1;
+        editor.buffer_mut().dirty = false;
+        let version = editor.buffer().version();
+
+        editor.enter_visual_line_mode();
+        editor.add_to_visual_numbers(1, false);
+        assert_eq!(editor.undo_stack.undo_count(), 1);
+        assert!(!editor.buffer().dirty);
+        editor.undo();
+        assert_eq!(editor.undo_stack.op_marks(), Some(((1, 0), (1, 0))));
+        assert_eq!(editor.undo_stack.redo_count(), 1);
+        assert!(!editor.buffer().dirty);
+        editor.redo();
+        assert_eq!(editor.undo_stack.undo_count(), 1);
+        assert_eq!(editor.buffer().version(), version);
+        assert!(!editor.buffer().dirty);
     }
 
     fn apply(line: &str, cursor: usize, delta: i64) -> Option<(String, usize)> {

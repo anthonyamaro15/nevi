@@ -90,6 +90,8 @@ pub struct UndoEntry {
     pub cursor_after: (usize, usize),
     /// Optional semantic cursor anchor used by Vim-compatible redo behavior.
     preferred_cursor_after: Option<(usize, usize)>,
+    /// Some operations save a range for undo even without a text change.
+    saved_lines: Option<(usize, usize)>,
 }
 
 impl UndoEntry {
@@ -99,6 +101,7 @@ impl UndoEntry {
             cursor_before: (cursor_line, cursor_col),
             cursor_after: (cursor_line, cursor_col),
             preferred_cursor_after: None,
+            saved_lines: None,
         }
     }
 
@@ -107,9 +110,9 @@ impl UndoEntry {
         self.changes.push(change);
     }
 
-    /// Check if this entry has any changes
+    /// Whether the group can be discarded.
     pub fn is_empty(&self) -> bool {
-        self.changes.is_empty()
+        self.changes.is_empty() && self.saved_lines.is_none()
     }
 
     /// Set the cursor position after all changes
@@ -125,6 +128,9 @@ impl UndoEntry {
     /// First and last buffer line this entry touches when undone (`undo`)
     /// or redone, for the `'[` and `']` marks Vim sets after u and Ctrl-r.
     pub fn touched_lines(&self, undo: bool) -> (usize, usize) {
+        if self.changes.is_empty() {
+            return self.saved_lines.unwrap_or_default();
+        }
         let mut first = usize::MAX;
         let mut last = 0;
         for change in &self.changes {
@@ -218,6 +224,13 @@ impl UndoStack {
         self.end_undo_group(cursor_line, cursor_col);
         self.current_entry = Some(UndoEntry::new(cursor_line, cursor_col));
         true
+    }
+
+    /// Keep this undo step without writing unchanged text back to the buffer.
+    pub(super) fn keep_empty_group(&mut self, first: usize, last: usize) {
+        if let Some(entry) = self.current_entry.as_mut() {
+            entry.saved_lines = Some((first, last));
+        }
     }
 
     /// End the current undo group (call after changes are done)

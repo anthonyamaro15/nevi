@@ -11699,7 +11699,8 @@ impl Editor {
     }
 
     fn map_visual_selection_chars(&mut self, map: impl Fn(char) -> String) {
-        self.map_visual_selection(self.mode, self.get_visual_range(), |line, from, to| {
+        let range = self.get_visual_range();
+        self.map_visual_selection(self.mode, range, false, |line, from, to| {
             Some(
                 line.chars()
                     .enumerate()
@@ -11721,6 +11722,7 @@ impl Editor {
         &mut self,
         mode: Mode,
         (start_line, start_col, end_line, end_col): (usize, usize, usize, usize),
+        keep_empty: bool,
         mut map: impl FnMut(&str, usize, usize) -> Option<String>,
     ) {
         let linewise = mode == Mode::VisualLine;
@@ -11770,6 +11772,9 @@ impl Editor {
             }
         }
 
+        if keep_empty && !changed {
+            self.undo_stack.keep_empty_group(start_line, end_line);
+        }
         self.undo_stack
             .end_undo_group(self.cursor.line, self.cursor.col);
         if changed {
