@@ -176,17 +176,20 @@ fn a_hung_up_tty_is_an_error_before_crossterm_reads_it() {
 #[cfg(unix)]
 #[test]
 fn the_hangup_probe_waits_out_a_quiet_tty_and_passes_input() {
+    use crate::terminal::session::ProbeStatus;
     use std::time::{Duration, Instant};
     let (reader, mut writer) = pipe();
     let probe = probe_on(reader);
 
     let start = Instant::now();
-    probe.check(Duration::from_millis(30)).unwrap();
+    let status = probe.check(Duration::from_millis(30)).unwrap();
+    assert_eq!(status, ProbeStatus::TimedOut);
     assert!(start.elapsed() >= Duration::from_millis(25));
 
     writer.write_all(b"x").unwrap();
     let start = Instant::now();
-    probe.check(Duration::from_secs(5)).unwrap();
+    let status = probe.check(Duration::from_secs(5)).unwrap();
+    assert_eq!(status, ProbeStatus::Ready);
     assert!(start.elapsed() < Duration::from_secs(1));
     assert!(probe.usable());
 }
@@ -199,4 +202,161 @@ fn a_tty_that_cannot_be_polled_turns_the_probe_off() {
 
     probe.check(std::time::Duration::ZERO).unwrap();
     assert!(!probe.usable());
+}
+
+#[cfg(unix)]
+mod interrupted_poll_tests {
+    use super::{SharedOutput, pipe, probe_on};
+    use crate::terminal::Terminal;
+    use std::cell::Cell;
+    use std::io;
+    use std::os::fd::IntoRawFd;
+    use std::sync::atomic::{AtomicI32, Ordering};
+    use std::sync::{Mutex, Once, mpsc};
+    use std::time::{Duration, Instant};
+
+    static SIGUSR1_LOCK: Mutex<()> = Mutex::new(());
+    static INSTALL_SIGUSR1: Once = Once::new();
+    /// Descriptor to close inside the SIGUSR1 handler so the pipe hangs up at
+    /// the exact instant `poll(2)` is interrupted with EINTR.
+    static CLOSE_ON_SIGUSR1: AtomicI32 = AtomicI32::new(-1);
+
+    extern "C" fn interrupt_poll_handler(_signal: libc::c_int) {
+        let fd = CLOSE_ON_SIGUSR1.swap(-1, Ordering::SeqCst);
+        if fd >= 0 {
+            // SAFETY: close(2) is async-signal-safe and `fd` is owned by the test.
+            unsafe {
+                libc::close(fd);
+            }
+        }
+    }
+
+    fn install_sigusr1_handler() {
+        INSTALL_SIGUSR1.call_once(|| unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction =
+                interrupt_poll_handler as extern "C" fn(libc::c_int) as libc::sighandler_t;
+            action.sa_flags = 0;
+            libc::sigemptyset(&mut action.sa_mask);
+            let rc = libc::sigaction(libc::SIGUSR1, &action, std::ptr::null_mut());
+            assert_eq!(rc, 0);
+        });
+    }
+
+    /// Sends SIGUSR1 to the thread calling `poll_key_with` once it finishes the
+    /// initial non-blocking `poll_events(0)` check and enters `probe.check`.
+    fn spawn_interrupter(
+        waiter: libc::pthread_t,
+    ) -> (mpsc::SyncSender<()>, std::thread::JoinHandle<()>) {
+        let (tx, rx) = mpsc::sync_channel::<()>(1);
+        let target = waiter as usize;
+        let handle = std::thread::spawn(move || {
+            if rx.recv().is_ok() {
+                std::thread::sleep(Duration::from_millis(40));
+                // SAFETY: `waiter` is still running until we join this thread.
+                unsafe {
+                    libc::pthread_kill(target as libc::pthread_t, libc::SIGUSR1);
+                }
+            }
+        });
+        (tx, handle)
+    }
+
+    #[test]
+    fn poll_key_skips_crossterm_when_a_signal_interrupts_the_wait_on_a_gone_tty() {
+        let _guard = SIGUSR1_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        install_sigusr1_handler();
+
+        let (reader, writer) = pipe();
+        let writer_fd = writer.into_raw_fd();
+        CLOSE_ON_SIGUSR1.store(writer_fd, Ordering::SeqCst);
+
+        let mut terminal = Terminal::new_for_test(Box::new(SharedOutput::default()));
+        terminal.hangup_probe = Some(probe_on(reader));
+
+        // SAFETY: pthread_self always returns the calling thread's handle.
+        let waiter = unsafe { libc::pthread_self() };
+        let (tx, handle) = spawn_interrupter(waiter);
+
+        let calls = Cell::new(0usize);
+        let start = Instant::now();
+        let result = terminal.poll_key_with(Duration::from_secs(5), |_| {
+            let n = calls.get() + 1;
+            calls.set(n);
+            if n == 1 {
+                let _ = tx.send(());
+            }
+            Ok(false)
+        });
+        handle.join().unwrap();
+
+        // Clean up if the handler never ran.
+        let remaining = CLOSE_ON_SIGUSR1.swap(-1, Ordering::SeqCst);
+        if remaining >= 0 {
+            unsafe {
+                libc::close(remaining);
+            }
+        }
+
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert!(
+            matches!(result, Ok(false)),
+            "expected Ok(false) on interrupted wait, got {result:?}"
+        );
+        assert_eq!(
+            calls.get(),
+            1,
+            "crossterm must not be polled after a signal interrupted the wait"
+        );
+
+        // On the next call, the hung-up tty is caught before crossterm is called.
+        let err = terminal
+            .poll_key_with(Duration::ZERO, |_| {
+                calls.set(calls.get() + 1);
+                Ok(false)
+            })
+            .unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<io::Error>().map(io::Error::kind),
+            Some(io::ErrorKind::BrokenPipe)
+        );
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn poll_key_wakes_on_signal_and_delivers_resize_on_the_next_poll() {
+        let _guard = SIGUSR1_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        install_sigusr1_handler();
+
+        let (reader, _writer) = pipe();
+        let mut terminal = Terminal::new_for_test(Box::new(SharedOutput::default()));
+        terminal.hangup_probe = Some(probe_on(reader));
+
+        let waiter = unsafe { libc::pthread_self() };
+        let (tx, handle) = spawn_interrupter(waiter);
+
+        let calls = Cell::new(0usize);
+        let start = Instant::now();
+        let first = terminal
+            .poll_key_with(Duration::from_secs(5), |_| {
+                let n = calls.get() + 1;
+                calls.set(n);
+                if n == 1 {
+                    let _ = tx.send(());
+                }
+                Ok(false)
+            })
+            .unwrap();
+        handle.join().unwrap();
+
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert!(!first);
+        assert_eq!(calls.get(), 1);
+
+        // A resize queued by SIGWINCH is returned immediately on the next pass.
+        let next = terminal
+            .poll_key_with(Duration::ZERO, |_| Ok(true))
+            .unwrap();
+        assert!(next);
+    }
 }

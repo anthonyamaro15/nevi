@@ -287,7 +287,7 @@ mod shutdown_signals {
     }
 }
 
-pub(super) use hangup::HangupProbe;
+pub(super) use hangup::{HangupProbe, ProbeStatus};
 
 #[cfg(unix)]
 mod hangup {
@@ -297,6 +297,16 @@ mod hangup {
     use std::os::fd::{AsRawFd, RawFd};
     use std::os::unix::fs::OpenOptionsExt;
     use std::time::Duration;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(in crate::terminal) enum ProbeStatus {
+        /// The tty is readable, or the probe is disabled.
+        Ready,
+        /// The wait elapsed without input or a hangup.
+        TimedOut,
+        /// A signal interrupted `poll(2)`, so the tty state was not checked.
+        Interrupted,
+    }
 
     /// Polls the tty crossterm reads from without reading it, to find out
     /// whether the terminal hung up before crossterm is asked for input.
@@ -336,11 +346,13 @@ mod hangup {
             self.usable.get()
         }
 
-        /// Wait up to `timeout` for input, a signal or a hangup. Only the
-        /// hangup is reported, as an error.
-        pub fn check(&self, timeout: Duration) -> io::Result<()> {
+        /// Wait up to `timeout` for input, a signal or a hangup. A hangup is
+        /// reported as an error; a signal interrupting `poll(2)` returns
+        /// `ProbeStatus::Interrupted` so callers do not ask crossterm to poll
+        /// a tty that may have hung up.
+        pub fn check(&self, timeout: Duration) -> io::Result<ProbeStatus> {
             if !self.usable() {
-                return Ok(());
+                return Ok(ProbeStatus::Ready);
             }
             let mut poll_fd = libc::pollfd {
                 fd: self.fd,
@@ -349,13 +361,17 @@ mod hangup {
             };
             let millis = timeout.as_millis().min(libc::c_int::MAX as u128) as libc::c_int;
             // SAFETY: one valid pollfd, and the count says so.
-            if unsafe { libc::poll(&mut poll_fd, 1, millis) } <= 0 {
-                // Timeout, or a signal such as SIGWINCH or SIGHUP arrived.
-                return Ok(());
+            let ready = unsafe { libc::poll(&mut poll_fd, 1, millis) };
+            if ready < 0 {
+                // Interrupted by a signal such as SIGHUP, SIGTERM or SIGWINCH.
+                return Ok(ProbeStatus::Interrupted);
+            }
+            if ready == 0 {
+                return Ok(ProbeStatus::TimedOut);
             }
             if poll_fd.revents & libc::POLLNVAL != 0 {
                 self.usable.set(false);
-                return Ok(());
+                return Ok(ProbeStatus::Ready);
             }
             if poll_fd.revents & (libc::POLLHUP | libc::POLLERR) != 0 {
                 return Err(io::Error::new(
@@ -363,7 +379,7 @@ mod hangup {
                     "the terminal hung up",
                 ));
             }
-            Ok(())
+            Ok(ProbeStatus::Ready)
         }
     }
 }
@@ -372,6 +388,14 @@ mod hangup {
 mod hangup {
     use std::io;
     use std::time::Duration;
+
+    #[allow(dead_code)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(in crate::terminal) enum ProbeStatus {
+        Ready,
+        TimedOut,
+        Interrupted,
+    }
 
     pub struct HangupProbe;
 
@@ -384,8 +408,8 @@ mod hangup {
             false
         }
 
-        pub fn check(&self, _timeout: Duration) -> io::Result<()> {
-            Ok(())
+        pub fn check(&self, _timeout: Duration) -> io::Result<ProbeStatus> {
+            Ok(ProbeStatus::Ready)
         }
     }
 }

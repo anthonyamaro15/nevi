@@ -57,6 +57,7 @@
 
 ### Fixed
 
+- Nevi no longer stays running at full CPU when the terminal or tmux pane that launched it directly (for example `exec nevi`) closes. (#583)
 - A go to definition, declaration, implementation or references jump into a file that cannot be opened (no read permission, not valid UTF-8) now shows an error and leaves the buffer, cursor and jump list as they were. Before, go to definition exited Nevi, and a references jump moved the cursor in the buffer that was already open. A definition inside the current file now only moves the cursor. (#534)
 - `nevi a.rs b.rs` now opens both files in order and shows the first one. Use `--` to open names like `view`, `-draft` or `+10` literally. A path that can't be opened, such as a folder matched by `nevi *`, is skipped and named in the status line. Unknown options, unsupported `+N` line jumps and extra arguments to `nevi view` now give a usage error. (#540)
 - `K` no longer shows the docs of the wrong word when the language server answers slowly. The popup opens only if the cursor is still on the word you asked about and the file has not changed since. An answer that comes too late leaves an open popup as it is, so after `KwK` a late answer for the first word no longer replaces or closes the popup of the second one. (#578)
