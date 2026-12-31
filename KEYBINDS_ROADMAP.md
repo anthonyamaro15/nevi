@@ -4,7 +4,7 @@ Nevi aims for full vim/neovim keybind compatibility. Defaults follow Neovim, and
 keybinds are configurable — sensible defaults out of the box, overridable to your
 own taste.
 
-**Status: 415 keybinds implemented, 112 planned Vim/Neovim parity defaults.**
+**Status: 418 keybinds implemented, 109 planned Vim/Neovim parity defaults.**
 
 The Status line above is the hand-maintained source that the parity report
 reads to build [PARITY.md](PARITY.md). When a planned keybind lands, remove it
@@ -43,8 +43,8 @@ immediately. The ones most hands reach for first:
 1. Ranges on the command line, starting with `:` from visual mode
    (`:'<,'>s/a/b/`) and `:{range}s`. One range parser unlocks most of the
    [line commands](#ranges-and-line-commands) below.
-2. The named keys: `Home`, `End`, `PageUp`, `PageDown` and `Del` in insert
-   mode, and `Backspace` in normal mode. People who are new to Vim press
+2. The named keys: `PageUp` and `PageDown` in insert mode, and `Backspace` in
+   normal mode. People who are new to Vim press
    these first.
 3. `gq` / `gw`.
 4. The small keys that are still missing. Each is a small, self-contained
@@ -81,9 +81,7 @@ immediately. The ones most hands reach for first:
 
 | Keybind | Planned behavior |
 |---------|------------------|
-| `Home` / `End` | Move to the start / end of the line |
 | `PageUp` / `PageDown` | Move one screen up / down |
-| `Del` | Delete the character under the cursor |
 | `Insert` | Switch between insert and replace mode |
 | `Ctrl+h` | Delete the character before the cursor, same as `Backspace` |
 | `Ctrl+j` | Start a new line, same as `Enter` |

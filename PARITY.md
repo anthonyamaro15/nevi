@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **415 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **267 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 226 verified against real Neovim (v0.11.3) by the Vim oracle
+- **418 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **109 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **270 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 229 verified against real Neovim (v0.11.3) by the Vim oracle
   - 40 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **942 oracle cases**: motions (186), editing (309), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (29), search (83), text-objects (41), undo-redo (2), viewport (17), visual (114)
+- **953 oracle cases**: motions (186), editing (320), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (29), search (83), text-objects (41), undo-redo (2), viewport (17), visual (114)
 - **0 tracked coverage gaps**
-- **286 of 515 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **286 of 517 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -149,6 +149,9 @@ claim protection.
 | `".` | Last inserted text register | `last inserted text register` |
 | `<C-[>` | Exit insert mode | `ctrl-bracket exits insert like escape` |
 | `Backspace` | Delete character before cursor in insert | `insert backspace deletes typed chars` |
+| `<Del>` | Delete character under cursor, or join the next line at the end of a line | `insert Del deletes the character under the cursor` |
+| `<Home>` | Move to start of line in insert | `insert Home moves to the start of the line` |
+| `<End>` | Move past end of line in insert | `insert End moves past the end of the line` |
 | `<C-w>` | Delete word before cursor in insert | `insert ctrl-w deletes word before cursor` |
 | `<C-a>` | Insert previously inserted text | `insert ctrl-a repeats last inserted text` |
 | `Ctrl+r {reg}` | Insert register contents | `insert ctrl-r pastes named register` |
@@ -330,7 +333,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>229 untracked rows</summary>
+<summary>231 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -354,6 +357,8 @@ rows may already be covered compositionally.)
 | `` `{A-Z} `` | Jump to exact position of global mark |
 | `:Macros` | Open all recorded macros as notation in a read-only `[macros]` buffer |
 | `:MacroEdit {a-z}` | Edit one register's notation in a `[macro-{register}]` scratch buffer; `:w` applies it back to the register (empty content clears it) |
+| `Del` | Delete character under cursor, or join the next line at the end of a line |
+| `Home` / `End` | Move to the start / past the end of the line |
 | `Ctrl+t` | Increase indent of current line |
 | `Ctrl+v {key}` or `Ctrl+q {key}` | Insert the next key literally (e.g. `Ctrl+v` `Ctrl+y` inserts the `0x19` control character, `Ctrl+v` `Tab` a real tab) |
 | `Ctrl+l` | Accept visible Copilot suggestion |
