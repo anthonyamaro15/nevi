@@ -3472,27 +3472,31 @@ impl Editor {
     /// Update git diff for the current buffer, synchronously. Edits go
     /// through request_git_diff instead, which diffs on a background thread.
     pub fn update_git_diff(&mut self) {
+        self.update_git_diff_for_buffer(self.current_buffer_idx);
+    }
+
+    fn update_git_diff_for_buffer(&mut self, buffer_idx: usize) {
         let Some(repo) = &self.git_repo else { return };
+        let buffer = &self.buffers[buffer_idx];
 
         // This reads HEAD fresh, so HEAD may have moved without a focus
         // change (a commit from another tmux pane). Drop the cached HEAD
         // text too, or the next background diff would bring back signs
         // against the old HEAD.
-        if let Some(path) = self.buffers[self.current_buffer_idx].path.as_ref() {
+        if let Some(path) = buffer.path.as_ref() {
             self.git_head_cache.remove(path.to_string_lossy().as_ref());
         }
 
-        if let Some((path, diff)) = Self::git_diff_for_buffer(repo, self.buffer()) {
+        if let Some((path, diff)) = Self::git_diff_for_buffer(repo, buffer) {
             // Mark this version as done so the main loop does not diff it
             // again, and so older in-flight results are dropped.
-            let version = self.buffer().version();
+            let version = buffer.version();
             self.git_diff_requested.insert(path.clone(), version);
             self.set_git_diff(path, diff);
-        } else if let Some(path) = self.buffer().path.as_ref() {
+        } else if let Some(path) = buffer.path.as_ref() {
             // File not tracked by git or new file - clear any existing diff
             let key = path.to_string_lossy().to_string();
-            let buffer_idx = Some(self.current_buffer_idx);
-            self.with_sign_column_repaint(buffer_idx, |editor| {
+            self.with_sign_column_repaint(Some(buffer_idx), |editor| {
                 editor.git_diffs.remove(&key);
             });
         }
@@ -17273,6 +17277,88 @@ six
         editor.init_git();
         editor.open_file(path.clone()).expect("open file");
         (tmp, path, editor)
+    }
+
+    fn modified_git_buffers() -> (super::save_test_support::Fixture, Editor, [PathBuf; 3]) {
+        let fixture = super::save_test_support::Fixture::new();
+        let root = crate::paths::canonicalize(&fixture.0).unwrap();
+        let repo = git2::Repository::init(&root).unwrap();
+        let paths = ["a.md", "b.md", "c.md"].map(|name| {
+            fixture.file(name, "old\n");
+            commit_file(&repo, Path::new(name), "initial");
+            root.join(name)
+        });
+        let mut editor = Editor::default();
+        editor.set_project_root(root);
+        editor.init_git();
+        for path in &paths {
+            editor.open_file(path.clone()).unwrap();
+            editor.replace_buffer_content("new\n");
+        }
+        (fixture, editor, paths)
+    }
+
+    #[test]
+    fn write_all_refreshes_git_once_for_three_buffers() {
+        let (_fixture, mut editor, paths) = modified_git_buffers();
+        let before = editor.git_status_generation;
+        editor
+            .begin_save_all(super::WriteOptions {
+                force: false,
+                format: None,
+            })
+            .unwrap();
+        assert_eq!(editor.git_status_generation, before + 1);
+        for path in paths {
+            assert_eq!(
+                editor.git_status_for_line_in_file(&path, 0),
+                Some(crate::git::GitLineStatus::Modified)
+            );
+        }
+    }
+
+    #[test]
+    fn write_all_refreshes_git_for_completed_writes_on_error() {
+        let (_fixture, mut editor, paths) = modified_git_buffers();
+        let before = editor.git_status_generation;
+        editor
+            .begin_save_all(super::WriteOptions {
+                force: false,
+                format: Some(super::FormatPolicy::ExternalThenLsp),
+            })
+            .unwrap();
+        let first = editor.take_format_request().unwrap();
+        editor.skip_format_request(first.token).unwrap();
+        assert_eq!(editor.take_written_paths(), [paths[0].clone()]);
+        assert_eq!(editor.git_status_generation, before);
+
+        let second = editor.take_format_request().unwrap();
+        editor.buffers[1].set_read_only(true);
+        assert!(editor.skip_format_request(second.token).is_err());
+        assert_eq!(editor.git_status_generation, before + 1);
+        assert_eq!(
+            editor.git_status_for_line_in_file(&paths[0], 0),
+            Some(crate::git::GitLineStatus::Modified)
+        );
+        assert_eq!(editor.git_status_for_line_in_file(&paths[1], 0), None);
+    }
+
+    #[test]
+    fn write_current_refreshes_git_for_only_the_current_buffer() {
+        let (_fixture, mut editor, paths) = modified_git_buffers();
+        let before = editor.git_status_generation;
+        editor
+            .begin_save_current(super::WriteOptions {
+                force: false,
+                format: None,
+            })
+            .unwrap();
+        assert_eq!(editor.git_status_generation, before + 1);
+        assert_eq!(
+            editor.git_status_for_line(0),
+            Some(crate::git::GitLineStatus::Modified)
+        );
+        assert_eq!(editor.git_status_for_line_in_file(&paths[0], 0), None);
     }
 
     #[test]
