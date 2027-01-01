@@ -11,6 +11,10 @@
 //! - ~/.local/share/nvim/site/pack/packer/start/copilot.lua/copilot/js/ (packer)
 //! - ~/.vscode/extensions/github.copilot-*/dist/language-server.js (VSCode)
 //!
+//! On Windows the plugin paths are also searched under Neovim's data folder,
+//! %LOCALAPPDATA%\nvim-data (%XDG_DATA_HOME%\nvim-data when set), and under
+//! ~/vimfiles/plugged (vim-plug for Vim), before the VSCode extension.
+//!
 //! Users can also specify the path manually in config.
 
 pub mod auth;
@@ -745,6 +749,21 @@ impl CopilotManager {
             }
         }
 
+        // Neovim on Windows keeps plugins under %LOCALAPPDATA%\nvim-data, not
+        // ~/.local/share/nvim, and Vim's vim-plug uses ~/vimfiles.
+        #[cfg(windows)]
+        {
+            let local_app_data = dirs::data_local_dir();
+            let xdg_data_home = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+            if let Some(path) = windows::find_plugin_server(
+                local_app_data.as_deref(),
+                &home,
+                xdg_data_home.as_deref(),
+            ) {
+                return Ok(path.to_string_lossy().to_string());
+            }
+        }
+
         // Try VSCode extension (glob for version)
         let vscode_ext = home.join(".vscode/extensions");
         if vscode_ext.is_dir() {
@@ -783,7 +802,7 @@ impl Drop for CopilotManager {
 mod windows {
     use crate::command_resolver::windows::resolve_command_path_with;
     use std::ffi::OsStr;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     /// A configured `node_path` the lookup can find, given as a name on
     /// `PATH` or as a path with or without its extension. One it cannot
@@ -796,6 +815,62 @@ mod windows {
     ) -> Option<PathBuf> {
         resolve_command_path_with(configured, path_var, pathext)
             .or_else(|| resolve_command_path_with("node", path_var, pathext))
+    }
+
+    /// The Windows homes of the plugin installs `find_server` looks for off
+    /// Windows, in the same order. Neovim's `stdpath('data')` there is
+    /// `nvim-data` under `XDG_DATA_HOME` when it is set and not empty, else
+    /// under local app data (`%LOCALAPPDATA%`), else under
+    /// `~/AppData/Local`. Vim's vim-plug uses `~/vimfiles/plugged`.
+    pub(super) fn plugin_server_candidates(
+        local_app_data: Option<&Path>,
+        home: &Path,
+        xdg_data_home: Option<&Path>,
+    ) -> Vec<PathBuf> {
+        let nvim_data = xdg_data_home
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .or(local_app_data)
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| home.join("AppData").join("Local"))
+            .join("nvim-data");
+        let under = |base: &Path, relative: &str| -> PathBuf {
+            relative
+                .split('/')
+                .fold(base.to_path_buf(), |path, part| path.join(part))
+        };
+        vec![
+            // lazy.nvim
+            under(
+                &nvim_data,
+                "lazy/copilot.lua/copilot/dist/language-server.js",
+            ),
+            under(&nvim_data, "lazy/copilot.lua/copilot/js/language-server.js"),
+            // packer
+            under(
+                &nvim_data,
+                "site/pack/packer/start/copilot.lua/copilot/dist/language-server.js",
+            ),
+            // vim-plug, Vim then Neovim
+            under(
+                home,
+                "vimfiles/plugged/copilot.vim/copilot/dist/language-server.js",
+            ),
+            under(
+                &nvim_data,
+                "plugged/copilot.vim/copilot/dist/language-server.js",
+            ),
+        ]
+    }
+
+    /// The first of `plugin_server_candidates` that exists.
+    pub(super) fn find_plugin_server(
+        local_app_data: Option<&Path>,
+        home: &Path,
+        xdg_data_home: Option<&Path>,
+    ) -> Option<PathBuf> {
+        plugin_server_candidates(local_app_data, home, xdg_data_home)
+            .into_iter()
+            .find(|path| path.exists())
     }
 }
 
@@ -847,7 +922,7 @@ mod tests {
     /// default, so no test reads or touches the process environment.
     #[cfg(windows)]
     mod windows_tests {
-        use super::super::windows::resolve_node;
+        use super::super::windows::{find_plugin_server, plugin_server_candidates, resolve_node};
         use super::*;
         use std::ffi::{OsStr, OsString};
         use std::fs;
@@ -1030,6 +1105,159 @@ mod tests {
             let _ = fs::remove_dir_all(&root);
             assert_eq!(node, bin.join("node.cmd").to_string_lossy());
             assert_eq!(output.trim_end(), format!("[{server}] [--stdio]"));
+        }
+
+        // Temp dirs stand in for local app data and the home folder, so the
+        // server lookups below never see a real install.
+        const LAZY_DIST: &str = "nvim-data/lazy/copilot.lua/copilot/dist/language-server.js";
+        const LAZY_JS: &str = "nvim-data/lazy/copilot.lua/copilot/js/language-server.js";
+        const PACKER: &str =
+            "nvim-data/site/pack/packer/start/copilot.lua/copilot/dist/language-server.js";
+        const VIM_PLUG_VIM: &str = "vimfiles/plugged/copilot.vim/copilot/dist/language-server.js";
+        const VIM_PLUG_NVIM: &str = "nvim-data/plugged/copilot.vim/copilot/dist/language-server.js";
+
+        fn under(base: &Path, relative: &str) -> PathBuf {
+            relative
+                .split('/')
+                .fold(base.to_path_buf(), |path, part| path.join(part))
+        }
+
+        struct PluginDirs {
+            root: PathBuf,
+            local_app_data: PathBuf,
+            home: PathBuf,
+        }
+
+        impl PluginDirs {
+            fn new(test_name: &str) -> Self {
+                let root = temp_root(test_name);
+                let local_app_data = root.join("AppData").join("Local");
+                let home = root.join("home");
+                fs::create_dir_all(&local_app_data).expect("create local app data");
+                fs::create_dir_all(&home).expect("create home");
+                Self {
+                    root,
+                    local_app_data,
+                    home,
+                }
+            }
+
+            /// Where `relative` lives: vim-plug for Vim under the home
+            /// folder, everything else under local app data.
+            fn path_of(&self, relative: &str) -> PathBuf {
+                let base = if relative.starts_with("vimfiles/") {
+                    &self.home
+                } else {
+                    &self.local_app_data
+                };
+                under(base, relative)
+            }
+
+            fn install(&self, relative: &str) -> PathBuf {
+                let path = self.path_of(relative);
+                touch(&path);
+                path
+            }
+
+            fn find(&self) -> Option<PathBuf> {
+                find_plugin_server(Some(&self.local_app_data), &self.home, None)
+            }
+        }
+
+        impl Drop for PluginDirs {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.root);
+            }
+        }
+
+        #[test]
+        fn each_neovim_and_vim_plugin_install_is_found() {
+            for (index, relative) in [LAZY_DIST, LAZY_JS, PACKER, VIM_PLUG_VIM, VIM_PLUG_NVIM]
+                .into_iter()
+                .enumerate()
+            {
+                let tree = PluginDirs::new(&format!("copilot-server-layout-{index}"));
+                let installed = tree.install(relative);
+
+                assert_eq!(tree.find(), Some(installed), "{relative}");
+            }
+        }
+
+        #[test]
+        fn candidates_follow_the_order_of_the_unix_list() {
+            let tree = PluginDirs::new("copilot-server-candidates");
+
+            let candidates = plugin_server_candidates(Some(&tree.local_app_data), &tree.home, None);
+
+            let expected: Vec<PathBuf> = [LAZY_DIST, LAZY_JS, PACKER, VIM_PLUG_VIM, VIM_PLUG_NVIM]
+                .into_iter()
+                .map(|relative| tree.path_of(relative))
+                .collect();
+            assert_eq!(candidates, expected);
+        }
+
+        #[test]
+        fn earlier_install_wins_when_two_exist() {
+            for (index, (earlier, later)) in [
+                (LAZY_DIST, LAZY_JS),
+                (LAZY_JS, PACKER),
+                (PACKER, VIM_PLUG_VIM),
+                (VIM_PLUG_VIM, VIM_PLUG_NVIM),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let tree = PluginDirs::new(&format!("copilot-server-order-{index}"));
+                // The later one is written first, so creation order cannot
+                // decide the result.
+                tree.install(later);
+                let expected = tree.install(earlier);
+
+                assert_eq!(tree.find(), Some(expected), "{earlier} before {later}");
+            }
+        }
+
+        #[test]
+        fn xdg_data_home_replaces_local_app_data_as_the_neovim_data_root() {
+            let tree = PluginDirs::new("copilot-server-xdg");
+            let xdg = tree.root.join("xdg");
+            tree.install(LAZY_DIST);
+            let under_xdg = under(&xdg, PACKER);
+            touch(&under_xdg);
+
+            let with_xdg = find_plugin_server(Some(&tree.local_app_data), &tree.home, Some(&xdg));
+            let with_empty_xdg =
+                find_plugin_server(Some(&tree.local_app_data), &tree.home, Some(Path::new("")));
+
+            assert_eq!(with_xdg, Some(under_xdg));
+            assert_eq!(with_empty_xdg, Some(tree.path_of(LAZY_DIST)));
+        }
+
+        #[test]
+        fn without_local_app_data_neovim_data_is_under_the_home_folder() {
+            let tree = PluginDirs::new("copilot-server-no-local-app-data");
+            let installed = under(&tree.home.join("AppData").join("Local"), LAZY_DIST);
+            touch(&installed);
+
+            assert_eq!(find_plugin_server(None, &tree.home, None), Some(installed));
+        }
+
+        #[test]
+        fn nothing_installed_finds_no_server() {
+            let tree = PluginDirs::new("copilot-server-none");
+            // A plugin folder without the server in it is not an install.
+            fs::create_dir_all(under(
+                &tree.local_app_data,
+                "nvim-data/lazy/copilot.lua/copilot",
+            ))
+            .expect("create plugin folder");
+
+            assert_eq!(tree.find(), None);
+            assert!(
+                plugin_server_candidates(Some(&tree.local_app_data), &tree.home, None)
+                    .iter()
+                    .all(|path| !path.exists())
+            );
         }
     }
 }
