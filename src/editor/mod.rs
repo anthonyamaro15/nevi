@@ -7662,18 +7662,15 @@ impl Editor {
 
     /// Reload the current file
     pub fn reload(&mut self) -> anyhow::Result<()> {
-        if let Some(path) = self.buffers[self.current_buffer_idx].path.clone() {
-            self.buffers[self.current_buffer_idx] = Buffer::from_file(path)?;
-            self.cursor = Cursor::default();
-            self.viewport_offset = 0;
-            self.h_offset = 0;
-            self.reset_current_undo_stack();
-            self.parse_current_buffer();
-            self.set_status("File reloaded");
-            Ok(())
-        } else {
-            anyhow::bail!("No file to reload")
-        }
+        let buffer = self.buffer_mut();
+        *buffer = buffer.reopened()?;
+        self.cursor = Cursor::default();
+        self.viewport_offset = 0;
+        self.h_offset = 0;
+        self.reset_current_undo_stack();
+        self.parse_current_buffer();
+        self.set_status("File reloaded");
+        Ok(())
     }
 
     /// Check for external changes to open buffers and reload if safe
