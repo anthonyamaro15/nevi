@@ -12031,7 +12031,17 @@ impl Editor {
         let line_content: String = buffer.line(line)?.chars().collect();
         let chars: Vec<char> = line_content.chars().collect();
 
+        let on_close = chars.get(col) == Some(&close);
+        let escaped = |chars: &[char], i: usize| {
+            on_close
+                && (chars[i] == open || chars[i] == close || chars[i] == '"')
+                && chars[..i].iter().rev().take_while(|&&c| c == '\\').count() % 2 == 1
+        };
+
         for i in (0..(col + 1).min(chars.len())).rev() {
+            if escaped(&chars, i) {
+                continue;
+            }
             if chars[i] == close && i != col {
                 depth += 1;
             } else if chars[i] == open {
@@ -12049,6 +12059,9 @@ impl Editor {
                 let line_content: String = buffer.line(l)?.chars().collect();
                 let chars: Vec<char> = line_content.chars().collect();
                 for i in (0..chars.len()).rev() {
+                    if escaped(&chars, i) {
+                        continue;
+                    }
                     if chars[i] == close {
                         depth += 1;
                     } else if chars[i] == open {
@@ -12084,7 +12097,27 @@ impl Editor {
                 0
             };
 
+            // From a closing bracket, ignore quoted text only on the forward search.
+            let literal = |i: usize| {
+                on_close && i > 0 && chars[i - 1] == '\'' && chars.get(i + 1) == Some(&'\'')
+            };
+            let balanced_quotes = on_close
+                && (0..chars.len())
+                    .filter(|&i| chars[i] == '"' && !escaped(&chars, i) && !literal(i))
+                    .count()
+                    % 2
+                    == 0;
+            let mut quoted = false;
             for i in start_col..chars.len() {
+                if escaped(&chars, i) || literal(i) {
+                    continue;
+                }
+                if balanced_quotes && chars[i] == '"' {
+                    quoted = !quoted;
+                }
+                if quoted {
+                    continue;
+                }
                 if chars[i] == open {
                     depth += 1;
                 } else if chars[i] == close {

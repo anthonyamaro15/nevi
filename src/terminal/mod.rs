@@ -23074,6 +23074,14 @@ mod tests {
             ("a(b(c)d)e\n", "f)cs)]", "a(b[c]d)e\n"),
             ("a(b(c\n)d)e\n", "j0cs)]", "a(b[c\n]d)e\n"),
             ("(a(b)c)\n", "$ds)", "a(b)c\n"),
+            ("\\[Println]\n", "$ds]", "\\[Println]\n"),
+            ("(x\\)\n", "$ds)", "(x\\)\n"),
+            ("(x\\\\)\n", "$ds)", "x\\\\\n"),
+            ("((x\\)y))\n", "f)cs)]", "([x\\)y])\n"),
+            ("(a\\(\nb)\n", "G$ds)", "a\\(\nb\n"),
+            ("(\")\")\n", "f)ds)", "\")\"\n"),
+            ("(\")\")\n", "$ds)", "(\")\")\n"),
+            ("(')')\n", "f)ds)", "')'\n"),
         ] {
             let mut editor = Editor::default();
             editor.replace_buffer_content(text);
