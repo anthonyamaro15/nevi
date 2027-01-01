@@ -12032,7 +12032,7 @@ impl Editor {
         let chars: Vec<char> = line_content.chars().collect();
 
         for i in (0..(col + 1).min(chars.len())).rev() {
-            if chars[i] == close {
+            if chars[i] == close && i != col {
                 depth += 1;
             } else if chars[i] == open {
                 if depth == 0 {
