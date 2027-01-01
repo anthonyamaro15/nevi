@@ -11624,9 +11624,16 @@ impl Editor {
     /// Case transformation on current line (guu, gUU, g~~)
     pub fn case_line(&mut self, op: CaseOperator, count: usize) {
         let start_line = self.cursor.line;
-        let buffer = &self.buffers[self.current_buffer_idx];
-        let end_line =
-            (start_line + count.saturating_sub(1)).min(buffer.len_lines().saturating_sub(1));
+        let Some((end_line, end_col)) = apply_motion(
+            self.buffer(),
+            Motion::LinewiseFirstNonBlank,
+            start_line,
+            self.cursor.col,
+            count,
+            self.text_rows(),
+        ) else {
+            return;
+        };
 
         self.begin_change();
 
@@ -11676,9 +11683,10 @@ impl Editor {
             .end_undo_group(self.cursor.line, self.cursor.col);
         self.mark_buffer_modified(self.current_buffer_idx);
 
-        // Move cursor to first non-blank of start line
-        self.cursor.line = start_line;
-        self.cursor.col = self.find_first_non_blank(start_line);
+        // Vim leaves the cursor at the earlier end of the linewise motion.
+        if end_line == start_line {
+            self.cursor.col = self.cursor.col.min(end_col);
+        }
         self.clamp_cursor();
     }
 

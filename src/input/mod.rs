@@ -541,6 +541,14 @@ impl InputState {
 
         // Handle partial sequences first (like "gg")
         if let Some(partial) = self.partial_key.take() {
+            // gUgU works like gUU. A different case operator cancels the first.
+            if let ('g', Some(case_op), KeyCode::Char('u' | 'U' | '~')) =
+                (partial, self.pending_case_operator, key.code)
+            {
+                if self.pending_operator.is_none() && !self.pending_comment {
+                    return self.handle_case_motion(case_op, key, count);
+                }
+            }
             return self.handle_partial_sequence(partial, key, count);
         }
 

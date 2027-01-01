@@ -537,6 +537,36 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         keys: "dgUt;0",
     },
     OracleCase {
+        name: "mixed case operators cancel before a find",
+        initial_text: "abX;CdE\n",
+        keys: "gUguf;0",
+    },
+    OracleCase {
+        name: "repeated uppercase keeps the column for a following find",
+        initial_text: "  abX;CdE\n",
+        keys: "0gUgUf ",
+    },
+    OracleCase {
+        name: "a pending delete prevents repeated uppercase",
+        initial_text: "abX;CdE\n",
+        keys: "dgUgU<Esc>",
+    },
+    OracleCase {
+        name: "a pending comment prevents repeated uppercase",
+        initial_text: "abX;CdE\n",
+        keys: "gcgUgU<Esc>",
+    },
+    OracleCase {
+        name: "counted lowercase keeps the column across lines",
+        initial_text: "ABC\nDEF\n",
+        keys: "$2gugu",
+    },
+    OracleCase {
+        name: "counted toggle on the last line cancels",
+        initial_text: "abX;CdE\n",
+        keys: "2g~g~",
+    },
+    OracleCase {
         name: "uppercase entire line",
         initial_text: "hello World\nnext\n",
         keys: "gUU",
