@@ -562,6 +562,11 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         keys: "$2gugu",
     },
     OracleCase {
+        name: "repeated toggle returns to the first nonblank from the end of the line",
+        initial_text: "  abX;CdE\n",
+        keys: "$g~g~",
+    },
+    OracleCase {
         name: "counted toggle on the last line cancels",
         initial_text: "abX;CdE\n",
         keys: "2g~g~",
