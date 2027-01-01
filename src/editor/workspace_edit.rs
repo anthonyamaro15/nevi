@@ -87,6 +87,14 @@ impl Editor {
         &mut self,
         edits: &[(String, Vec<TextEdit>)],
     ) -> WorkspaceEditOutcome {
+        self.apply_workspace_edit_inner(edits, false)
+    }
+
+    pub(super) fn apply_workspace_edit_inner(
+        &mut self,
+        edits: &[(String, Vec<TextEdit>)],
+        follow_cursor: bool,
+    ) -> WorkspaceEditOutcome {
         let mut outcome = WorkspaceEditOutcome::default();
         let mut other_buffers: Vec<usize> = Vec::new();
 
@@ -117,7 +125,18 @@ impl Editor {
                         &filtered
                     };
                     if !edits.is_empty() {
+                        let cursor = (follow_cursor && idx == self.current_buffer_idx).then(|| {
+                            self.follow_edits(
+                                (self.cursor.line, self.cursor.col),
+                                &from_the_end(edits),
+                            )
+                        });
                         self.apply_text_edits_to_buffer(idx, edits);
+                        if let Some(position) = cursor {
+                            (self.cursor.line, self.cursor.col) = position;
+                            self.clamp_cursor();
+                            self.scroll_to_cursor();
+                        }
                         if idx == self.current_buffer_idx {
                             outcome.current_buffer_changed = true;
                         } else if !other_buffers.contains(&idx) {
@@ -167,16 +186,11 @@ impl Editor {
             }
         }
         let current_edits = from_the_end(&current_edits);
-        let follow = |line: usize, col: usize| {
-            current_edits.iter().fold((line, col), |position, edit| {
-                match self.text_edit_buffer_range(edit) {
-                    (_, end) if position < end => position,
-                    _ => self.position_after_text_edit(position, edit),
-                }
-            })
-        };
-        let cursor = follow(self.cursor.line, self.cursor.col);
-        let anchor = follow(self.visual.anchor_line, self.visual.anchor_col);
+        let cursor = self.follow_edits((self.cursor.line, self.cursor.col), &current_edits);
+        let anchor = self.follow_edits(
+            (self.visual.anchor_line, self.visual.anchor_col),
+            &current_edits,
+        );
 
         let outcome = self.apply_workspace_edit(edits);
 
@@ -195,6 +209,15 @@ impl Editor {
             self.begin_change();
         }
         Ok(outcome)
+    }
+
+    fn follow_edits(&self, position: (usize, usize), edits: &[&TextEdit]) -> (usize, usize) {
+        edits.iter().fold(position, |position, edit| {
+            match self.text_edit_buffer_range(edit) {
+                (_, end) if position < end => position,
+                _ => self.position_after_text_edit(position, edit),
+            }
+        })
     }
 
     /// Whether all of a server's edits to one file can be applied; returns
