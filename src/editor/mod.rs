@@ -16592,22 +16592,30 @@ six
             end_col: 8,
             new_text: "\n\t\"bytes\"".to_string(),
         };
-        editor.show_code_actions_picker(vec![code_action(
+        let action = code_action(
             "Add import",
             vec![(crate::lsp::path_to_uri(&path), vec![import])],
-        )]);
+        );
+        let x = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
+        editor.show_code_actions_picker(vec![action.clone()]);
         editor.apply_selected_code_action().expect("status");
 
         assert_eq!((editor.cursor.line, editor.cursor.col), (9, 1));
         assert!(editor.cursor.line < editor.viewport_offset + editor.text_rows());
         let edited = editor.buffer().content();
-        let x = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
         crate::terminal::handle_key(&mut editor, x);
         assert_eq!(editor.buffer().content(), edited.replace("bytes.", "ytes."));
         editor.undo();
         assert_eq!(editor.buffer().content(), edited);
         editor.undo();
         assert_eq!(editor.buffer().content(), original);
+
+        editor.enter_visual_mode();
+        editor.cursor.col = 5;
+        editor.show_code_actions_picker(vec![action]);
+        editor.apply_selected_code_action().expect("status");
+        crate::terminal::handle_key(&mut editor, x);
+        assert_eq!(editor.buffer().content(), edited.replace("bytes.", "."));
         std::fs::remove_dir_all(tmp).unwrap();
     }
 
@@ -16671,6 +16679,7 @@ six
         editor.open_file(other.clone()).expect("open other");
         let other_idx = editor.buffer_index_for_path(&other).expect("other is open");
         editor.open_file(current.clone()).expect("open current");
+        editor.cursor.col = 1;
         editor.show_code_actions_picker(vec![code_action(
             "Move symbol",
             vec![
@@ -16691,7 +16700,7 @@ six
                         start_col: 0,
                         end_line: 0,
                         end_col: 1,
-                        new_text: "Q".to_string(),
+                        new_text: "Q\n".to_string(),
                     }],
                 ),
             ],
@@ -16704,8 +16713,9 @@ six
             "Applied 'Move symbol' (2 edits in 2 file(s)), 1 other buffer(s) unsaved (:wa)"
         );
         assert_eq!(editor.buffer().content(), "Abc\n");
+        assert_eq!((editor.cursor.line, editor.cursor.col), (0, 1));
         assert!(editor.switch_to_buffer(other_idx));
-        assert_eq!(editor.buffer().content(), "Qyz\n");
+        assert_eq!(editor.buffer().content(), "Q\nyz\n");
         assert_eq!(std::fs::read_to_string(&other).unwrap(), "xyz\n");
 
         let _ = std::fs::remove_dir_all(&tmp);
