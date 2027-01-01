@@ -9,6 +9,7 @@
 
 ### Vim Compatibility
 
+- `gu`, `gU` and `g~` now work with `f`, `F`, `t`, `T` and their repeats (`;` and `,`). For example, `gUt;` uppercases the text before a semicolon. Verified against real Neovim.
 - `Home`, `End` and `Del` now work in Insert mode. `Home` and `End` move to the start and past the end of the line and start a new undo step, and `Del` deletes the character under the cursor or, at the end of a line, joins the next one. (#472) Verified against real Neovim.
 - With `wrap` on, `H`, `M` and `L` now count screen rows instead of file lines. Before, `L` could aim at a line below the window, which scrolled that line to the top like a page down, and `dL` and `yL` reached past the last visible line. Moving down past the bottom row now scrolls only as far as needed instead of putting the cursor line at the top.
 - `J`, `~`, `&`, `gJ` and `g&` typed after an operator now cancel it, as in Vim. `dJ` used to join the lines, `d~` toggled case and `d&` repeated the last substitute. (#341)
