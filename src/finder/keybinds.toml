@@ -1698,6 +1698,27 @@ status = "implemented"
 vim_default = true
 
 [[insert.editing]]
+key = "<Del>"
+action = "delete_char_under_cursor"
+desc = "Delete character under cursor, or join the next line at the end of a line"
+status = "implemented"
+vim_default = true
+
+[[insert.editing]]
+key = "<Home>"
+action = "move_line_start"
+desc = "Move to start of line"
+status = "implemented"
+vim_default = true
+
+[[insert.editing]]
+key = "<End>"
+action = "move_line_end"
+desc = "Move past end of line"
+status = "implemented"
+vim_default = true
+
+[[insert.editing]]
 key = "<CR>"
 action = "new_line"
 desc = "Insert new line"

@@ -437,6 +437,8 @@ View and edit recorded macros as readable key notation instead of re-recording.
 |-----|--------|
 | `Esc` or `Ctrl+[` | Exit insert mode |
 | `Backspace` | Delete character before cursor |
+| `Del` | Delete character under cursor, or join the next line at the end of a line |
+| `Home` / `End` | Move to the start / past the end of the line |
 | `Ctrl+w` | Delete word before cursor |
 | `Ctrl+u` | Delete to start of line |
 | `Ctrl+t` | Increase indent of current line |
