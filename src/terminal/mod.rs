@@ -23082,6 +23082,8 @@ mod tests {
             ("(\")\")\n", "f)ds)", "\")\"\n"),
             ("(\")\")\n", "$ds)", "(\")\")\n"),
             ("(')')\n", "f)ds)", "')'\n"),
+            ("('\"', \"x\\\")y\")\n", "f)ds)", "'\"', \"x\\\")y\"\n"),
+            ("(a\"b)\n", "$ds)", "a\"b\n"),
         ] {
             let mut editor = Editor::default();
             editor.replace_buffer_content(text);
