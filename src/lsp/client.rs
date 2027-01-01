@@ -172,6 +172,7 @@ fn client_capabilities() -> ClientCapabilities {
                         lsp_types::DiagnosticTag::DEPRECATED,
                     ],
                 }),
+                version_support: Some(true),
                 ..Default::default()
             }),
             code_action: Some(lsp_types::CodeActionClientCapabilities {
@@ -1507,6 +1508,10 @@ fn handle_notification(method: &str, params: Option<Value>) -> Option<LspNotific
         "textDocument/publishDiagnostics" => {
             let params = params?;
             let uri = params.get("uri")?.as_str()?.to_string();
+            let version = params
+                .get("version")
+                .and_then(|v| v.as_i64())
+                .and_then(|v| i32::try_from(v).ok());
             let diagnostics_json = params.get("diagnostics")?.as_array()?;
 
             let diagnostics: Vec<Diagnostic> = diagnostics_json
@@ -1587,7 +1592,11 @@ fn handle_notification(method: &str, params: Option<Value>) -> Option<LspNotific
                 })
                 .collect();
 
-            Some(LspNotification::Diagnostics { uri, diagnostics })
+            Some(LspNotification::Diagnostics {
+                uri,
+                diagnostics,
+                version,
+            })
         }
         "window/showMessage" | "window/logMessage" => {
             let params = params?;
@@ -2971,6 +2980,7 @@ mod tests {
             "textDocument/publishDiagnostics",
             Some(json!({
                 "uri": "file:///tmp/main.rs",
+                "version": 7,
                 "diagnostics": [
                     { "range": range, "severity": 4, "message": "both", "tags": [1, 2] },
                     { "range": range, "severity": 2, "message": "unknown", "tags": [7] },
@@ -2980,9 +2990,15 @@ mod tests {
         )
         .expect("diagnostics notification");
 
-        let LspNotification::Diagnostics { diagnostics, .. } = notification else {
+        let LspNotification::Diagnostics {
+            diagnostics,
+            version,
+            ..
+        } = notification
+        else {
             panic!("expected diagnostics, got {notification:?}");
         };
+        assert_eq!(version, Some(7));
         let tags: Vec<_> = diagnostics.iter().map(|d| d.tags).collect();
         assert_eq!(
             tags,
