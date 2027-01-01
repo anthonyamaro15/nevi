@@ -1994,6 +1994,34 @@ status = "implemented"
 vim_default = true
 
 [[visual.editing]]
+key = "<C-a>"
+action = "add_to_number"
+desc = "Add count to the first selected number on each line"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "<C-x>"
+action = "subtract_from_number"
+desc = "Subtract count from the first selected number on each line"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "g<C-a>"
+action = "add_to_number_sequential"
+desc = "Add a growing count to the first selected number on each line"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "g<C-x>"
+action = "subtract_from_number_sequential"
+desc = "Subtract a growing count from the first selected number on each line"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
 key = "o"
 action = "swap_selection_end"
 desc = "Go to other end of selection"
