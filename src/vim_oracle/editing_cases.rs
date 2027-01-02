@@ -492,6 +492,86 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         keys: "g~w",
     },
     OracleCase {
+        name: "uppercase up to the assembly comment",
+        initial_text: "ld ($C000),hl ; store text pointer in memory\n",
+        keys: "gUt;",
+    },
+    OracleCase {
+        name: "lowercase only the left side of an assignment",
+        initial_text: "wire is_next_SETUP = (ns == SETUP);\n",
+        keys: "gut=",
+    },
+    OracleCase {
+        name: "uppercase through the second match",
+        initial_text: "axbxcd\n",
+        keys: "2gUfx",
+    },
+    OracleCase {
+        name: "toggle case back through the match",
+        initial_text: "alpha\n",
+        keys: "$g~Fl",
+    },
+    OracleCase {
+        name: "toggle case back to just after the match",
+        initial_text: "alpha\n",
+        keys: "$g~Tl",
+    },
+    OracleCase {
+        name: "uppercase with a repeated till skips the adjacent match",
+        initial_text: "ab;cd;ef\n",
+        keys: "t;gU;",
+    },
+    OracleCase {
+        name: "reversing a find to toggle case preserves its direction",
+        initial_text: "axbxcd\n",
+        keys: "2fxg~,;",
+    },
+    OracleCase {
+        name: "a failed uppercase find remembers the target on the next line",
+        initial_text: "abc\nox\n",
+        keys: "gUfxj;",
+    },
+    OracleCase {
+        name: "a case operator after delete cancels the delete",
+        initial_text: "ab;cd;ef\n",
+        keys: "dgUt;0",
+    },
+    OracleCase {
+        name: "mixed case operators cancel before a find",
+        initial_text: "abX;CdE\n",
+        keys: "gUguf;0",
+    },
+    OracleCase {
+        name: "repeated uppercase keeps the column for a following find",
+        initial_text: "  abX;CdE\n",
+        keys: "0gUgUf ",
+    },
+    OracleCase {
+        name: "a pending delete prevents repeated uppercase",
+        initial_text: "abX;CdE\n",
+        keys: "dgUgU<Esc>",
+    },
+    OracleCase {
+        name: "a pending comment prevents repeated uppercase",
+        initial_text: "abX;CdE\n",
+        keys: "gcgUgU<Esc>",
+    },
+    OracleCase {
+        name: "counted lowercase keeps the column across lines",
+        initial_text: "ABC\nDEF\n",
+        keys: "$2gugu",
+    },
+    OracleCase {
+        name: "repeated toggle returns to the first nonblank from the end of the line",
+        initial_text: "  abX;CdE\n",
+        keys: "$g~g~",
+    },
+    OracleCase {
+        name: "counted toggle on the last line cancels",
+        initial_text: "abX;CdE\n",
+        keys: "2g~g~",
+    },
+    OracleCase {
         name: "uppercase entire line",
         initial_text: "hello World\nnext\n",
         keys: "gUU",

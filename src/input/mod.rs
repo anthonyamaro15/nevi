@@ -541,6 +541,14 @@ impl InputState {
 
         // Handle partial sequences first (like "gg")
         if let Some(partial) = self.partial_key.take() {
+            // gUgU works like gUU. A different case operator cancels the first.
+            if let ('g', Some(case_op), KeyCode::Char('u' | 'U' | '~')) =
+                (partial, self.pending_case_operator, key.code)
+            {
+                if self.pending_operator.is_none() && !self.pending_comment {
+                    return self.handle_case_motion(case_op, key, count);
+                }
+            }
             return self.handle_partial_sequence(partial, key, count);
         }
 
@@ -748,7 +756,17 @@ impl InputState {
 
         // Handle pending case operator (gu, gU, g~ waiting for motion)
         if let Some(case_op) = self.pending_case_operator {
-            return self.handle_case_motion(case_op, key, count);
+            // Let the normal find handlers finish the case motion. A stacked
+            // operator (dgUt;) would take precedence in motion_or_operator.
+            let find_motion = matches!(
+                (key.modifiers, key.code),
+                (KeyModifiers::NONE, KeyCode::Char('f' | 't'))
+                    | (KeyModifiers::SHIFT, KeyCode::Char('F' | 'T'))
+                    | (_, KeyCode::Char(';' | ','))
+            );
+            if self.pending_operator.is_some() || !find_motion {
+                return self.handle_case_motion(case_op, key, count);
+            }
         }
 
         // Handle pending mark operations
@@ -1895,8 +1913,6 @@ impl InputState {
             // Use combined count for operator+motion (e.g., 2d3w = 6 words)
             KeyAction::OperatorMotion(op, motion, self.combined_count())
         } else if let Some(case_op) = self.pending_case_operator {
-            // gu/gU/g~ and gc only get here through a g-prefixed motion
-            // (gUgg, gUg_, gcgg); their other motions are matched directly.
             KeyAction::CaseMotion(case_op, motion, count)
         } else if self.pending_comment {
             KeyAction::ToggleCommentMotion(motion, count)
