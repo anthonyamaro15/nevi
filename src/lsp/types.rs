@@ -294,10 +294,12 @@ pub enum LspNotification {
     /// Server failed to start or crashed
     Error { message: String },
 
-    /// Diagnostics for a document
+    /// Diagnostics for a document. `version` is the document version the
+    /// server computed them for, when it reports one.
     Diagnostics {
         uri: String,
         diagnostics: Vec<Diagnostic>,
+        version: Option<i32>,
     },
 
     /// Completion results

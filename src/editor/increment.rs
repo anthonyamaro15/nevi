@@ -9,6 +9,8 @@
 //! and binary digits to catch a cursor sitting inside `0x..`, otherwise take
 //! the first digit at or after the cursor and extend backwards.
 
+use super::{Editor, Mode, last_addressable_line};
+
 /// The span of the old number (in chars) and the text that replaces it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct NumberChange {
@@ -18,6 +20,13 @@ pub struct NumberChange {
 }
 
 impl NumberChange {
+    pub(super) fn apply(&self, chars: &[char]) -> String {
+        let mut line: String = chars[..self.start].iter().collect();
+        line.push_str(&self.text);
+        line.extend(&chars[self.start + self.len..]);
+        line
+    }
+
     /// Vim leaves the cursor on the last char of the new number.
     pub fn cursor_col(&self) -> usize {
         self.start + self.text.chars().count() - 1
@@ -132,17 +141,134 @@ pub fn add_to_number(chars: &[char], cursor: usize, delta: i64) -> Option<Number
     })
 }
 
+/// Dot repeats the shape of the selection (:h visual-repeat).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct VisualNumberChange {
+    mode: Mode,
+    line_span: usize,
+    end_col: usize,
+    step: i64,
+    sequential: bool,
+}
+
+impl Editor {
+    pub(crate) fn add_to_visual_numbers(&mut self, step: i64, sequential: bool) {
+        if self.reject_read_only_edit() {
+            self.exit_visual_mode();
+            return;
+        }
+        let range = self.get_visual_range();
+        let (first, left, last, right) = range;
+        // Blocks and one-line selections keep their width. A multiline
+        // character selection keeps its last column instead.
+        let end_col = if self.visual_dollar_curswant() {
+            usize::MAX
+        } else if self.mode == Mode::VisualBlock || first == last {
+            right.saturating_sub(left)
+        } else {
+            right
+        };
+        let change = VisualNumberChange {
+            mode: self.mode,
+            line_span: last - first,
+            end_col,
+            step,
+            sequential,
+        };
+        self.dot_repeat.record_visual_numbers(change);
+        self.change_visual_numbers(change, range);
+    }
+
+    pub(crate) fn repeat_visual_numbers(&mut self, change: VisualNumberChange) {
+        if self.reject_read_only_edit() {
+            return;
+        }
+        let first = self.cursor.line;
+        let last = first
+            .saturating_add(change.line_span)
+            .min(last_addressable_line(self.buffer()));
+        let col = self.cursor.col;
+        let (left, right) = match (change.mode, change.line_span, change.end_col) {
+            // In Neovim 0.11.3 a one-line v$ repeat past column two
+            // selects back to the beginning of the line.
+            (Mode::Visual, 0, usize::MAX) if col > 1 => (0, col),
+            (Mode::VisualBlock, _, width) | (_, 0, width) => (col, col.saturating_add(width)),
+            (_, _, end) => (col, end),
+        };
+        self.change_visual_numbers(change, (first, left, last, right));
+    }
+
+    fn change_visual_numbers(
+        &mut self,
+        change: VisualNumberChange,
+        range: (usize, usize, usize, usize),
+    ) {
+        let mut delta = change.step;
+        // Vim saves the selection for undo even if it contains no number.
+        self.map_visual_selection(change.mode, range, true, |line, from, to| {
+            let chars: Vec<char> = line.chars().collect();
+            let mut number = add_to_number(&chars[from..=to], 0, delta)?;
+            number.start += from;
+            if change.sequential {
+                delta = delta.saturating_add(change.step);
+            }
+            Some(number.apply(&chars))
+        });
+        self.scroll_to_cursor();
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{NumberChange, add_to_number};
+    use super::{Editor, Mode, NumberChange, add_to_number};
+
+    #[test]
+    fn visual_numbers_respect_read_only_buffers_on_edit_and_repeat() {
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("1\n");
+        editor.enter_visual_line_mode();
+        editor.add_to_visual_numbers(1, false);
+        editor.open_virtual_read_only_buffer("[scratch]", "5\n", None);
+
+        crate::replay::repeat_last_change(&mut editor, None);
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("Buffer is read-only")
+        );
+        editor.enter_visual_line_mode();
+        editor.add_to_visual_numbers(-1, true);
+        assert_eq!(editor.mode, Mode::Normal);
+        assert_eq!(editor.buffer().content(), "5\n");
+        assert!(!editor.buffer().dirty);
+        assert_eq!(editor.undo_stack.undo_count(), 0);
+    }
+
+    #[test]
+    fn undo_and_redo_of_a_numberless_selection_leave_the_buffer_clean() {
+        let mut editor = Editor::default();
+        editor.replace_buffer_content("1\nabc\n");
+        editor.cursor.line = 1;
+        editor.buffer_mut().dirty = false;
+        let version = editor.buffer().version();
+
+        editor.enter_visual_line_mode();
+        editor.add_to_visual_numbers(1, false);
+        assert_eq!(editor.undo_stack.undo_count(), 1);
+        assert!(!editor.buffer().dirty);
+        editor.undo();
+        assert_eq!(editor.undo_stack.op_marks(), Some(((1, 0), (1, 0))));
+        assert_eq!(editor.undo_stack.redo_count(), 1);
+        assert!(!editor.buffer().dirty);
+        editor.redo();
+        assert_eq!(editor.undo_stack.undo_count(), 1);
+        assert_eq!(editor.buffer().version(), version);
+        assert!(!editor.buffer().dirty);
+    }
 
     fn apply(line: &str, cursor: usize, delta: i64) -> Option<(String, usize)> {
         let chars: Vec<char> = line.chars().collect();
         let change = add_to_number(&chars, cursor, delta)?;
-        let mut out: String = chars[..change.start].iter().collect();
-        out.push_str(&change.text);
-        out.extend(&chars[change.start + change.len..]);
-        Some((out, change.cursor_col()))
+        Some((change.apply(&chars), change.cursor_col()))
     }
 
     #[test]
