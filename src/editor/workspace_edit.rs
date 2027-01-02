@@ -6,7 +6,7 @@
 //! silently drop the edit.
 
 use super::buffer::{regular_file_metadata, write_file_atomically};
-use super::{Editor, Mode, project_replace_display_path};
+use super::{Cursor, Editor, Mode, VisualSelection, project_replace_display_path};
 use crate::lsp::types::TextEdit;
 use crate::project_replace::ProjectReplaceFile;
 use std::cmp::Reverse;
@@ -87,6 +87,14 @@ impl Editor {
         &mut self,
         edits: &[(String, Vec<TextEdit>)],
     ) -> WorkspaceEditOutcome {
+        self.apply_workspace_edit_inner(edits, false)
+    }
+
+    pub(super) fn apply_workspace_edit_inner(
+        &mut self,
+        edits: &[(String, Vec<TextEdit>)],
+        follow_cursor: bool,
+    ) -> WorkspaceEditOutcome {
         let mut outcome = WorkspaceEditOutcome::default();
         let mut other_buffers: Vec<usize> = Vec::new();
 
@@ -117,7 +125,17 @@ impl Editor {
                         &filtered
                     };
                     if !edits.is_empty() {
+                        let positions = (follow_cursor && idx == self.current_buffer_idx)
+                            .then(|| self.positions_after_edits(edits));
                         self.apply_text_edits_to_buffer(idx, edits);
+                        if let Some((cursor, visual)) = positions {
+                            self.cursor = cursor;
+                            if self.mode.is_visual() {
+                                self.visual = visual;
+                            }
+                            self.clamp_cursor();
+                            self.scroll_to_cursor();
+                        }
                         if idx == self.current_buffer_idx {
                             outcome.current_buffer_changed = true;
                         } else if !other_buffers.contains(&idx) {
@@ -166,22 +184,11 @@ impl Editor {
                 current_edits.extend_from_slice(file_edits);
             }
         }
-        let current_edits = from_the_end(&current_edits);
-        let follow = |line: usize, col: usize| {
-            current_edits.iter().fold((line, col), |position, edit| {
-                match self.text_edit_buffer_range(edit) {
-                    (_, end) if position < end => position,
-                    _ => self.position_after_text_edit(position, edit),
-                }
-            })
-        };
-        let cursor = follow(self.cursor.line, self.cursor.col);
-        let anchor = follow(self.visual.anchor_line, self.visual.anchor_col);
-
+        let (cursor, visual) = self.positions_after_edits(&current_edits);
         let outcome = self.apply_workspace_edit(edits);
 
-        (self.cursor.line, self.cursor.col) = cursor;
-        (self.visual.anchor_line, self.visual.anchor_col) = anchor;
+        self.cursor = cursor;
+        self.visual = visual;
         self.clamp_cursor();
         self.scroll_to_cursor();
         self.hide_code_actions_picker();
@@ -195,6 +202,23 @@ impl Editor {
             self.begin_change();
         }
         Ok(outcome)
+    }
+
+    fn positions_after_edits(&self, edits: &[TextEdit]) -> (Cursor, VisualSelection) {
+        let edits = from_the_end(edits);
+        let follow = |line: usize, col: usize| {
+            edits.iter().fold((line, col), |position, edit| {
+                match self.text_edit_buffer_range(edit) {
+                    (_, end) if position < end => position,
+                    _ => self.position_after_text_edit(position, edit),
+                }
+            })
+        };
+        let mut cursor = self.cursor;
+        let mut visual = self.visual;
+        (cursor.line, cursor.col) = follow(cursor.line, cursor.col);
+        (visual.anchor_line, visual.anchor_col) = follow(visual.anchor_line, visual.anchor_col);
+        (cursor, visual)
     }
 
     /// Whether all of a server's edits to one file can be applied; returns
@@ -579,15 +603,17 @@ mod tests {
 
         let mut editor = Editor::default();
         editor.open_file(a.clone()).expect("open a");
+        editor.cursor.col = 11;
         let outcome = editor.apply_workspace_edit(&[(
             path_to_uri(&a),
-            vec![edit(0, 3, 6, "new"), edit(0, 11, 14, "new")],
+            vec![edit(0, 3, 6, "longer"), edit(0, 11, 14, "longer")],
         )]);
 
         assert!(outcome.current_buffer_changed);
         assert_eq!(outcome.other_buffers_modified, 0);
         assert_eq!(outcome.summary(), "Renamed: 2 edits in 1 file(s)");
-        assert_eq!(editor.buffer().content(), "fn new() { new() }\n");
+        assert_eq!(editor.buffer().content(), "fn longer() { longer() }\n");
+        assert_eq!(editor.cursor.col, 11);
         assert!(editor.buffer().dirty);
         assert_eq!(read(&a), "fn old() { old() }\n");
         editor.undo();
