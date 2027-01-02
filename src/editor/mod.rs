@@ -6267,8 +6267,7 @@ impl Editor {
         }
     }
 
-    /// Vim drops the count of `3i` once the cursor is moved with an arrow
-    /// key in Insert mode: text typed afterwards is inserted once.
+    /// Vim drops the insert count on Ctrl-O or when an arrow key moves the cursor.
     pub fn drop_insert_repeat_count(&mut self) {
         self.insert_session_repeat_count = 1;
     }
@@ -6309,13 +6308,16 @@ impl Editor {
         self.pending_insert_normal_once = true;
         let col = self.cursor.col;
         let at_eol = col >= self.buffer().line_len(self.cursor.line);
+        let counted = self.insert_session_repeat_count > 1;
+        // Ctrl-O ends this insert without repeating it, but `.` keeps the count.
+        self.drop_insert_repeat_count();
         self.enter_normal_mode();
         self.insert_normal_eol_line = at_eol.then_some(self.cursor.line);
         self.insert_normal_past_end = None;
-        // Vim's curswant: at the end of the line `j`/`k` aim past the last
-        // character. Elsewhere they start from the current column, not from one
-        // set before this insert.
-        if at_eol {
+        // At line end, `j`/`k` normally aim past the last character. Neovim
+        // skips updating curswant during a counted insert, so they start
+        // from the last character itself.
+        if at_eol && !counted {
             self.desired_col = Some(self.desired_col_record(col));
         } else {
             self.desired_col = None;

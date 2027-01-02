@@ -1290,6 +1290,31 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         initial_text: "abc\n",
         keys: "AX<Right>Y<Esc>u",
     },
+    OracleCase {
+        name: "ctrl-o ends a counted insert without repeating it",
+        initial_text: "original\n",
+        keys: "3ix<C-o>0<Esc>",
+    },
+    OracleCase {
+        name: "dot after ctrl-o keeps the original insert count",
+        initial_text: "original\nsecond\n",
+        keys: "3ix<C-o>0<Esc>j.",
+    },
+    OracleCase {
+        name: "ctrl-o drops the count of an open line before typing resumes",
+        initial_text: "original\n",
+        keys: "3oabc<C-o>0X<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o j after a counted open line uses the last character's column",
+        initial_text: "original\nsecond\n",
+        keys: "3oab<C-o>jZ<Esc>",
+    },
+    OracleCase {
+        name: "ctrl-o k after a counted append uses the last character's column",
+        initial_text: "longer line\nabc\n",
+        keys: "j2A!<C-o>kZ<Esc>",
+    },
     // Insert Ctrl-O ends the insert as a change of its own (as if <Esc> was
     // typed) and the one-shot command is its own change. Text typed after
     // it is redone like an `i` command, so a typed `.` or `@a` stays text;
