@@ -49,6 +49,24 @@ fn counted_uppercase_i_repeats_inserted_text_as_one_change() {
 }
 
 #[test]
+fn ctrl_o_drops_the_insert_count_but_dot_keeps_it() {
+    let mut editor = Editor::default();
+    editor.replace_buffer_content("original\n");
+
+    type_chars(&mut editor, "3ix");
+    handle_key(
+        &mut editor,
+        KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL),
+    );
+    type_chars(&mut editor, "0");
+    escape(&mut editor);
+    assert_eq!(editor.buffer().content(), "xoriginal\n");
+
+    type_chars(&mut editor, ".");
+    assert_eq!(editor.buffer().content(), "xxxxoriginal\n");
+}
+
+#[test]
 fn counted_uppercase_a_repeats_inserted_text_and_redoes_as_one_change() {
     let mut editor = Editor::default();
     editor.replace_buffer_content("alpha\n");
