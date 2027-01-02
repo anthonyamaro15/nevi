@@ -23082,6 +23082,34 @@ mod tests {
         }
     }
 
+    #[test]
+    fn ds_and_cs_use_the_pair_ending_at_the_cursor() {
+        for (text, keys, expected) in [
+            ("(abc)\n", "$ds)", "abc\n"),
+            ("a(b(c)d)e\n", "f)ds)", "a(bcd)e\n"),
+            ("a(b(c)d)e\n", "f)cs)]", "a(b[c]d)e\n"),
+            ("a(b(c\n)d)e\n", "j0cs)]", "a(b[c\n]d)e\n"),
+            ("(a(b)c)\n", "$ds)", "a(b)c\n"),
+            ("\\[Println]\n", "$ds]", "\\[Println]\n"),
+            ("(x\\)\n", "$ds)", "(x\\)\n"),
+            ("(x\\\\)\n", "$ds)", "x\\\\\n"),
+            ("((x\\)y))\n", "f)cs)]", "([x\\)y])\n"),
+            ("(a\\(\nb)\n", "G$ds)", "a\\(\nb\n"),
+            ("(\")\")\n", "f)ds)", "\")\"\n"),
+            ("(\")\")\n", "$ds)", "(\")\")\n"),
+            ("(')')\n", "f)ds)", "')'\n"),
+            ("('\"', \"x\\\")y\")\n", "f)ds)", "'\"', \"x\\\")y\"\n"),
+            ("(a\"b)\n", "$ds)", "a\"b\n"),
+        ] {
+            let mut editor = Editor::default();
+            editor.replace_buffer_content(text);
+            for key in crate::input::key_notation::parse_key_sequence(keys).expect("keys") {
+                handle_key(&mut editor, key);
+            }
+            assert_eq!(editor.buffer().content(), expected, "{text:?} {keys}");
+        }
+    }
+
     fn without_ansi(raw: &str) -> String {
         let mut plain = String::new();
         let mut it = raw.chars().peekable();
