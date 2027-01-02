@@ -674,6 +674,26 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "Search backward for the selected text",
         "visual hash searches backward for the selection",
     ),
+    visual_oracle(
+        "<C-a>",
+        "Add count to the first selected number on each line",
+        "visual increment on three lines",
+    ),
+    visual_oracle(
+        "<C-x>",
+        "Subtract count from the first selected number on each line",
+        "visual decrement on three lines",
+    ),
+    visual_oracle(
+        "g Ctrl+a",
+        "Add a growing count to the first selected number on each line",
+        "visual sequential increment on three lines",
+    ),
+    visual_oracle(
+        "g Ctrl+x",
+        "Subtract a growing count from the first selected number on each line",
+        "visual sequential decrement on three lines",
+    ),
     // `=` follows Nevi's own indenter rather than Vim's C-indenting, so it
     // is pinned natively instead of against the oracle.
     KeybindCoverage {

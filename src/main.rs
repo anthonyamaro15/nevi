@@ -1959,7 +1959,9 @@ fn main() -> anyhow::Result<()> {
                             }
                             needs_redraw = true;
                         }
-                        LspNotification::Diagnostics { uri, diagnostics } => {
+                        LspNotification::Diagnostics {
+                            uri, diagnostics, ..
+                        } => {
                             let t_diag = Instant::now();
                             let diag_count = diagnostics.len();
                             // Store diagnostics for rendering

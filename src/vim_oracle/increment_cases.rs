@@ -3,7 +3,7 @@ use super::OracleCase;
 /// `Ctrl-a` / `Ctrl-x` cases, verified against real Neovim with its default
 /// `nrformats=bin,hex`: decimal with a leading minus, `0x` hex, `0b` binary,
 /// no octal. Width is preserved when the number has leading zeros, hex digit
-/// case follows the existing digits, and the cursor lands on the last digit.
+/// case follows the existing digits. In Normal mode the cursor ends on the last digit.
 pub(super) const INCREMENT_CASES: &[OracleCase] = &[
     OracleCase {
         name: "increment number after cursor",
@@ -164,5 +164,111 @@ pub(super) const INCREMENT_CASES: &[OracleCase] = &[
         name: "undo restores number",
         initial_text: "x = 5\n",
         keys: "<C-a>u",
+    },
+    // Visual mode: each selected line, sequence with g, undo and dot.
+    OracleCase {
+        name: "visual increment on three lines",
+        initial_text: "1\n1\n1\n",
+        keys: "Vjj<C-a>",
+    },
+    OracleCase {
+        name: "visual counted increment on three lines",
+        initial_text: "1\n1\n1\n",
+        keys: "Vjj3<C-a>",
+    },
+    OracleCase {
+        name: "visual sequential increment on three lines",
+        initial_text: "1\n1\n1\n",
+        keys: "Vjjg<C-a>",
+    },
+    OracleCase {
+        name: "visual counted sequential increment on three lines",
+        initial_text: "1\n1\n1\n",
+        keys: "Vjj2g<C-a>",
+    },
+    OracleCase {
+        name: "visual decrement on three lines",
+        initial_text: "5\n5\n5\n",
+        keys: "Vjj<C-x>",
+    },
+    OracleCase {
+        name: "visual sequential decrement on three lines",
+        initial_text: "5\n5\n5\n",
+        keys: "Vjjg<C-x>",
+    },
+    OracleCase {
+        name: "visual increment changes only the first number",
+        initial_text: "1 1\n1 1\n",
+        keys: "Vj<C-a>",
+    },
+    OracleCase {
+        name: "visual block increment uses the selected columns",
+        initial_text: "1 1\n1 1\n",
+        keys: "w<C-v>j<C-a>",
+    },
+    OracleCase {
+        name: "visual charwise increment uses the selected text",
+        initial_text: "a1 b2\n",
+        keys: "wv$<C-a>",
+    },
+    OracleCase {
+        name: "visual sequential increment skips a line with no number",
+        initial_text: "1\nx\n1\n",
+        keys: "Vjjg<C-a>",
+    },
+    OracleCase {
+        name: "visual sequential increment undo restores every line",
+        initial_text: "1\n1\n1\n",
+        keys: "Vjjg<C-a>u",
+    },
+    OracleCase {
+        name: "dot repeats visual increment",
+        initial_text: "1\n1\n1\n",
+        keys: "Vjj<C-a>.",
+    },
+    OracleCase {
+        name: "visual decrement caps a large count at nine digits",
+        initial_text: "1\n",
+        keys: "v1000000000<C-x>",
+    },
+    OracleCase {
+        name: "dot repeats a counted sequence on a new block",
+        initial_text: "1 1\n1 1\n1 1\n",
+        keys: "<C-v>j2g<C-x>w.",
+    },
+    OracleCase {
+        name: "dot repeats only the selected digits",
+        initial_text: "123\n456\n",
+        keys: "vl<C-a>j.",
+    },
+    OracleCase {
+        name: "a normal edit replaces the visual increment for dot",
+        initial_text: "1\nabc\n",
+        keys: "V<C-a>jx.",
+    },
+    OracleCase {
+        name: "visual g consumes a following count digit",
+        initial_text: "1\n1\n",
+        keys: "Vjg2<C-a>",
+    },
+    OracleCase {
+        name: "dot after visual dollar from the second word",
+        initial_text: "a1 b2\n",
+        keys: "wv$<C-a>.",
+    },
+    OracleCase {
+        name: "dot leaves the original number selection for gv",
+        initial_text: "1\n2\n3\n4\n",
+        keys: "Vj<C-a>jj.gvd",
+    },
+    OracleCase {
+        name: "undo after a numberless selection keeps the previous edit",
+        initial_text: "aaa\n12\n",
+        keys: "xV<C-a>u",
+    },
+    OracleCase {
+        name: "undo after dot on a numberless line keeps the original decrement",
+        initial_text: "5\nabc\n",
+        keys: "Vg<C-x>j.u",
     },
 ];

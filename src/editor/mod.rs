@@ -6,6 +6,7 @@ mod save;
 pub use formatting::{BufferFormatOutcome, FormatPolicy};
 pub use save::{FormatRequest, SaveProgress, SaveSummary, WriteOptions};
 mod increment;
+pub(crate) use increment::VisualNumberChange;
 mod macros;
 mod marks;
 mod mouse;
@@ -1445,8 +1446,7 @@ pub struct Editor {
     pub pending_visual_block_edit: Option<VisualBlockEdit>,
     /// Macro recording and playback state
     pub macros: MacroState,
-    /// Dot repeat (`.`): the last change's key sequence, captured in the
-    /// key dispatcher and replayed like a one-shot macro.
+    /// Dot repeat (`.`): the last change's keys or a Visual number change.
     pub dot_repeat: crate::dot_repeat::DotRepeat,
     /// Nesting of macro and dot-repeat playback, shared by both.
     pub(crate) replay: crate::replay::ReplayState,
@@ -3472,27 +3472,31 @@ impl Editor {
     /// Update git diff for the current buffer, synchronously. Edits go
     /// through request_git_diff instead, which diffs on a background thread.
     pub fn update_git_diff(&mut self) {
+        self.update_git_diff_for_buffer(self.current_buffer_idx);
+    }
+
+    fn update_git_diff_for_buffer(&mut self, buffer_idx: usize) {
         let Some(repo) = &self.git_repo else { return };
+        let buffer = &self.buffers[buffer_idx];
 
         // This reads HEAD fresh, so HEAD may have moved without a focus
         // change (a commit from another tmux pane). Drop the cached HEAD
         // text too, or the next background diff would bring back signs
         // against the old HEAD.
-        if let Some(path) = self.buffers[self.current_buffer_idx].path.as_ref() {
+        if let Some(path) = buffer.path.as_ref() {
             self.git_head_cache.remove(path.to_string_lossy().as_ref());
         }
 
-        if let Some((path, diff)) = Self::git_diff_for_buffer(repo, self.buffer()) {
+        if let Some((path, diff)) = Self::git_diff_for_buffer(repo, buffer) {
             // Mark this version as done so the main loop does not diff it
             // again, and so older in-flight results are dropped.
-            let version = self.buffer().version();
+            let version = buffer.version();
             self.git_diff_requested.insert(path.clone(), version);
             self.set_git_diff(path, diff);
-        } else if let Some(path) = self.buffer().path.as_ref() {
+        } else if let Some(path) = buffer.path.as_ref() {
             // File not tracked by git or new file - clear any existing diff
             let key = path.to_string_lossy().to_string();
-            let buffer_idx = Some(self.current_buffer_idx);
-            self.with_sign_column_repaint(buffer_idx, |editor| {
+            self.with_sign_column_repaint(Some(buffer_idx), |editor| {
                 editor.git_diffs.remove(&key);
             });
         }
@@ -8626,9 +8630,7 @@ impl Editor {
         let Some(change) = increment::add_to_number(&chars, self.cursor.col, delta) else {
             return;
         };
-        let mut new_line: String = chars[..change.start].iter().collect();
-        new_line.push_str(&change.text);
-        new_line.extend(&chars[change.start + change.len..]);
+        let new_line = change.apply(&chars);
 
         self.begin_change();
         self.record_change(Change::replace_line(
@@ -11713,16 +11715,35 @@ impl Editor {
         self.map_visual_selection_chars(|_| ch.to_string());
     }
 
-    /// Apply `map` to every character of the visual selection, honoring the
-    /// mode: whole lines for V, the inclusive span for v, and only the
-    /// column block for Ctrl-V (lines too short for it are left alone).
-    /// One undo group, and the cursor ends on the selection start like
-    /// Vim's visual operators. Leaves visual mode itself, through the path
-    /// that keeps the cursor put and remembers the selection for `gv`.
     fn map_visual_selection_chars(&mut self, map: impl Fn(char) -> String) {
-        let (start_line, start_col, end_line, end_col) = self.get_visual_range();
-        let linewise = self.mode == Mode::VisualLine;
-        let block = self.mode == Mode::VisualBlock;
+        let range = self.get_visual_range();
+        self.map_visual_selection(self.mode, range, false, |line, from, to| {
+            Some(
+                line.chars()
+                    .enumerate()
+                    .map(|(col, c)| {
+                        if col >= from && col <= to {
+                            map(c)
+                        } else {
+                            c.to_string()
+                        }
+                    })
+                    .collect(),
+            )
+        });
+    }
+
+    /// Give each line and the inclusive columns selected on it to `map`.
+    /// Returning None skips the line. One undo group, cursor at the start.
+    fn map_visual_selection(
+        &mut self,
+        mode: Mode,
+        (start_line, start_col, end_line, end_col): (usize, usize, usize, usize),
+        keep_empty: bool,
+        mut map: impl FnMut(&str, usize, usize) -> Option<String>,
+    ) {
+        let linewise = mode == Mode::VisualLine;
+        let block = mode == Mode::VisualBlock;
         let buffer_idx = self.current_buffer_idx;
         self.exit_visual_mode();
 
@@ -11758,17 +11779,9 @@ impl Editor {
             if from > to {
                 continue;
             }
-            let new_line: String = line_str
-                .chars()
-                .enumerate()
-                .map(|(col, c)| {
-                    if col >= from && col <= to {
-                        map(c)
-                    } else {
-                        c.to_string()
-                    }
-                })
-                .collect();
+            let Some(new_line) = map(&line_str, from, to) else {
+                continue;
+            };
             if new_line != line_str {
                 self.record_change(Change::replace_line(line_idx, line_str, new_line.clone()));
                 self.buffers[buffer_idx].replace_line(line_idx, &new_line);
@@ -11776,6 +11789,9 @@ impl Editor {
             }
         }
 
+        if keep_empty && !changed {
+            self.undo_stack.keep_empty_group(start_line, end_line);
+        }
         self.undo_stack
             .end_undo_group(self.cursor.line, self.cursor.col);
         if changed {
@@ -12028,8 +12044,18 @@ impl Editor {
         let line_content: String = buffer.line(line)?.chars().collect();
         let chars: Vec<char> = line_content.chars().collect();
 
+        let on_close = chars.get(col) == Some(&close);
+        let escaped = |chars: &[char], i: usize| {
+            on_close
+                && (chars[i] == open || chars[i] == close || chars[i] == '"')
+                && chars[..i].iter().rev().take_while(|&&c| c == '\\').count() % 2 == 1
+        };
+
         for i in (0..(col + 1).min(chars.len())).rev() {
-            if chars[i] == close {
+            if escaped(&chars, i) {
+                continue;
+            }
+            if chars[i] == close && i != col {
                 depth += 1;
             } else if chars[i] == open {
                 if depth == 0 {
@@ -12046,6 +12072,9 @@ impl Editor {
                 let line_content: String = buffer.line(l)?.chars().collect();
                 let chars: Vec<char> = line_content.chars().collect();
                 for i in (0..chars.len()).rev() {
+                    if escaped(&chars, i) {
+                        continue;
+                    }
                     if chars[i] == close {
                         depth += 1;
                     } else if chars[i] == open {
@@ -12081,7 +12110,27 @@ impl Editor {
                 0
             };
 
+            // From a closing bracket, ignore quoted text only on the forward search.
+            let literal = |i: usize| {
+                on_close && i > 0 && chars[i - 1] == '\'' && chars.get(i + 1) == Some(&'\'')
+            };
+            let balanced_quotes = on_close
+                && (0..chars.len())
+                    .filter(|&i| chars[i] == '"' && !escaped(&chars, i) && !literal(i))
+                    .count()
+                    % 2
+                    == 0;
+            let mut quoted = false;
             for i in start_col..chars.len() {
+                if escaped(&chars, i) || literal(i) {
+                    continue;
+                }
+                if balanced_quotes && chars[i] == '"' {
+                    quoted = !quoted;
+                }
+                if quoted {
+                    continue;
+                }
                 if chars[i] == open {
                     depth += 1;
                 } else if chars[i] == close {
@@ -17258,6 +17307,88 @@ six
         editor.init_git();
         editor.open_file(path.clone()).expect("open file");
         (tmp, path, editor)
+    }
+
+    fn modified_git_buffers() -> (super::save_test_support::Fixture, Editor, [PathBuf; 3]) {
+        let fixture = super::save_test_support::Fixture::new();
+        let root = crate::paths::canonicalize(&fixture.0).unwrap();
+        let repo = git2::Repository::init(&root).unwrap();
+        let paths = ["a.md", "b.md", "c.md"].map(|name| {
+            fixture.file(name, "old\n");
+            commit_file(&repo, Path::new(name), "initial");
+            root.join(name)
+        });
+        let mut editor = Editor::default();
+        editor.set_project_root(root);
+        editor.init_git();
+        for path in &paths {
+            editor.open_file(path.clone()).unwrap();
+            editor.replace_buffer_content("new\n");
+        }
+        (fixture, editor, paths)
+    }
+
+    #[test]
+    fn write_all_refreshes_git_once_for_three_buffers() {
+        let (_fixture, mut editor, paths) = modified_git_buffers();
+        let before = editor.git_status_generation;
+        editor
+            .begin_save_all(super::WriteOptions {
+                force: false,
+                format: None,
+            })
+            .unwrap();
+        assert_eq!(editor.git_status_generation, before + 1);
+        for path in paths {
+            assert_eq!(
+                editor.git_status_for_line_in_file(&path, 0),
+                Some(crate::git::GitLineStatus::Modified)
+            );
+        }
+    }
+
+    #[test]
+    fn write_all_refreshes_git_for_completed_writes_on_error() {
+        let (_fixture, mut editor, paths) = modified_git_buffers();
+        let before = editor.git_status_generation;
+        editor
+            .begin_save_all(super::WriteOptions {
+                force: false,
+                format: Some(super::FormatPolicy::ExternalThenLsp),
+            })
+            .unwrap();
+        let first = editor.take_format_request().unwrap();
+        editor.skip_format_request(first.token).unwrap();
+        assert_eq!(editor.take_written_paths(), [paths[0].clone()]);
+        assert_eq!(editor.git_status_generation, before);
+
+        let second = editor.take_format_request().unwrap();
+        editor.buffers[1].set_read_only(true);
+        assert!(editor.skip_format_request(second.token).is_err());
+        assert_eq!(editor.git_status_generation, before + 1);
+        assert_eq!(
+            editor.git_status_for_line_in_file(&paths[0], 0),
+            Some(crate::git::GitLineStatus::Modified)
+        );
+        assert_eq!(editor.git_status_for_line_in_file(&paths[1], 0), None);
+    }
+
+    #[test]
+    fn write_current_refreshes_git_for_only_the_current_buffer() {
+        let (_fixture, mut editor, paths) = modified_git_buffers();
+        let before = editor.git_status_generation;
+        editor
+            .begin_save_current(super::WriteOptions {
+                force: false,
+                format: None,
+            })
+            .unwrap();
+        assert_eq!(editor.git_status_generation, before + 1);
+        assert_eq!(
+            editor.git_status_for_line(0),
+            Some(crate::git::GitLineStatus::Modified)
+        );
+        assert_eq!(editor.git_status_for_line_in_file(&paths[0], 0), None);
     }
 
     #[test]
