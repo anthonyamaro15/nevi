@@ -25,11 +25,16 @@ pub(crate) struct ReplayState {
     aborted: bool,
 }
 
-/// Repeat the last change (`.`) by replaying its keys, like Vim's redobuff.
+/// Repeat the last change (`.`) at the cursor.
 pub(crate) fn repeat_last_change(editor: &mut Editor, count: Option<usize>) {
     // The `.` keystroke (and its count) is sitting in the capture candidate;
     // it must never become the recorded change itself.
     editor.dot_repeat.abandon_candidate();
+
+    if let Some(change) = editor.dot_repeat.visual_numbers {
+        editor.repeat_visual_numbers(change);
+        return;
+    }
 
     let Some(keys) = editor.dot_repeat.take_replay_keys(count) else {
         editor.set_status("No change to repeat");

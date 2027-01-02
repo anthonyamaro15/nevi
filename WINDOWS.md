@@ -82,6 +82,23 @@ fix can un-ignore its group. They still run on macOS and Linux.
   on `PATH`, looked up the same way, and an extensionless `node` file is
   not taken for Node. The server is spawned with the path that was found,
   extension included. Off Windows `find_node` is unchanged.
+- **Copilot never found a language server installed by a Neovim or Vim
+  plugin.** `find_server` (`src/copilot/mod.rs`) only searched the macOS and
+  Linux plugin directories under the home folder, plus
+  `~/.vscode/extensions`, so a copilot.lua or copilot.vim install needed
+  `copilot.server_path` set. Neovim's `stdpath('data')` on Windows is
+  `nvim-data` under `XDG_DATA_HOME` when that is set, otherwise under
+  `%LOCALAPPDATA%`. After the Unix list, Windows now also searches the same
+  layouts in that folder: lazy.nvim's `nvim-data\lazy\copilot.lua`, packer's
+  `nvim-data\site\pack\packer\start\copilot.lua` and vim-plug's
+  `nvim-data\plugged\copilot.vim`, plus vim-plug for Vim in
+  `~\vimfiles\plugged\copilot.vim`, in the order of the Unix list and before
+  `~/.vscode/extensions`. Off Windows `find_server` is unchanged. These are
+  the layouts the Unix list already knows (`copilot/dist` and `copilot/js`
+  inside the plugin). Current copilot.vim keeps the server in
+  `copilot-language-server/dist`, and current copilot.lua no longer ships a
+  `copilot` folder, so those installs still need `copilot.server_path` on
+  every platform; that is not a Windows gap.
 
 ## Still open
 
@@ -93,11 +110,6 @@ fix can un-ignore its group. They still run on macOS and Linux.
   shim kills the `cmd.exe` std started, not the process it runs (`node`,
   for an npm shim), which keeps running until it exits by itself. A
   language server also gets the LSP `exit` notification first.
-- Copilot's language server auto-detection (`find_server` in
-  `src/copilot/mod.rs`) only searches the macOS and Linux Neovim and Vim
-  plugin directories under the home folder, plus `~/.vscode/extensions`.
-  Neovim on Windows keeps its plugins under `%LOCALAPPDATA%\nvim-data`, so
-  a copilot.lua or copilot.vim install needs `copilot.server_path` set.
 - Anything outside manual testing of normal/insert mode and the terminal
   hand-off above is unverified on Windows.
 

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::config::LspServerConfig;
-use crate::lsp::{JsonRpcId, LspManager, LspNotification, LspStatus, ServerCommand};
+use crate::lsp::{JsonRpcId, LspManager, LspNotification, LspStatus, ServerCommand, uri_to_path};
 
 const PROGRESS_DISPLAY_DELAY: Duration = Duration::from_millis(250);
 
@@ -157,6 +157,35 @@ struct LspInstance {
     progress: Option<LspProgressState>,
     current_file: Option<PathBuf>,
     document_versions: HashMap<PathBuf, i32>,
+    /// Version of the last diagnostics report shown for each open document.
+    diagnostics_versions: HashMap<PathBuf, i32>,
+}
+
+impl LspInstance {
+    /// Whether a report for `version` may replace the diagnostics on screen.
+    /// Only a report older than the one already shown is refused. Comparing
+    /// with the version last sent instead would hide every report from a slow
+    /// server while the user types.
+    fn accept_diagnostics_version(&mut self, uri: &str, version: i32) -> bool {
+        let Some(path) = uri_to_path(uri) else {
+            return true;
+        };
+        // Versions restart at 1 on every open. A version that was not sent yet
+        // belongs to an earlier open, so remembering it would block new reports.
+        if self
+            .document_versions
+            .get(&path)
+            .is_none_or(|sent| version > *sent)
+        {
+            return true;
+        }
+        let shown = self.diagnostics_versions.entry(path).or_insert(version);
+        if version < *shown {
+            return false;
+        }
+        *shown = version;
+        true
+    }
 }
 
 struct LspProgressState {
@@ -558,6 +587,7 @@ impl MultiLspManager {
                         progress: None,
                         current_file: None,
                         document_versions: HashMap::new(),
+                        diagnostics_versions: HashMap::new(),
                     },
                 );
                 Ok(true)
@@ -668,6 +698,16 @@ impl MultiLspManager {
                         }
                     }
                 }
+                if let LspNotification::Diagnostics {
+                    uri,
+                    version: Some(version),
+                    ..
+                } = &notification
+                {
+                    if !instance.accept_diagnostics_version(uri, *version) {
+                        continue;
+                    }
+                }
                 if let LspNotification::Error { message } = &notification {
                     // Not all LSP "error" notifications are fatal (for example stderr logs).
                     // Keep the server ready unless we detect a transport/startup failure.
@@ -703,6 +743,7 @@ impl MultiLspManager {
         if let Some(instance) = self.get_instance_mut(lang) {
             if instance.ready {
                 instance.document_versions.insert(path.clone(), 1);
+                instance.diagnostics_versions.remove(path);
                 instance.manager.did_open(path, text)?;
                 instance.current_file = Some(path.clone());
             }
@@ -751,6 +792,7 @@ impl MultiLspManager {
             if instance.ready {
                 instance.manager.did_close(path)?;
                 instance.document_versions.remove(path);
+                instance.diagnostics_versions.remove(path);
                 if instance.current_file.as_ref() == Some(path) {
                     instance.current_file = None;
                 }
@@ -954,6 +996,7 @@ impl MultiLspManager {
         } else {
             instance.manager.did_open(path, text)?;
             instance.document_versions.insert(path.clone(), 1);
+            instance.diagnostics_versions.remove(path);
             Ok(true)
         }
     }
@@ -1261,6 +1304,7 @@ mod tests {
                 progress: None,
                 current_file: None,
                 document_versions: HashMap::new(),
+                diagnostics_versions: HashMap::new(),
             },
         );
         manager
@@ -1437,6 +1481,47 @@ mod tests {
         assert!(MultiLspManager::should_surface_error(
             "LSP error (-32603): internal error"
         ));
+    }
+
+    #[test]
+    fn late_diagnostics_for_an_older_version_are_ignored() {
+        let mut manager = manager_with_rust_notifications(vec![]);
+        let (tx, rx) = mpsc::channel();
+        let instance = manager.instances.get_mut(&LanguageId::Rust).unwrap();
+        instance.manager.notification_rx = rx;
+        let (request_tx, _request_rx) = mpsc::channel();
+        instance.manager.request_tx = request_tx;
+
+        let path = std::env::temp_dir().join("nevi_late_diagnostics.rs");
+        let uri = crate::lsp::path_to_uri(&path);
+        let mut shown = |manager: &mut MultiLspManager, version: Option<i32>| {
+            tx.send(LspNotification::Diagnostics {
+                uri: uri.clone(),
+                diagnostics: vec![],
+                version,
+            })
+            .unwrap();
+            manager.poll_notifications().len() == 1
+        };
+
+        manager.did_open(&path, "a").unwrap();
+        manager.did_change(&path, "ab").unwrap();
+        manager.did_change(&path, "abc").unwrap();
+
+        // The server is one edit behind, and nothing newer is on screen yet.
+        assert!(shown(&mut manager, Some(2)));
+        assert!(!shown(&mut manager, Some(1)), "older than the one shown");
+        assert!(shown(&mut manager, Some(2)), "same version");
+        assert!(shown(&mut manager, Some(3)), "newer version");
+        assert!(shown(&mut manager, None), "no version");
+        assert!(!shown(&mut manager, Some(2)), "still older than version 3");
+
+        // Reopening starts again at version 1, even if a report from before
+        // the reopen arrives first.
+        manager.did_close(&path).unwrap();
+        manager.did_open(&path, "abc").unwrap();
+        assert!(shown(&mut manager, Some(3)));
+        assert!(shown(&mut manager, Some(1)));
     }
 
     #[test]
