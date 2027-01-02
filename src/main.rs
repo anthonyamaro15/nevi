@@ -3862,6 +3862,30 @@ until grep -q '"id":{number},"result"' "$0.sent"; do sleep 0.01; done
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn reloading_sends_the_new_text_to_the_language_server() {
+        let mut lsp = CommandLsp::new("nevi_lsp_reload", &[]);
+        for name in ["first_reload", "second_reload"] {
+            let id = lsp.editor.buffer().id();
+            std::fs::write(&lsp.stand_in.file, format!("fn {name}() {{}}\n")).unwrap();
+
+            lsp.editor.reload().unwrap();
+
+            assert!(!lsp.editor.buffer().dirty);
+            assert_ne!(lsp.editor.buffer().id(), id);
+            assert_ne!(Some(lsp.editor.buffer().version()), lsp.open.synced);
+            super::sync_lsp_text(
+                &lsp.editor,
+                &mut lsp.open.mlsp,
+                lsp.open.current.as_deref(),
+                &mut lsp.open.synced,
+            );
+            let sent = lsp.sent(name);
+            assert!(sent.contains("textDocument/didChange"), "{sent}");
+        }
+    }
+
     /// Puts a line in front of `main.rs`.
     #[cfg(unix)]
     const INSERT: &str = r#"{"changes":{"DIR/main.rs":[{"newText":"// new\n","range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}}}]}}"#;
@@ -3941,10 +3965,11 @@ until grep -q '"id":{number},"result"' "$0.sent"; do sleep 0.01; done
                 lsp.press(KeyCode::Char(key));
             }
         };
-        // Another text with the version of the pick: a reload counts from 0.
-        let reloaded = |lsp: &mut CommandLsp| {
+        // Reopen the same file with a different buffer id but the same version.
+        let reopened = |lsp: &mut CommandLsp| {
             let picked = lsp.editor.buffer().version();
-            lsp.editor.reload().unwrap();
+            lsp.editor.close_current_buffer();
+            lsp.editor.open_file(lsp.stand_in.file.clone()).unwrap();
             while lsp.editor.buffer().version() < picked {
                 lsp.editor.insert_char('/');
             }
@@ -3952,7 +3977,7 @@ until grep -q '"id":{number},"result"' "$0.sent"; do sleep 0.01; done
         let cases: [(&str, &dyn Fn(&mut CommandLsp)); 3] = [
             ("nevi_lsp_typed", &typed),
             ("nevi_lsp_left", &CommandLsp::open_other_file),
-            ("nevi_lsp_reloaded", &reloaded),
+            ("nevi_lsp_reopened", &reopened),
         ];
         let reason = "the text or the file changed since 'Organize imports' was picked";
         for (prefix, go_on) in cases {

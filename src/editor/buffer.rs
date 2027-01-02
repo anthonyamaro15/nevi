@@ -95,6 +95,17 @@ impl Buffer {
         Self::from_file_with_read_only(path, false)
     }
 
+    pub(super) fn reopened(&self) -> anyhow::Result<Self> {
+        let path = self
+            .path
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("No file to reload"))?;
+        let mut buffer = Self::from_file(path)?;
+        buffer.version = self.version.wrapping_add(1);
+        buffer.reset_edit_history();
+        Ok(buffer)
+    }
+
     /// Create a read-only buffer from a file.
     pub fn from_file_read_only(path: PathBuf) -> anyhow::Result<Self> {
         Self::from_file_with_read_only(path, true)
@@ -1012,6 +1023,19 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn reopening_starts_a_clean_edit_history_at_the_new_version() {
+        let dir = crate::editor::save_test_support::Fixture::new();
+        let mut buffer = Buffer::from_file(dir.file("notes.txt", "saved\n")).unwrap();
+        buffer.insert_char(0, 0, 'x');
+
+        let mut reopened = buffer.reopened().unwrap();
+
+        assert!(!reopened.dirty);
+        assert_eq!(reopened.version(), buffer.version() + 1);
+        assert_eq!(reopened.take_edits_since(reopened.version()), Some(vec![]));
     }
 
     #[test]

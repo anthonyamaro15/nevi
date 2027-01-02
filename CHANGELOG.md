@@ -59,6 +59,7 @@
 
 ### Fixed
 
+- After reloading a file with `:e` or `:e!`, `K` could show hover information for the old text. Nevi now sends the reloaded text to the language server.
 - An error no longer jumps back to its old line when the language server sends a late report for the text before your last edit. Reports without a version are shown as before. (#586)
 - A go to definition, declaration, implementation or references jump into a file that cannot be opened (no read permission, not valid UTF-8) now shows an error and leaves the buffer, cursor and jump list as they were. Before, go to definition exited Nevi, and a references jump moved the cursor in the buffer that was already open. A definition inside the current file now only moves the cursor. (#534)
 - `nevi a.rs b.rs` now opens both files in order and shows the first one. Use `--` to open names like `view`, `-draft` or `+10` literally. A path that can't be opened, such as a folder matched by `nevi *`, is skipped and named in the status line. Unknown options, unsupported `+N` line jumps and extra arguments to `nevi view` now give a usage error. (#540)
